@@ -140,6 +140,14 @@ void explode_orb(ReimuOrb& orb) {
     orb.active = false;
 }
 
+// 4212a0: inactive orbs still receive label 1 while their ANM handle exists.
+void finish_reimu_orbs() {
+    for (ReimuOrb& orb : g_orbs) {
+        if (orb.active) explode_orb(orb);
+        else if (orb.vm) anm_set_label(orb.vm, 1);
+    }
+}
+
 stage::Enemy* nearest_enemy(float x, float y) {
     stage::Enemy* target = nullptr;
     // 421e10 passes a 512-pixel search radius to 438cb0.
@@ -164,8 +172,7 @@ void update_reimu() {
         for (int i = 0; i < 8; ++i) start_orb(8 + i, i, 7, true);
     }
     if (g_timer == (g_enhanced ? 320 : 200)) {
-        for (ReimuOrb& orb : g_orbs)
-            if (orb.active) explode_orb(orb);
+        finish_reimu_orbs();
         if (g_secondary) anm_set_label(g_secondary, 1);
         stage_screen_shake(8,6,6);
         return;
@@ -396,6 +403,20 @@ void bomb_end_run() {
     anm_delete_independent(40 + g_player_id);
     if (g_player_id == 2) stage::set_enemy_bullets_frozen(false);
     g_active = g_card_active = false;
+}
+
+void bomb_on_stage_end() {
+    // 420f70/422cf0/4236c0: the other characters' vtable +18 slots are empty.
+    if (g_player_id != 0) return;
+    // 422450: explode, retire the auxiliary ANM, release orb state, then shake.
+    finish_reimu_orbs();
+    if (g_secondary) anm_set_label(g_secondary, 1);
+    for (ReimuOrb& orb : g_orbs) {
+        if (orb.vm) anm_manage_vm(orb.vm, nullptr);
+        orb = {};
+    }
+    stage_screen_shake(8,6,6);
+    g_active = false;
 }
 
 bool bomb_available() {

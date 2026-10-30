@@ -2,6 +2,8 @@
 
 void bomb_begin_run(int player);
 void bomb_end_run();
+// 444650 calls vtable +18 only while Bomb+30 is nonzero.
+void bomb_on_stage_end();
 // 0x420420 的库存、对话、敌机与正在发动状态判定。
 bool bomb_available();
 bool bomb_try_activate();

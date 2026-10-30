@@ -538,6 +538,7 @@ void stage_finish() {
         st.wave_frac = 0;
     }
     player_set_shop_active(true);
+    if (bomb_active()) bomb_on_stage_end();
     if (practice || spell_practice) {
         if (playback) {
             laser::open_replay_end();
