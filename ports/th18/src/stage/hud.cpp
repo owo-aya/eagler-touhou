@@ -42,6 +42,7 @@ uint64_t g_high_score;
 AnmVm* g_boss_rings[2][7];
 AnmVm* g_boss_stars[10];
 int g_boss_spell_count;
+AnmVm* g_boss_name; // Stage+0xc8, advanced by the first ANM queue.
 
 AnmVm* create(AnmResource* resource, int script, bool second_queue) {
     AnmVm* vm = anm_vm_alloc(resource);
@@ -161,6 +162,11 @@ void update_boss_hud() {
         if(boss==nullptr) {
             shown=0;
             for(int segment=0;segment<4;++segment)*reinterpret_cast<float*>(block+0x10+segment*8)=0;
+            if(slot==0 && g_boss_name) {
+                // 43c7fe -> 488cf0: retire at the ANM pass, without label 1.
+                g_boss_name->flags3=(g_boss_name->flags3&~0x100u)|0x80u;
+                anm_manage_vm(g_boss_name,nullptr);
+            }
         }
         const bool visible=boss && boss->health<100000 && !(boss->flag&0x31) &&
             boss->state6320<1 && !g_stage->dialog_active;
@@ -178,6 +184,7 @@ void update_boss_hud() {
             for(int n=0;n<7;++n)g_boss_rings[slot][n]=create(front,n<3?0x17a+n:0x17d,false);
             *reinterpret_cast<int32_t*>(block+0x4c)=1;
         }
+        hud_boss_name();
         for(auto* vm:g_boss_rings[slot])anm_vm_update(vm);
         auto* ring=g_boss_rings[slot][0];ring->flags2|=4;ring->rot_a=-shown*6.283185307f;
         for(int n=0;n<3;++n) {
@@ -263,6 +270,19 @@ void hud_boss_segment(int boss,int index,float ratio,uint32_t color) {
     *reinterpret_cast<float*>(entry)=ratio;*reinterpret_cast<uint32_t*>(entry+4)=color;
 }
 void hud_boss_spells(int count) {g_boss_spell_count=count;}
+
+void hud_boss_name() {
+    // 4422c0: descriptor 4c9410 + stage*0xd4, +0x58 (boss) / +0x80 (midboss).
+    // ECL524 -> 439e80 produces DAT_004ccce4 (g_status.unk_008).
+    static constexpr int names[7][2] = {
+        {0,-1}, {1,-1}, {2,-1}, {3,-1}, {5,-1}, {6,4}, {7,4}
+    };
+    if(g_boss_name!=nullptr)return;
+    const int name=names[session().stage-1][static_cast<int32_t>(g_status.unk_008)<0x29?1:0];
+    if(name<0)return; // The original descriptor explicitly disables these midboss names.
+    g_boss_name=create(anm_get(5,"front.anm"),0x9a+name,false);
+    anm_manage_vm(g_boss_name,&g_boss_name);
+}
 
 void hud_refresh_lives() {
     set_gauge(g_lives,g_status.lives,g_status.unk_070,g_status.lives_max);
@@ -513,6 +533,7 @@ void hud_render() {
 }
 
 void hud_destroy() {
+    anm_vm_free(g_boss_name);g_boss_name=nullptr; // 43b350 clears Stage+0xc8 on stage exit.
     anm_vm_free(g_extend);g_extend=nullptr;
     for(auto& ring:g_boss_rings)for(auto*& vm:ring){anm_vm_free(vm);vm=nullptr;}
     for(auto*& vm:g_boss_stars){anm_vm_free(vm);vm=nullptr;}

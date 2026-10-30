@@ -254,9 +254,6 @@ ThreadStatus stage_logic(void* ctx) {
     auto& stage = *static_cast<Stage*>(ctx);
     ++session().logic_frame;
     g_status.score=session().score;
-    msg_update();
-    stage.dialog_active=msg_active();
-    message_events|=msg_take_events();
     if ((stage.flags & 0x100) != 0 && stage.field1a4 != 0) stage.field1a4 = 0;
 
     stage.wave_prev = stage.wave_current;
@@ -287,6 +284,10 @@ ThreadStatus stage_logic(void* ctx) {
         stage.wave_prev = 0;
     }
     hud_update();
+    // 43bb70: Boss HUD/name precedes MSG (43c8aa), then ANM runs at A0x22.
+    msg_update();
+    stage.dialog_active=msg_active();
+    message_events|=msg_take_events();
     return THREAD_CONTINUE;
 }
 

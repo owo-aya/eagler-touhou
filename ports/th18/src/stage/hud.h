@@ -14,6 +14,7 @@ void hud_refresh_lives();
 void hud_refresh_bombs();
 void hud_boss_segment(int boss,int index,float ratio,uint32_t color);
 void hud_boss_spells(int count);
+void hud_boss_name(); // 4422c0: MSG20 / visible boss gauge, using the current stage and wave.
 void hud_update();
 void hud_update_cards(); // 408640：卡效果更新后的冷却/发动显示
 void hud_render_cards(); // 408ab0：B0x33 卡牌专用状态文字

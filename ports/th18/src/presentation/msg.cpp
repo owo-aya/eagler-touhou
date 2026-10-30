@@ -15,6 +15,7 @@
 #include "resources/msg_file.h"
 #include "stage/ecl_format.h"
 #include "stage/enemy.h"
+#include "stage/hud.h"
 #include "stage/stage.h"
 
 namespace {
@@ -503,6 +504,7 @@ void msg_update()
         case MSG_BOSS_NAME: {
             const Character& character = kCharacters[session().stage - 1][integer(instruction)];
             create_vm(character_resource(character.name_animation), character.name, g_name);
+            stage::hud_boss_name(); // 43e550:440b9b, after creating the dialogue name.
             break;
         }
         case MSG_STAGE_FINISH:
