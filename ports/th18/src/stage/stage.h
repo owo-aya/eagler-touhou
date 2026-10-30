@@ -151,5 +151,7 @@ void damage_enemies_in_circle(float x, float y, float radius, int32_t damage);
 
 }  // namespace stage
 
+// 00444650: MSG 21 and ECL's MSG entry -2 finish the stage in the calling tick.
+void stage_finish();
 void stage_dispatchers_init();
 void stage_dispatchers_shutdown();

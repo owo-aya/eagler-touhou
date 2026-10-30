@@ -509,7 +509,8 @@ ThreadStatus session_render(void* ctx) {
 }
 
 // 00444650: shared MSG/ECL stage completion, including the final-stage award.
-static void finish_stage(StageSession* s) {
+void stage_finish() {
+    StageSession* s = g_stage_session;
     auto& st = *stage::g_stage;
     const int stage = session().stage;
     const int difficulty = static_cast<int>(session().difficulty);
@@ -553,6 +554,8 @@ static void finish_stage(StageSession* s) {
         if (!playback)
             score_data().character[session().player][0x12ef4 + (difficulty * 9 + stage) * 8] = 1;
         g_stage_transfer = true;
+        // 444650 updates the stage before the following MSG 22 selects its fade.
+        session().stage = g_status.current_stage = stage + 1;
         app_advance_stage(stage + 1);
         return;
     }
@@ -604,11 +607,6 @@ static ThreadStatus shop_dispatch(void*) {
 ThreadStatus session_update(void* ctx) {
     auto* s = static_cast<StageSession*>(ctx);
     stage::Stage* st = stage::g_stage;
-    if((stage::message_events&MSG_STAGE_END)!=0) {
-        stage::message_events&=~MSG_STAGE_END;
-        finish_stage(s);
-    }
-    if((stage::message_events&MSG_BGM_FADE)!=0){stage::message_events&=~MSG_BGM_FADE;bgm_fade(msg_bgm_fade_seconds());}
     if((stage::message_events&MSG_SHOP)!=0) {
         stage::message_events&=~MSG_SHOP;
         stage::active_shop=shop_create(session().stage);

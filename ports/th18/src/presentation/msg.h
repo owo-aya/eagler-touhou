@@ -19,8 +19,5 @@ void msg_set_paused(bool paused);
 enum MsgEvent : uint32_t {
     MSG_FINISHED = 1,
     MSG_SHOP = 2,
-    MSG_STAGE_END = 4,
-    MSG_BGM_FADE = 8,
 };
 uint32_t msg_take_events();
-float msg_bgm_fade_seconds();

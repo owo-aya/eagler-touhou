@@ -75,7 +75,6 @@ float g_time;
 float g_x;
 float g_y;
 float g_width;
-float g_fade_seconds;
 uint32_t g_events;
 
 int integer(const MsgInstr* instruction, int index = 0)
@@ -280,10 +279,9 @@ void show_text(const MsgInstr* instruction)
 
 void fade_music(float seconds)
 {
-    g_fade_seconds = seconds;
     if (stage::g_speed_scale != 0.0f && stage::g_speed_scale <= 1.0f)
-        g_fade_seconds /= stage::g_speed_scale;
-    g_events |= MSG_BGM_FADE;
+        seconds /= stage::g_speed_scale;
+    bgm_fade(seconds);
 }
 
 } // namespace
@@ -308,7 +306,7 @@ void msg_start(int entry)
         return;
     }
     if (entry == -2) {
-        g_events |= MSG_STAGE_END;
+        stage_finish();
         return;
     }
     destroy_scene();
@@ -352,7 +350,6 @@ void msg_unload()
 bool msg_active() { return g_active; }
 void msg_position_word(AnmVm* vm) { position_word(vm); }
 bool msg_wait_released() { return !g_active || g_release != 0; }
-float msg_bgm_fade_seconds() { return g_fade_seconds; }
 
 uint32_t msg_take_events()
 {
@@ -508,7 +505,8 @@ void msg_update()
             break;
         }
         case MSG_STAGE_FINISH:
-            g_events |= MSG_STAGE_END;
+            // 440ba5 calls 444650 before the following MSG instruction.
+            stage_finish();
             break;
         case MSG_MUSIC_FADE:
             fade_music(session().stage == 6 ? 2.0f : 8.0f);
