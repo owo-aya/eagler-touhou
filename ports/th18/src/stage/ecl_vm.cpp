@@ -5,6 +5,7 @@
 #include <cstring>
 #include <list>
 #include <string>
+#include <vector>
 #include "gameplay/spell.h"
 #include "gameplay/pickups.h"
 
@@ -48,7 +49,6 @@ static const EclHostTable& enemy_host_table();
 // 原版 DAT_004cf2d0（EnemyManager*）与 DAT_004cccdc+0x24（难度）。
 EnemyManager* g_enemy_manager = nullptr;
 int32_t g_difficulty = 0;
-static EclThread* g_active_thread = nullptr;
 struct BulletExtra {float f[4];int32_t i[4];uint32_t type;int32_t async;uint32_t sub;};
 struct EnemyBullet {
     float x,y,speed,angle,radius;int type,color;AnmVm* vm;
@@ -327,6 +327,21 @@ void thread_start(EclThread* thread, void* ecl_resource, const char* sub_name) {
     thread->stack_ptr = 0;
     thread->stack_ret = 0;
     thread->call_sp = 0;
+    thread->id = -1;
+}
+
+static void script_threads_reset(Enemy& e,const char* sub) {
+    // 42cdd0/42ce80: release all async contexts and reset the embedded main
+    // context, retaining its rank mask and stack storage.
+    auto* root=e.thread;
+    script_threads_destroy(root->next);
+    root->next=nullptr;
+    root->current=root;
+    root->field101c=0;
+    root->flags1204&=~1u;
+    for(int slot=0;slot<8;++slot)
+        *reinterpret_cast<int32_t*>(root->task_slots+slot*0x30+0x28)=0;
+    thread_start(root,e.ecl_res,sub);
 }
 
 const ecl::InsHeader* thread_current(EclThread* thread) {
@@ -338,15 +353,15 @@ const ecl::InsHeader* thread_current(EclThread* thread) {
 }
 
 int32_t arg_int(Enemy& self, int32_t index) {
-    EclThread* t = g_active_thread ? g_active_thread : self.thread;
+    EclThread* t = self.thread->current;
     return vm_read_int(t, thread_current(t), index);
 }
 float arg_float(Enemy& self, int32_t index) {
-    EclThread* t = g_active_thread ? g_active_thread : self.thread;
+    EclThread* t = self.thread->current;
     return vm_read_number(t, thread_current(t), index);
 }
 float arg_float_default(Enemy& self, int32_t index, float def) {
-    EclThread* t = g_active_thread ? g_active_thread : self.thread;
+    EclThread* t = self.thread->current;
     return index < thread_current(t)->param_count ? vm_read_number(t, thread_current(t), index) : def;
 }
 float arg_float_raw(Enemy& self, int32_t index) { return arg_float(self,index); }
@@ -365,6 +380,7 @@ Enemy* create_enemy(const char* sub_name, const SpawnArgs& args) {
     enemy->thread = new EclThread{};
     enemy->thread->owner = enemy;
     enemy->thread->ecl_res = manager->ecl_resource;
+    enemy->thread->current = enemy->thread;
     enemy->id = manager->next_id;
     manager->last_id = enemy->id;
     manager->next_id = int32_t(uint32_t(enemy->id) + 1u);
@@ -448,7 +464,7 @@ void op_create_enemy(Enemy& self) {
     EnemyManager* manager = g_enemy_manager;
     if (manager->max_enemies <= manager->count) return;
 
-    const ecl::InsHeader* ins = thread_current(g_active_thread ? g_active_thread : self.thread);
+    const ecl::InsHeader* ins = thread_current(self.thread->current);
     const uint16_t op = ins->id;
 
     SpawnArgs args{};
@@ -637,9 +653,8 @@ int32_t enemy_update_presentation(Enemy& e) {
     } else if(e.y+half_y>=0 && e.y-half_y<=448) {
         e.flag|=0x10000u;
     } else if((e.flag&0x10000u) && !(e.flag&8u))return 1;
-    if(script_tree_run(e.thread,g_speed_scale)){enemy_defeat(e);return 1;}
-    while(e.pending_sub){const char* sub=e.pending_sub;e.pending_sub=nullptr;enemy_restart(e,sub);}
-    if((e.thread->sub_index<0 && e.thread->children.empty()) || (e.flag&0x2000000))return 1;
+    if(script_threads_run(e.thread,g_speed_scale)!=0)return 1;
+    if(e.flag&0x2000000)return 1;
     if(e.special_callback==1) {
         // 438d90: activate labeled bullets outside the boss circle, near the player.
         const float player_radius=*reinterpret_cast<float*>(&e.var[4]);
@@ -677,6 +692,7 @@ int32_t enemy_update_presentation(Enemy& e) {
         enemy_set_animation(e,0,e.primary_base_script,e.primary_anm_index);e.flag&=~0x20000001u;
     }
     enemy_time_change(e);
+    if(e.flag&0x2000000)return 1;
     e.flag&=~0x200000u;
     if((e.flag&0x21u)==0) {
         float pos[3]={e.x,e.y,0},hitpos[3];uint32_t hit=0;
@@ -706,6 +722,7 @@ int32_t enemy_update_presentation(Enemy& e) {
             e.health_previous=e.health;e.phase_health_threshold=0;
             for(const auto& event:e.interrupts)if(event.health>=0){e.health_previous-=event.health;e.phase_health_threshold=event.health;break;}
             if(!enemy_phase_change(e) && e.health<=0 && (e.flag&0x80)==0){enemy_defeat(e);return 1;}
+            if(e.flag&0x2000000)return 1;
             e.flag|=0x200000;
         }
     }
@@ -1068,14 +1085,17 @@ static void enemy_defeat(Enemy& e) {
     enemy_drop_items(e);
     if(e.death_sub && e.death_sub[0]) {
         const char* sub=e.death_sub;
-        enemy_restart(e,sub);e.death_sub=nullptr;
+        // 4304b9: the death ECL runs once with delta zero, without resetting
+        // the enemy phase clock, before the owner is destroyed.
+        script_threads_reset(e,sub);
+        script_threads_run(e.thread,0.0f);
+        e.death_sub=nullptr;
     }
 }
 static void enemy_restart(Enemy& e,const char* sub) {
-    script_tree_destroy(e.thread);e.thread=new EclThread{};e.thread->owner=&e;
-    thread_start(e.thread,e.ecl_res,sub);e.thread->rank_mask=uint8_t(1u<<g_difficulty);
+    script_threads_reset(e,sub);
     e.phase_time=0;e.phase_fraction=0;
-    if(script_tree_run(e.thread,g_speed_scale)){enemy_defeat(e);e.flag|=0x2000000u;}
+    if(script_threads_run(e.thread,g_speed_scale)!=0)e.flag|=0x2000000u;
 }
 static bool enemy_time_change(Enemy& e) {
     for(auto& interrupt:e.interrupts) {
@@ -1505,7 +1525,7 @@ void delete_enemy(Enemy* enemy) {
         if(vm->flags3&0x10000000)anm_manage_vm(vm,nullptr);
         else anm_vm_free(vm);
     }
-    script_tree_destroy(enemy->thread);
+    script_threads_destroy(enemy->thread);
     delete enemy;
 }
 
@@ -1741,7 +1761,7 @@ static void enemy_animation_control(Enemy& e,int op) {
 }
 
 static int32_t enemy_exec(void* host) {
-    auto& e=*static_cast<Enemy*>(host);const ecl::InsHeader* ins=thread_current(g_active_thread?g_active_thread:e.thread);
+    auto& e=*static_cast<Enemy*>(host);const ecl::InsHeader* ins=thread_current(e.thread->current);
     const int op=ins->id;
     if(ins_group(op)==6) {
         // 430d30 case 6: 309..312 consume the spawn without creating an
@@ -2084,7 +2104,7 @@ static int32_t enemy_exec(void* host) {
     case 548: {
         const int delay[4]={arg_int(e,0),arg_int(e,1),arg_int(e,2),arg_int(e,3)};
         // 42aa20 maps Extra to the fourth difficulty-dependent value.
-        g_active_thread->time-=float(delay[g_difficulty<3?g_difficulty:3]);break;
+        e.thread->current->time-=float(delay[g_difficulty<3?g_difficulty:3]);break;
     }
     case 554: {
         if(session().mode!=GameMode::SpellPractice && session().mode!=GameMode::Replay) {
@@ -2117,27 +2137,29 @@ static int32_t enemy_exec(void* host) {
         reset_drop_timer(e);break;
     }
     case 613:clear_all_enemy_bullets();laser::clear_lasers(1);break;
-    case 535: {int values[4];for(int i=0;i<4;i++)values[i]=arg_int(e,i+1);*vm_write_int(g_active_thread,ins,0)=values[g_difficulty<3?g_difficulty:3];break;}
-    case 536: {float values[4];for(int i=0;i<4;i++)values[i]=arg_float(e,i+1);*vm_write_float(g_active_thread,ins,0)=values[g_difficulty<3?g_difficulty:3];break;}
+    case 535: {int values[4];for(int i=0;i<4;i++)values[i]=arg_int(e,i+1);*vm_write_int(e.thread->current,ins,0)=values[g_difficulty<3?g_difficulty:3];break;}
+    case 536: {float values[4];for(int i=0;i<4;i++)values[i]=arg_float(e,i+1);*vm_write_float(e.thread->current,ins,0)=values[g_difficulty<3?g_difficulty:3];break;}
     case 556:e.death_sub=reinterpret_cast<const char*>(ins)+20;break;
     case 555: {
         // 430d30 group 60 -> 409990: membership, including enemies pending deletion.
-        int32_t* destination=vm_write_int(g_active_thread?g_active_thread:e.thread,ins,0);
+        int32_t* destination=vm_write_int(e.thread->current,ins,0);
         const int32_t id=arg_int(e,1);
         *destination=id!=0 && find_enemy(id)!=nullptr;
         break;
     }
-    case 566:return 1; // 430f52: die -> 430240, after unwinding the executing ECL tree.
+    case 566:enemy_defeat(e);return 1; // 430f52: perform 430240 before returning the host status.
     case 800: {
-        Enemy* target=find_enemy(g_enemy_manager->boss_id[arg_int(e,0)]);
-        if(target)target->pending_sub=reinterpret_cast<const char*>(ins)+24;
+        // 430d30 classAA: enemy ID, reset only; the target runs at its next turn.
+        Enemy* target=find_enemy(arg_int(e,0));
+        if(target)script_threads_reset(*target,reinterpret_cast<const char*>(ins)+24);
         break;
     }
     case 802: {
         const int slot=arg_int(e,0);
         for(int i=0;i<3;++i)if(i!=e.boss_index) {
             Enemy* target=find_enemy(g_enemy_manager->boss_id[i]);
-            if(target && target->interrupts[slot].health>=0)target->pending_sub=target->interrupts[slot].health_sub;
+            if(target && target->interrupts[slot].health>=0)
+                script_threads_reset(*target,target->interrupts[slot].health_sub);
         }
         break;
     }
@@ -2343,11 +2365,15 @@ static float normalize_angle(float angle) {
 // 需要的第一关指令：0（空操作）/1（结束）/0x16（空操作）/0x17（时间回退 = 等待 N 帧）/
 // 0x57（两点夹角写变量，待补）/ 其余高号全部转调 0x00430d30。
 int32_t script_vm_run(EclThread* t,float delta) {
+    if(t->sub_index<0 || t->offset<0)return -1;
     auto* resource=static_cast<ecl::EclResource*>(t->ecl_res);
-    while(t->sub_index>=0 && t->offset>=0) {
-        const ecl::InsHeader* ins=thread_current(t);
-        if(float(ins->time)>t->time) break;
-        if((t->rank_mask & ins->rank_mask)==0) { t->offset+=ins->size;continue; }
+    const ecl::InsHeader* ins=thread_current(t);
+    while(float(ins->time)<=t->time) {
+        if((t->rank_mask & ins->rank_mask)==0) {
+            t->offset+=ins->size;
+            ins=reinterpret_cast<const ecl::InsHeader*>(reinterpret_cast<const uint8_t*>(ins)+ins->size);
+            continue;
+        }
         bool jump=false;
         switch(ins->id) {
         case 0:case 22:case 30:case 31:break;
@@ -2370,26 +2396,34 @@ int32_t script_vm_run(EclThread* t,float delta) {
             break;
         }
         case 15:case 16: {
-            auto* child=new EclThread{};child->owner=t->owner;thread_start(child,t->ecl_res,reinterpret_cast<const char*>(ins)+20);
-            child->id=ins->id==16?float(vm_read_int(t,ins,1)):-1;
-            call_arguments(t,ins,child,ins->id==16?1:0);
-            child->rank_mask=t->rank_mask;t->children.push_back(child);break;
+            auto* async=new EclThread{};async->owner=t->owner;
+            thread_start(async,t->ecl_res,reinterpret_cast<const char*>(ins)+20);
+            async->id=ins->id==16?vm_read_int(t,ins,1):-1;
+            async->rank_mask=t->rank_mask;
+            // 48d850 inserts at the host head even when another async calls it.
+            auto* root=t->owner->thread;
+            async->next=root->next;async->prev=root;
+            if(root->next)root->next->prev=async;
+            root->next=async;
+            call_arguments(t,ins,async,ins->id==16?1:0);
+            break;
         }
         case 17:case 18:case 19:case 20: {
-            const float id=float(vm_read_int(t,ins,0));
-            std::vector<EclThread*> pending{t->owner->thread};
-            for(size_t i=0;i<pending.size();++i) {
-                EclThread* child=pending[i];for(auto* c:child->children)pending.push_back(c);
-                if(child->id!=id)continue;
-                if(ins->id==17){child->offset=child->sub_index=-1;}
-                else if(ins->id==18)child->flags1204|=1;
-                else if(ins->id==19)child->flags1204&=~1u;
-                else child->field101c=vm_read_number(t,ins,1);
+            const int32_t id=vm_read_int(t,ins,0);
+            for(auto* target=t->owner->thread;target;target=target->next) {
+                if(target->id!=id)continue;
+                if(ins->id==17)target->offset=-1;
+                else if(ins->id==18)target->flags1204|=1;
+                else if(ins->id==19)target->flags1204&=~1u;
+                else target->field101c=vm_read_int(t,ins,1);
                 break;
             }
             break;
         }
-        case 21:for(auto* child:t->owner->thread->children){child->offset=child->sub_index=-1;}break;
+        case 21:
+            for(auto* async=t->owner->thread->next;async;async=async->next)
+                async->offset=async->sub_index=-1;
+            break;
         case 23:t->time-=float(vm_read_int(t,ins,0));break;
         case 24:t->time-=vm_read_number(t,ins,0);break;
         case 40:{const int old=t->stack_ptr;t->stack_ptr+=vm_read_int(t,ins,0);*reinterpret_cast<int32_t*>(t->stack+t->stack_ptr)=t->stack_ret;t->stack_ptr+=4;t->stack_ret=old;break;}
@@ -2443,18 +2477,26 @@ int32_t script_vm_run(EclThread* t,float delta) {
             t->task_a[slot]=t->stack_ret;break;
         }
         default: {
-            EclThread* previous=g_active_thread;g_active_thread=t;
-            auto* host=*reinterpret_cast<EclHostTable**>(t->owner);const int status=host->exec(t->owner);g_active_thread=previous;
-            if(status==-1 || t->owner->pending_sub)return 0;
-            if(status==1)return 1;
+            auto* host=*reinterpret_cast<EclHostTable**>(t->owner);
+            const int status=host->exec(t->owner);
+            // 48d218/48d228: -1 yields to interpolation without advancing time;
+            // 1 rechecks the cached instruction/time, without popping arguments
+            // or advancing either cursor. The host reads its current context.
+            if(status==-1)goto interpolate;
+            if(status==1)continue;
             break;
         }
         }
         if (!(ins->id==11 || ins->id==15 || ins->id==16 || (ins->id >= 42 && ins->id <= 45) || (ins->id >= 50 && ins->id <= 80)))
             t->stack_ptr -= ins->stack_refs;
-        if(!jump)t->offset+=ins->size;
+        if(jump)ins=thread_current(t);
+        else {
+            t->offset+=ins->size;
+            ins=reinterpret_cast<const ecl::InsHeader*>(reinterpret_cast<const uint8_t*>(ins)+ins->size);
+        }
     }
     t->time+=delta;
+interpolate:
     // 48c826: interpolation keeps writing its original destination even
     // while the VM is in a different subroutine or waiting for its next frame.
     for(int slot=0;slot<8;++slot) {
@@ -2468,19 +2510,31 @@ int32_t script_vm_run(EclThread* t,float delta) {
             reinterpret_cast<float*>(t->stack+t->task_a[slot]+id);
         *destination=interp_eval1(raw);
     }
-    return t->sub_index<0?-1:0;
+    return 0;
 }
-bool script_tree_run(EclThread* t,float delta) {
-    if((t->flags1204&1)==0 && script_vm_run(t,delta)==1)return true;
-    if(t->owner->pending_sub)return false;
-    for(size_t i=0;i<t->children.size();) {
-        EclThread* child=t->children[i];
-        if(script_tree_run(child,delta))return true;
-        if(child->sub_index<0 && child->children.empty()) {delete child;t->children.erase(t->children.begin()+i);} else ++i;
+int32_t script_threads_run(EclThread* root,float delta) {
+    for(auto* t=root;t;) {
+        // 48d420 caches next before executing. New head insertions wait until
+        // the next host update; removal uses the links after execution.
+        auto* next=t->next;
+        root->current=t;
+        // 48b3a0 does not gate execution on the fields written by ECL18/19/20.
+        const int status=script_vm_run(t,delta);
+        if(t==root) {
+            if(status!=0)return -1;
+        } else if(status!=0) {
+            t->prev->next=t->next;
+            if(t->next)t->next->prev=t->prev;
+            delete t;
+        }
+        t=next;
     }
-    return false;
+    root->current=root;
+    return 0;
 }
-void script_tree_destroy(EclThread* t) {for(EclThread* child:t->children)script_tree_destroy(child);delete t;}
+void script_threads_destroy(EclThread* t) {
+    while(t) {auto* next=t->next;delete t;t=next;}
+}
 
 }  // namespace stage
 namespace laser {

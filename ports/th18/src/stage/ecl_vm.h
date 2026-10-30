@@ -1,6 +1,5 @@
 #pragma once
 #include <cstdint>
-#include <vector>
 
 #include "stage/ecl_format.h"
 #include "stage/ecl_opcodes.h"
@@ -31,9 +30,9 @@ struct EclThread {
     uint8_t stack[0x1000]; // +0x000c 表达式栈区
     int32_t stack_ptr;   // +0x100c 栈顶（0x0048b3a0 的 param_1[0x403]）
     int32_t stack_ret;   // +0x1010 暂存的上一栈顶（param_1[0x404]）
-    float id;            // +0x1014 线程编号（opcode 17/18/19/20 按它找线程）
+    int32_t id;          // +0x1014 线程编号；主线程和无编号 async 为 -1。
     Enemy* owner;        // +0x1018 所属敌机（构造写 this）
-    float field101c;     // +0x101c opcode 0x14 写
+    int32_t field101c;   // +0x101c opcode 0x14 写入的整数。
     uint8_t rank_mask;   // +0x1020 本线程难度位掩码（0x0048b3a0 的 param_1+0x408）
     uint8_t pad1021[3];
     // +0x1024: eight scalar interpolators for ECL91/92. Each records its
@@ -53,12 +52,18 @@ struct EclThread {
     float call_time[16];
     int32_t call_stack[16];
     int32_t call_base[16];
-    std::vector<EclThread*> children;
+    // 48d850: all async contexts belong to one host list, immediately after
+    // owner->thread. An async creator does not own the contexts it creates.
+    EclThread* next;
+    EclThread* prev;
+    // Stored on the main context: original Enemy+0xc, distinct from the
+    // interpreter's context and cached instruction during a host callback.
+    EclThread* current;
 };
 
 // 脚本 VM（原版 0x0048b3a0）：按时间/难度执行 id < 0x5f 的指令，遇到 id >= 0x5f 时
 // 转调 owner 的 vtable[0]（敌机为 0x00430d30 经 adjustor thunk，ECX = owner+0x122c）。
-// 返回 0 = 正常继续；-1 = 线程结束；1 = ECL566请求执行敌机死亡流程。
+// 返回 0 = 正常继续；-1 = 线程结束。宿主返回的 1 在解释器内部消费。
 int32_t script_vm_run(EclThread* thread, float delta);
 // 难度位（enemy+0x1030 = 1 << difficulty）。
 enum Difficulty : int32_t {
@@ -154,8 +159,10 @@ struct EclHostTable {
 // 具体类未定位。端口里用一个独立小对象承载：vtable + 当前线程 + 变量 A..H + 自身坐标。
 // 敌机的 op_create_enemy 用 enemy+0x122c 的宿主区，关卡脚本没有敌机字段，
 // 所以关卡的创建敌机由 stage_exec 直接按指令参数构造 SpawnArgs。
-// True requests the owner's death path; callers destroy/restart the tree after it unwinds.
-bool script_tree_run(EclThread* thread, float delta);
-void script_tree_destroy(EclThread* thread);
+// 48d420: cache next before executing each context; a nonzero main-thread
+// result ends the host, while an ended async context is removed on its own.
+// 0 = continue, -1 = main ended. Host opcode return codes do not escape the VM.
+int32_t script_threads_run(EclThread* root, float delta);
+void script_threads_destroy(EclThread* thread);
 
 }  // namespace stage
