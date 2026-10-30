@@ -394,6 +394,7 @@ Enemy* create_enemy(const char* sub_name, const SpawnArgs& args) {
                   (999 < args.health ? 0x40000000u : 0u);
     for (int i = 0; i < 12; ++i) enemy->var[i] = args.vars[i];
     enemy->parent_id = args.parent_id;
+    enemy->field6824 = g_status.unk_008; // 42d902: inherit before the initial ECL runs.
 
     // 42d7d0 先执行首次 42fe80，ECL323 与槽 0 动画先于默认死亡效果。
     enemy->state631c = 1;
@@ -1947,7 +1948,14 @@ static int32_t enemy_exec(void* host) {
         else {const int mode=arg_int(e,1);float target=arg_float(e,2);if(target<=-999999)target=mode==7?0:m.speed;motion_scalar(e,offset,m.speed,target,duration,mode);m.type_flags&=~15u;}
         break;
     }
-    case 500:e.hurtbox[0]=arg_float(e,0);e.hurtbox[1]=arg_float(e,1);break;
+    case 500:
+        e.hurtbox[0]=arg_float(e,0);e.hurtbox[1]=arg_float(e,1);
+        // 433854: the current weight, rather than the box size, gates registration.
+        if(e.field6828==0) {
+            e.field6828=1;
+            ++*reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&g_status)+0x8c);
+        }
+        break;
     case 501:e.hitbox[0]=arg_float(e,0);e.hitbox[1]=arg_float(e,1);break;
     case 502:
         e.flag|=arg_int(e,0);if(e.flag&0x20)for(auto* vm:e.visual)if(vm)vm->flags2&=~2u;break;
@@ -2009,18 +2017,21 @@ static int32_t enemy_exec(void* host) {
         clear_all_enemy_bullets();laser::clear_lasers(0);
         [[fallthrough]]; // 430d40 also performs the 525 enemy cleanup.
     }
-    case 525: {
-        // 430710: clear vulnerable enemies and scripted familiars without
-        // their normal drops; boss/hidden controllers survive unless bit100.
+    case 525:case 551:case 571: {
+        // 430710/430910/430b20: clear weight before running any death ECL.
+        // 551 filters the group; 571 also suppresses the death ECL itself.
+        const int group=op==551?arg_int(e,0):0;
         for(auto* node=g_enemy_manager->enemy_head;node;) {
             auto* next=node->next;auto& target=*node->self;
-            if((target.flag&0xc004a0u)==0 || (target.flag&0x100)) {
+            if(((target.flag&0xc004a0u)==0 || (target.flag&0x100)) &&
+               (op!=551 || target.group_id==group)) {
                 auto* raw=reinterpret_cast<uint8_t*>(&target);
                 std::memset(raw+0x6240,0,0xc0);target.drop_kind=0;
                 *reinterpret_cast<float*>(raw+0x62f8)=*reinterpret_cast<float*>(raw+0x62fc)=32;
                 *reinterpret_cast<int32_t*>(raw+0x62e4)=-1;
                 *reinterpret_cast<uint32_t*>(raw+0x62f4)=1;
                 target.previous_x=0;target.previous_y=192;target.field6828=0;
+                if(op==571)target.death_sub=nullptr;
                 enemy_defeat(target);
                 for(auto*& vm:target.visual)if(vm) {
                     if(vm->flags3&0x10000000)anm_manage_vm(vm,nullptr);
@@ -2032,7 +2043,12 @@ static int32_t enemy_exec(void* host) {
             node=next;
         }
         auto* manager=g_enemy_manager;manager->field_a4=0;manager->field98=manager->wave_index;
-        manager->wave_frac+=g_speed_scale;manager->wave_index=int32_t(manager->wave_frac);break;
+        if(g_speed_scale>0.99f && g_speed_scale<1.01f) {
+            ++manager->wave_index;manager->wave_frac+=1.0f;
+        } else {
+            manager->wave_frac+=g_speed_scale;manager->wave_index=int32_t(manager->wave_frac);
+        }
+        break;
     }
     case 519:if(!msg_wait_released())return -1;break;
     case 520:for(int i=0;i<3;++i)if(find_enemy(g_enemy_manager->boss_id[i]))return -1;break;
@@ -2064,6 +2080,7 @@ static int32_t enemy_exec(void* host) {
         *reinterpret_cast<int32_t*>(raw+0x6368)=e.primary_base_script;break;
     }
     case 547:g_speed_scale=arg_float(e,0);break;
+    case 550:e.group_id=arg_int(e,0);break;
     case 548: {
         const int delay[4]={arg_int(e,0),arg_int(e,1),arg_int(e,2),arg_int(e,3)};
         // 42aa20 maps Extra to the fourth difficulty-dependent value.

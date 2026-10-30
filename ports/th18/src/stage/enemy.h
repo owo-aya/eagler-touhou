@@ -101,7 +101,7 @@ struct Enemy {
     int32_t primary_anm_script; // +0x1498 槽 0 当前移动姿态组
     int32_t primary_base_script; // +0x149c 槽 0 基准脚本
     int32_t primary_anim_state; // +0x14a0
-    uint8_t pad14a4[4];
+    int32_t group_id; // +0x14a4 ECL550 设置，ECL551 按组清场
     int32_t animation_layer; // +0x14a8 ECL552，实际绘制层加 7
     float previous_x; // +0x14ac 上次世界位置，供死亡方向与移动朝向
     float previous_y; // +0x14b0
@@ -148,8 +148,8 @@ struct Enemy {
     uint8_t pad6370[0x67b4 - 0x6370];
     Enemy* self;  // +0x67b4 构造写 this，ECL VM 由此回指敌人
     uint8_t pad67b8[0x6824 - 0x67b8];
-    int32_t field6824;  // +0x6824 构造取 DAT_004ccce4
-    int32_t field6828;  // +0x6828 opcode 500 用：0 时置 1 并调 0x00439ec0
+    int32_t field6824;  // +0x6824 CreateEnemy 在首次 ECL 前取 DAT_004ccce4；ECL524 更新
+    int32_t field6828;  // +0x6828 待结转统计权重：ECL500/569 登记，阶段/ECL570 消费，清场清零
     int32_t field682c;  // +0x682c
     int32_t id;         // +0x6830 敌机唯一 ID（manager+0x90 递增分配）
     int32_t parent_id;  // +0x6834 创建者 ID
