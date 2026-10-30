@@ -122,7 +122,7 @@ struct Enemy {
     int32_t score;  // +0x621c SpawnArgs.score
     int32_t health; // +0x6220 当前生命
     int32_t health_max;  // +0x6224
-    int32_t health_previous; // +0x6228
+    int32_t health_previous; // +0x6228 当前阶段剩余生命：命中后 HP 减首个有效中断下界；ECL511 直接赋 HP
     int32_t health_scaled; // +0x622c 符卡累计扣血精度为普通 HP 的七倍
     int32_t phase_health_threshold; // +0x6230 当前阶段下界
     int32_t damage_accum; // +0x6234

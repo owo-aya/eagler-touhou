@@ -730,14 +730,29 @@ int32_t enemy_update_presentation(Enemy& e) {
     if(e.visual[0]) {
         auto* vm=e.visual[0];
         if(e.damage_flash!=0){vm->flags2&=~0xe0000u;--e.damage_flash;}
-        else if((e.flag&0x200000)!=0 && (e.flag&0x2000)==0) {
-            vm->color_alt=0xff0000ff;vm->flags2=(vm->flags2&~0xc0000u)|0x20000u;e.damage_flash=4;
-            int se=e.state6318;
-            if(se<0) {
-                const uint32_t flags=spell_manager()->flags;
-                se=(e.flag&0x40800000)!=0 && (flags&9)!=9 && e.health_previous<((flags&1)?200:900)?35:34;
+        else {
+            // 42ed40: phase timer +0x14ec, before its end-of-update advance.
+            const bool flash_frame=e.phase_time%4==0;
+            if(e.flag&0x80000000u) {
+                if(flash_frame){vm->color_alt=0xffff00ff;vm->flags2=(vm->flags2&~0xc0000u)|0x20000u;}
+                else vm->flags2&=~0xe0000u;
             }
-            sound_play_se_at(se,e.x);
+            if((e.flag&0x200000)!=0 && (e.flag&0x2000)==0) {
+                vm->color_alt=0xff0000ff;vm->flags2=(vm->flags2&~0xc0000u)|0x20000u;e.damage_flash=4;
+                int se=e.state6318;
+                if(se<0) {
+                    const uint32_t flags=spell_manager()->flags;
+                    se=(e.flag&0x40800000)!=0 && (flags&9)!=9 && e.health_previous<((flags&1)?200:900)?35:34;
+                }
+                sound_play_se_at(se,e.x);
+            } else if(!flash_frame) {
+                vm->flags2&=~0xe0000u;
+            } else {
+                const uint32_t flags=spell_manager()->flags;
+                if((e.flag&0x40800000)!=0 && (flags&9)!=9 && e.health_previous<((flags&1)?100:500)) {
+                    vm->color_alt=0xff0000ff;vm->flags2=(vm->flags2&~0xc0000u)|0x20000u;
+                }
+            }
         }
     }
     for(int slot=0;slot<14;++slot)if(auto* vm=e.visual[slot]) {
