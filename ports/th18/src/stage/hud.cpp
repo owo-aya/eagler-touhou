@@ -217,7 +217,8 @@ void update_boss_hud() {
 }
 
 bool countdown_visible() {
-    return g_stage->field1b8>=0 && find_enemy(g_enemy_manager->boss_id[0]) &&
+    // 43d515 / 43bde6: the retained GUI also runs between enemy managers.
+    return g_enemy_manager!=nullptr && g_stage->field1b8>=0 && find_enemy(g_enemy_manager->boss_id[0]) &&
         !(g_enemy_manager->flags88&1) && !g_stage->dialog_active &&
         !(stage_session_flags()&0x10000u);
 }

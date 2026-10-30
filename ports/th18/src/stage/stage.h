@@ -77,8 +77,8 @@ struct Stage {
     Thread* task_logic;     // +0x004 A 队 0x21 → 0x0043bb70
     Thread* task_bg;        // +0x008 B 队 0x35 → 0x0043d700（空任务）
     uint8_t pad00c[0x108 - 0x00c];
-    void* anm_hud_a;        // +0x108 HUD 数字用 ANM 句柄
-    void* anm_hud_b;        // +0x10c
+    AnmVm* clear_vm;        // +0x108 front.anm 0x6f; retained with the GUI across stages
+    AnmVm* clear_secondary_vm; // +0x10c also receives label 1 at 443e9b
     void* effect_handle;    // +0x114 0x00488be0 的表现对象句柄
     uint8_t pad114[0x11c - 0x114];
     int32_t timer;          // +0x11c 场景计时

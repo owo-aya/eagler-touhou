@@ -35,6 +35,7 @@
 #include "storage/storage.h"
 
 static void draw_clear_bonus();
+static bool g_stage_loaded, g_stage_started;
 
 namespace stage {
 static uint32_t message_events;
@@ -44,7 +45,7 @@ bool shop_active() {return active_shop!=nullptr;}
 static Thread* background_logic_task;
 static Thread* background_upper_task;
 static ThreadStatus background_logic(void*) {if(stage_session_started() || (stage_session_flags()&0x800))stage_background_update();return THREAD_CONTINUE;}
-static ThreadStatus background_upper_render(void*) {stage_background_render_upper();return THREAD_CONTINUE;}
+static ThreadStatus background_upper_render(void*) {if(g_stage_loaded)stage_background_render_upper();return THREAD_CONTINUE;}
 
 Stage* g_stage = nullptr;
 float g_speed_scale = 1.0f;
@@ -186,7 +187,7 @@ int32_t stage_load_data(Stage& stage) {
     stage.field144 = 0;
     stage.field148 = 0;
     stage.flags14c &= ~1u;
-    stage.field158 = 0;
+    stage.field158 = g_status.score;
     stage.field1b8 = -1;
     stage.field1c0 = -1;
 
@@ -235,35 +236,33 @@ void stage_destroy(Stage* stage) {
     thread_remove(background_upper_task);
     thread_remove(background_logic_task);
     thread_remove(stage->task_hud);
-    anm_release_resource(6);
+    if (stage->clear_vm) anm_vm_free(stage->clear_vm);
+    if (stage->clear_secondary_vm) anm_vm_free(stage->clear_secondary_vm);
+    if (stage->logo_anm) anm_release_resource(6);
     free(stage->msg_data);
     g_stage = nullptr;
     delete stage;
 }
 
 // 0x0043bb70：关卡逻辑线程（A 队 0x21）。已确认的每帧部分：
-//   flags bit0x100 时清 +0x1a4；+0x198 = +0x19c（波次快照）；
-//   波次按全局速度缩放 g_speed_scale（DAT_004ccbf0）推进：0.99 < s < 1.01 时
+//   flags bit0x100 时清 +0x1a4 并推进清关计时；新会话开战前仍然推进。
+//   计时按全局速度缩放 g_speed_scale（DAT_004ccbf0）推进：0.99 < s < 1.01 时
 //   wave_current += 1 且 wave_frac += 1.0，否则 wave_frac += s、wave_current = (int)wave_frac；
 //   flags bit0x1800 时再推进一次；达到 +0x1ac 的 wave_target 时切 0x800/0x1000 位并清计数。
 // 场景计时器、BGM/音效、Boss 血条等其余分支待 P1 后续片。
 ThreadStatus stage_logic(void* ctx) {
-    if(!stage_session_started())return THREAD_CONTINUE;
-    static int logic_calls = 0;
-    if (logic_calls < 8) { storage_log("stage_logic #%d", logic_calls); ++logic_calls; }
     auto& stage = *static_cast<Stage*>(ctx);
-    ++session().logic_frame;
-    g_status.score=session().score;
-    if ((stage.flags & 0x100) != 0 && stage.field1a4 != 0) stage.field1a4 = 0;
-
-    stage.wave_prev = stage.wave_current;
     const float speed = g_speed_scale;
-    if (speed > 0.99f && speed < 1.01f) {
-        stage.wave_current += 1;
-        stage.wave_frac += 1.0f;
-    } else {
-        stage.wave_frac += speed;
-        stage.wave_current = static_cast<int32_t>(stage.wave_frac);
+    if ((stage.flags & 0x100) != 0) {
+        stage.field1a4 = 0;
+        stage.wave_prev = stage.wave_current;
+        if (speed > 0.99f && speed < 1.01f) {
+            stage.wave_current += 1;
+            stage.wave_frac += 1.0f;
+        } else {
+            stage.wave_frac += speed;
+            stage.wave_current = static_cast<int32_t>(stage.wave_frac);
+        }
     }
 
     if ((stage.flags & 0x1800) != 0) {
@@ -283,6 +282,11 @@ ThreadStatus stage_logic(void* ctx) {
         stage.wave_frac = 0.0f;
         stage.wave_prev = 0;
     }
+    if(!stage_session_started())return THREAD_CONTINUE;
+    static int logic_calls = 0;
+    if (logic_calls < 8) { storage_log("stage_logic #%d", logic_calls); ++logic_calls; }
+    ++session().logic_frame;
+    g_status.score=session().score;
     hud_update();
     // 43bb70: Boss HUD/name precedes MSG (43c8aa), then ANM runs at A0x22.
     msg_update();
@@ -291,9 +295,7 @@ ThreadStatus stage_logic(void* ctx) {
     return THREAD_CONTINUE;
 }
 
-// 0x0043cd00：关卡 HUD 绘制线程（B 队 0x31）。绘制本体需要 ANM 运行时与文字管理器
-// （原版 ANM 句柄 stage+0x108/+0x110、文字管理器 DAT_004cf2ac），这些由 A 队 P1 提供；
-// 本函数只维持线程，等接口接上后补 0x0043cd00 的绘制序列。
+// 0x0043cd00：B 队 0x31；清关数字沿 +0x108 的 alpha 绘制，直到 VM 被删除。
 ThreadStatus stage_hud_render(void* ctx) {
     hud_render();
     draw_clear_bonus();
@@ -302,7 +304,7 @@ ThreadStatus stage_hud_render(void* ctx) {
 
 // 0x0043d700：B 队 0x35 的空任务，恒返回 1。
 ThreadStatus stage_bg_task(void* ctx) {
-    stage_background_render();
+    if(g_stage_loaded)stage_background_render();
     return THREAD_CONTINUE;
 }
 
@@ -334,9 +336,6 @@ static StageSession* g_stage_session = nullptr;
 static Thread* g_session_dispatcher;
 static Thread* g_input_dispatcher;
 static bool g_stage_transfer;
-static bool g_stage_loaded,g_stage_started;
-static AnmVm* g_stage_clear_vm;
-static uint32_t g_stage_clear_bonus;
 static Thread* g_clear_fade_logic;
 static Thread* g_clear_fade_render;
 static float g_clear_fade_time;
@@ -432,15 +431,16 @@ void stage_bomb_shake(int amplitude, int rise, int hold, int fall) {
 
 // 43cd00: the award follows front111's alpha at the original (224,200).
 static void draw_clear_bonus() {
-    if (g_stage_clear_vm == nullptr) return;
+    const auto& st = *stage::g_stage;
+    if (st.clear_vm == nullptr) return;
     text_set_group(2);
     text_set_style(4);
     text_set_life(0);
     text_set_size(1, 1);
     text_set_alignment(0, 0);
-    text_set_color((g_stage_clear_vm->color & 0xff000000u) | 0xffffffu);
+    text_set_color((st.clear_vm->color & 0xff000000u) | 0xffffffu);
     const TextPos pos{448, 400, 0};
-    text_draw_number(text_manager(), &pos, g_stage_clear_bonus);
+    text_draw_number(text_manager(), &pos, st.clear_bonus);
     text_set_color(0xffffffffu);
     text_set_alignment(1, 1);
     text_set_style(0);
@@ -525,13 +525,13 @@ void stage_finish() {
     }
     if (!spell_practice) {
         st.clear_bonus = stage * 1000000u;
-        g_stage_clear_bonus = st.clear_bonus;
         session().score = std::min(session().score + st.clear_bonus / 10, 999999999u);
         g_status.score = session().score;
-        g_stage_clear_vm = anm_vm_alloc(anm_get(5, "front.anm"));
-        g_stage_clear_vm->flags3 |= 0x1000;
-        anm_vm_set_script(g_stage_clear_vm, anm_get(5, "front.anm"), 0x6f);
-        anm_queue_add(g_stage_clear_vm);
+        st.clear_vm = anm_vm_alloc(anm_get(5, "front.anm"));
+        st.clear_vm->flags3 |= 0x1000;
+        anm_vm_set_script(st.clear_vm, anm_get(5, "front.anm"), 0x6f);
+        anm_queue_add(st.clear_vm);
+        anm_manage_vm(st.clear_vm, &st.clear_vm);
         st.flags |= 0x100;
         st.wave_prev = -1;
         st.wave_current = 0;
@@ -575,7 +575,6 @@ void stage_finish() {
     session().score = std::min(session().score + remaining_bonus / 10, 999999999u);
     g_status.score = session().score;
     st.clear_bonus += remaining_bonus;
-    g_stage_clear_bonus = st.clear_bonus;
     const bool continued = g_status.continues != 0;
     const bool has_blank = card_manager_owned(Blank);
     const uint64_t acquired = card_profile_record_clear(session().player, difficulty,
@@ -645,9 +644,8 @@ ThreadStatus session_update(void* ctx) {
         return THREAD_CONTINUE;
     }
 
-    // 0x10 计时分支：0 帧与 0x1e 帧各触发一次道具/练习对象调度（未移植，调用点保留在注释）。
-    // if (s->event_timer == 0) FUN_00443e60(s);
-    // else if (s->event_timer == 0x1e) FUN_004443c0(s);
+    // The initial/transfer time-zero and time-30 entries run in session_dispatch.
+    // An already started final-stage session keeps its separate ending clock.
 
     // 退出流程：bit4..6 任一置位 → 原版返回 3（THREAD_QUIT）结束会话任务。
     if ((s->flags & 0x70) != 0) return THREAD_QUIT;
@@ -678,13 +676,23 @@ ThreadStatus session_update(void* ctx) {
 
 static ThreadStatus session_dispatch(void*) {
     if(g_stage_started && (g_stage_session->flags&0x70)!=0)return THREAD_QUIT;
-    if(g_stage_clear_vm) {
-        anm_vm_update(g_stage_clear_vm);
-        if(g_stage_clear_vm->script_cursor<0 && (g_stage_clear_vm->flags2&1)==0){anm_vm_free(g_stage_clear_vm);g_stage_clear_vm=nullptr;}
-    }
     if(g_stage_loaded && !g_stage_started) {
         auto* s=g_stage_session;
-        if((s->flags&0x800)==0 && stage_background_has_previous()) {stage_background_begin_transition();s->flags|=0x800;}
+        auto& st=*stage::g_stage;
+        // 443860: the retained GUI clock gates the new session's time-zero entry.
+        if((st.flags&0x100)!=0 && st.wave_current<120 && (s->flags&0x10)==0)
+            return THREAD_CONTINUE;
+        if(s->event_timer==0) {
+            // 443e8e/443e9b: release both waiting scripts; their alpha still draws.
+            if(st.clear_vm)anm_set_label(st.clear_vm,1);
+            if(st.clear_secondary_vm)anm_set_label(st.clear_secondary_vm,1);
+            st.flags&=~0x100u;
+            st.wave_prev=-1;st.wave_current=0;st.wave_frac=0;
+            if(stage_background_has_previous()) {
+                stage_background_begin_transition();
+                s->flags|=0x800;
+            }
+        }
         if((s->flags&0x800)!=0 && s->event_timer<30) {
             s->field00c=s->event_timer;
             float& time=*reinterpret_cast<float*>(s->pad014);time+=stage::g_speed_scale;s->event_timer=int32_t(time);
@@ -761,8 +769,14 @@ void stage_session_load(StageSession* s) {
     bomb_begin_run(app_context()->selected_player);
     storage_log("session create: stage_create");
     storage_log("session: stage_create begin");
-    stage::stage_create();
-    stage::hud_create(app_context()->difficulty,app_context()->selected_player);
+    if(new_run) {
+        stage::stage_create();
+        stage::hud_create(app_context()->difficulty,app_context()->selected_player);
+    } else {
+        // 4424e0 -> 43a730: keep the GUI, its clear state, and its VM owner slots.
+        stage::stage_load_data(*stage::g_stage);
+        msg_load(stage::g_stage->msg_data,static_cast<AnmResource*>(stage::g_stage->logo_anm));
+    }
     storage_log("session: stage_create ok");
     storage_log("session create: resources");
     const stage::StageResources& res = stage::stage_resources(static_cast<stage::StageId>(stage_index));
@@ -824,7 +838,10 @@ void stage_session_destroy(StageSession* s) {
     if(!g_stage_loaded) {
         card_manager_end_run();g_stage_transfer=false;
         stage_background_destroy();
-        if(g_stage_clear_vm){anm_vm_free(g_stage_clear_vm);g_stage_clear_vm=nullptr;}
+        if(stage::g_stage) {
+            stage::hud_destroy();
+            stage::stage_destroy(stage::g_stage);
+        }
         thread_remove(s->task_render);g_stage_session=nullptr;g_stage_started=false;delete s;return;
     }
     if(stage::active_shop) {
@@ -834,11 +851,10 @@ void stage_session_destroy(StageSession* s) {
     msg_unload();
     score_save();
     const bool carry=g_stage_transfer && app_context()->next_state==0xc;
-    stage::hud_destroy();
     if(carry)card_manager_detach_player();
     else {
+        stage::hud_destroy();
         g_stage_transfer=false;
-        if(g_stage_clear_vm){anm_vm_free(g_stage_clear_vm);g_stage_clear_vm=nullptr;}
         card_manager_end_run();
     }
     bomb_end_run();
@@ -848,8 +864,16 @@ void stage_session_destroy(StageSession* s) {
     laser::destroy_laser_manager(laser::laser_manager);
     laser::destroy_manager(laser::manager);
     stage::destroy_enemy_manager(stage::g_enemy_manager);
-    if(carry)stage_background_retain_current();else stage_background_destroy();
-    stage::stage_destroy(stage::g_stage);
+    if(carry) {
+        // 4432c0 retains the GUI/HUD and old STD, but destroys the enemy manager.
+        stage_background_retain_current();
+        anm_release_resource(6);stage::g_stage->logo_anm=nullptr;
+        free(stage::g_stage->msg_data);stage::g_stage->msg_data=nullptr;
+        stage::g_stage->dialog_active=0;
+    } else {
+        stage_background_destroy();
+        stage::stage_destroy(stage::g_stage);
+    }
     if (g_stage_session == s) g_stage_session = nullptr;
     delete s;g_stage_loaded=g_stage_started=false;
     if(!carry)stage::g_speed_scale=1.0f;
