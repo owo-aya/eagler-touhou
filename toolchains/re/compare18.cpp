@@ -334,7 +334,7 @@ uint32_t scheduled_input(uint32_t tick) {
     }
     return selected ? selected->bits : 0;
 }
-bool commands(uint32_t& bits, uint32_t& stop_tick) {
+bool commands(uint32_t& stop_tick) {
     char line[160];
     for (;;) {
         std::printf("compare18 [s / c / n FRAMES / u HEX / p / q]> "); std::fflush(stdout);
@@ -345,9 +345,12 @@ bool commands(uint32_t& bits, uint32_t& stop_tick) {
             print_pair(current_original, current_candidate);
         } else if (line[0] == 'u') {
             unsigned value; if (sscanf_s(line + 1, "%x", &value) == 1) {
-                bits = value;
-                options.steps.push_back({original.tick + 1, bits});
-                if (recording) { std::fprintf(recording, "at %u %08x\n", original.tick + 1, bits); std::fflush(recording); }
+                // At an intra-frame checkpoint, current.tick is already N
+                // although original.tick (completed frames) is still N-1.
+                const uint32_t tick = current_original.tick + 1;
+                options.steps.push_back({tick, value});
+                if (recording) { std::fprintf(recording, "at %u %08x\n", tick, value); std::fflush(recording); }
+                std::printf("INPUT tick=%u bits=%08x\n", tick, value);
             }
         } else if (line[0] == 's') { stop_tick = original.tick + 1; return true; }
         else if (line[0] == 'c') { stop_tick = 0; return true; }
@@ -436,9 +439,9 @@ int run() {
     bool pause = !options.batch;
     bool matched = true;
     for (;;) {
-        uint32_t bits = scheduled_input(original.tick + 1);
-        if (pause && !commands(bits, stop_tick)) break;
-        if (recording && bits != original.bits) { std::fprintf(recording, "at %u %08x\n", original.tick + 1, bits); std::fflush(recording); }
+        if (pause && !commands(stop_tick)) break;
+        const bool frame_boundary = current_original.phase == FrameEnd || current_original.phase == MenuReady;
+        const uint32_t bits = frame_boundary ? scheduled_input(current_original.tick + 1) : original.bits;
         if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
             previous_original = current_original; previous_candidate = current_candidate; have_previous = true;
         }
