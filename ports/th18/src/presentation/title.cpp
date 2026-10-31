@@ -1035,6 +1035,10 @@ TitleScene* title_scene_create()
     TitleScene* scene = new TitleScene{};
     // 00452cb0/004533f0: the loading scene owns sig.anm script 0 only.
     scene->signature = create_vm(anm_get(1, "sig.anm"), 0);
+    // 452cb0 creates the effect manager (42ac70) during title loading, so its
+    // bullet/effect script templates are initialized before entering a menu.
+    anm_get(7, "bullet.anm");
+    anm_get(8, "effect.anm");
     text_loading_start(480.0f, 392.0f);
     scene->ready = true;
     scene->logic_thread = thread_create(title_logic_step);

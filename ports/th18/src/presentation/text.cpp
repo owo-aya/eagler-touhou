@@ -44,7 +44,6 @@ constexpr int kTextAnmIndex = 2;            // anm_get(2, "ascii.anm")
 
 TextManager* g_text_manager = nullptr;
 AnmVm* g_loading_vm = nullptr;
-bool g_loading_stopping = false;
 Thread* g_text_tasks[5];
 
 ThreadStatus update_text(void*) {
@@ -235,24 +234,6 @@ void text_queue_add(TextManager* text, const TextPos* pos, const char* str) {
 
 // sub_4198b0: 每帧任务。所有项 life 减一，life<0 的项丢弃并把后面的项前移。
 void text_update_task(TextManager* text) {
-    if (g_loading_vm != nullptr) {
-        anm_vm_update(g_loading_vm);
-        if (g_loading_stopping && g_loading_vm->script_cursor < 0) {
-            bool children_running = false;
-            for (int queue = 0; queue < 2; ++queue) {
-            for (AnmVm* vm = static_cast<AnmVm*>(queue == 0 ? anm_manager()->queue_head :
-                                               anm_manager()->queue_head2); vm != nullptr;
-                 vm = static_cast<AnmVm*>(vm->node_next)) {
-                if (vm->parent == g_loading_vm && vm->script_cursor >= 0)
-                    children_running = true;
-            }
-            }
-            if (!children_running) {
-                anm_vm_free(g_loading_vm);
-                g_loading_vm = nullptr;
-            }
-        }
-    }
     uint8_t* base = reinterpret_cast<uint8_t*>(text);
     int32_t count = load<int32_t>(base, kCountOffset);
     TextItem* queue = reinterpret_cast<TextItem*>(base + kQueueOffset);
@@ -273,19 +254,28 @@ void text_update_task(TextManager* text) {
 
 void text_loading_start(float x, float y) {
     uint8_t* base = reinterpret_cast<uint8_t*>(g_text_manager);
+    // 42cb90 leaves the active loading handle alone until 42cb60 releases it.
+    if (load<AnmVm*>(base, kLoadingVmOffset) != nullptr) return;
     AnmResource* ascii = load<AnmResource*>(base, kAsciiAnmOffset);
     g_loading_vm = anm_vm_alloc(ascii);
+    anm_vm_bind_script(g_loading_vm, ascii, 17);
     g_loading_vm->extra_x = x * 2.0f;
     g_loading_vm->extra_y = y * 2.0f;
-    anm_vm_set_script(g_loading_vm, ascii, 17);
+    anm_vm_update(g_loading_vm);
+    // This is a queued ANM root, not part of the priority-5 text update.
+    anm_manage_vm(g_loading_vm, &g_loading_vm);
     anm_queue_add(g_loading_vm);
-    g_loading_stopping = false;
     store<AnmVm*>(base, kLoadingVmOffset, g_loading_vm);
 }
 
 void text_loading_stop() {
-    anm_set_label(g_loading_vm, 1);
-    g_loading_stopping = true;
+    // Native label-by-handle accepts an empty handle. The fading root and its
+    // children remain in the ANM queues after +19268 has been cleared.
+    if (g_loading_vm != nullptr) {
+        anm_set_label(g_loading_vm, 1);
+        anm_manage_vm(g_loading_vm, nullptr);
+        g_loading_vm = nullptr;
+    }
     store<AnmVm*>(reinterpret_cast<uint8_t*>(g_text_manager), kLoadingVmOffset, nullptr);
 }
 
