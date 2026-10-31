@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-控制器、候选逻辑帧及恢复前观察点已集成并构建。固定输入加入 tick 577 的真实 Bomb 后，32 状态字、持卡及有效自机弹字段已匹配至战斗录像帧 1953，包括标题、首关加载、两个恢复前观察点及灵梦 Bomb；该范围内没有首差。控制器 tick 5000 时战斗仍停在该 Game Over 帧，不代表继续推进关卡。Boss、购买及进入第二关尚未跑通。临时 RNG／碰撞采集已移除。
+控制器、候选逻辑帧及恢复前观察点已集成并构建。固定输入含往返移动及两次决死 Bomb，32 状态字、持卡及有效自机弹字段已匹配至 tick 5000／录像帧 4879，包括标题、首关加载、两个恢复前观察点、灵梦 Bomb 与蓄力效果；该范围内没有首差。末端在 tick 4971 耗尽残机，包含 Game Over 过渡，首关尚未通关；Boss、购买及第二关流程未跑通。临时 RNG／碰撞采集已移除。
 
-从普通交互桌面运行。屏保桌面下曾出现 `CreateDevice=0x8876086c`；恢复 Default 输入桌面后双方均正常启动。使用 `build/native/compare18.exe`，旧 `toolchains/re/compare18.exe` 继承 Low 完整性标签，不能写现有比较用户目录。入口不修改 ACL、UAC 或完整性标签。
+从普通交互桌面运行。屏保桌面下曾出现 `CreateDevice=0x8876086c`；恢复 Default 输入桌面后双方均正常启动。使用 `build/native/compare18.exe`，旧 `toolchains/re/compare18.exe` 继承 Low 完整性标签，不能写现有比较用户目录。入口不修改 ACL、UAC 或完整性标签。曾一次在原版成绩载入 `463A30` 异常退出，后续未复现，原因仍未确定。
 
 ## 构建与启动
 
@@ -76,7 +76,7 @@ at 80 00000001
 at 81 00000000
 ```
 
-固定场景文件为 `ports/th18/portable/compare18-reimu-normal.input`：灵梦、Normal、bank 0 的 Kozuchi（42），同上述三次单帧确认，tick 140 起按住射击，tick 577 单帧 Bomb 救回决死。两份比较成绩文件的 bank 0 均为 `[42]`。可用 `compare.cmd --compare-load ports/th18/portable/compare18-reimu-normal.input` 继续定位。当前本地 `build/native/replay/th18_01.rpy` 为灵梦／Normal／第一关、3880 帧，没有完整跨关录像；Boss、购买和第二关操作仍需沿固定场景补齐。
+固定场景文件为 `ports/th18/portable/compare18-reimu-normal.input`：灵梦、Normal、bank 0 的 Kozuchi（42），同上述三次单帧确认，tick 140 起按住射击，tick 577、1867 单帧 Bomb 救回决死，tick 800 起左右往返。两份比较成绩文件的 bank 0 均为 `[42]`。可用 `compare.cmd --compare-load ports/th18/portable/compare18-reimu-normal.input` 继续定位。当前本地 `build/native/replay/th18_01.rpy` 为灵梦／Normal／第一关、3880 帧，没有完整跨关录像；Boss、购买和第二关操作仍需沿固定场景补齐。
 
 `--original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR` 可指定路径；`--compare-seed N` 可指定初始种子；`--help` 不启动游戏。
 

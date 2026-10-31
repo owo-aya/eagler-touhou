@@ -302,9 +302,9 @@ Point charge_normalize(Point a) {
     return length==0?Point{}:charge_scale(a,1.0f/length);
 }
 Point charge_jitter(float radius) {
-    // 405030 uses the visual RNG (4cf288), angle before distance.
-    const float direction=(float(rng_next(card_rng()))*4.6566129e-10f-1.0f)*pi;
-    return charge_polar(direction,visual_random()*radius);
+    // 405030 uses the gameplay RNG (4cf288), angle before distance.
+    const float direction=rng_float_pm1()*pi;
+    return charge_polar(direction,rng_float01()*radius);
 }
 void charge_path(AnmVm* vm,int duration,Point start,Point end,Point tangent_start,Point tangent_end) {
     // 405ad0 / ANM position interpolator: cubic Hermite, mode 8.
@@ -354,8 +354,8 @@ bool extra_charge_update(AnmVm* vm) {
             const Point end=charge_add(middle,charge_jitter(50));
             const Point direction=charge_normalize(charge_sub(end,start));
             const Point bend=charge_normalize(charge_add(direction,charge_normalize(charge_sub(center,end))));
-            const Point tangent_end=charge_scale(bend,visual_random()*200+200);
-            const Point tangent_start=charge_scale(direction,visual_random()*100+100);
+            const Point tangent_end=charge_scale(bend,rng_float01()*200+200);
+            const Point tangent_start=charge_scale(direction,rng_float01()*100+100);
             charge_path(particle,duration,start,end,tangent_start,tangent_end);
             charge.middle[n]=end;charge.tangent[n]=tangent_end;charge.phase[n]=1;
         } else if(charge.phase[n]==1 && particle->elapsed>=duration+1) {
