@@ -14,6 +14,7 @@
 #include "gameplay/score_data.h"
 #include "player/player.h"
 #include "cards/card_profile.h"
+#include "cards/card_manager.h"
 #include "cards/card_select.h"
 #include "presentation/anm.h"
 #include "presentation/text.h"
@@ -1049,6 +1050,8 @@ TitleMenu* title_menu_create()
     app_context()->extra_ending_view=-1; // 464b80 resets the Extra viewer global.
     TitleMenu* menu = new TitleMenu{};
     card_profile_init();
+    // 455040 cases 4/10 restore bank 0 through 407da0(1) before the menu.
+    card_manager_restore_deck(0);
     menu->scene = static_cast<TitleScene*>(app_context()->title_obj);
     menu->anm = anm_get(0x10, "title.anm");
     menu->anm_v = anm_get(0x11, "title_v.anm");

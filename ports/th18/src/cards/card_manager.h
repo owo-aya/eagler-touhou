@@ -67,6 +67,7 @@ const CardInfo* card_info_by_id(int32_t id); // FUN_00407d70 @ 0x407d70
 void card_manager_begin_run(const int32_t* ids, int count, uint32_t flags = CardAdd_NoImmediate);
 int32_t card_manager_acquire(CardId id, uint32_t flags);
 void card_manager_clear_cards(); // 原407da0(0)：保留本局取得记录
+void card_manager_restore_deck(int bank); // 原407da0(1)：重建成绩文件中选中组的装备。
 void card_manager_end_run();
 void card_manager_on_player_move();
 void card_manager_handle_input(); // Player state1，Bomb之后、移动/射击之前

@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "cards/card_info.h"
+#include "cards/card_manager.h"
 #include "gameplay/score_data.h"
 #include "resources/dat.h"
 
@@ -130,6 +131,8 @@ CardId card_profile_deck_id(int bank, int slot) {
 }
 void card_profile_set_deck_card(int bank, int slot, CardId id) {
     score_data().state[0x150 + bank * 16 + slot] = static_cast<uint8_t>(id);
+    // 413af0 saves the changed slot and calls 407da0(1) immediately.
+    card_manager_restore_deck(bank);
 }
 const CardId* card_profile_order() { return g_order; }
 bool card_profile_cleared(int player, int difficulty) {

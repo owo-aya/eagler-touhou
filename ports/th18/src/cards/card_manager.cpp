@@ -108,6 +108,7 @@ ThreadStatus render(void*) {
 } // namespace
 
 void card_manager_begin_run(const int32_t* ids, int count, uint32_t flags) {
+    card_manager_clear_cards(); // Release the title's equipped instances before the run setup.
     std::memset(&g_cards, 0, sizeof(g_cards));
     g_cards.lily_multiplier = 1.0f;
     g_instance_count = 0;
@@ -249,6 +250,15 @@ int32_t card_manager_acquire(CardId id, uint32_t flags) {
     // flags == 1 (initial equipment). Buying a card preserves the active HUD.
     if (card && flags != CardAdd_NoImmediate && g_task) stage::hud_refresh_cards(false);
     return g_instance_count;
+}
+
+void card_manager_restore_deck(int bank) {
+    card_manager_clear_cards();
+    // 407da0(1) clears the 56 acquisition entries, then creates every saved
+    // slot with flags=1, including NULL slots; it does not attach a Player.
+    std::memset(g_cards.owned, 0, size_t(Null) * sizeof(g_cards.owned[0]));
+    for (int i = 0; i < card_profile_deck_count(bank); ++i)
+        card_manager_acquire(card_profile_deck_id(bank, i), CardAdd_NoImmediate);
 }
 
 void card_manager_on_shot(AttackObject* shot) {
