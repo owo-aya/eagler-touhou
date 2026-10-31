@@ -9,6 +9,7 @@
 #include "player/player.h"
 #include "cards/card_manager.h"
 #include "stage/session.h"
+#include "stage/enemy.h"
 #include "presentation/title.h"
 #include "replay/replay.h"
 
@@ -59,6 +60,29 @@ void publish(ComparePhase phase) {
         f[FieldPlayerX] = float_bits(g_player->x);
         f[FieldPlayerY] = float_bits(g_player->y);
         f[FieldPlayerState] = g_player->state;
+        for (int i = 0; i < player_bullet_count(); ++i) {
+            const PlayerBullet& shot = *player_bullet_at(i);
+            if (!(shot.flags & 1u)) continue;
+            const auto& motion = *reinterpret_cast<const Motion*>(shot.motion);
+            auto& observed = out.shots[out.shot_count++];
+            observed = {
+                uint32_t(i), shot.flags, float_bits(motion.x), float_bits(motion.y), float_bits(motion.z),
+                float_bits(shot.angle), float_bits(shot.half_width), float_bits(shot.half_height),
+                uint32_t(shot.life_prev), uint32_t(shot.life), float_bits(shot.life_f),
+                uint32_t(shot.damage), uint32_t(shot.damage_accum), uint32_t(shot.damage_max),
+                uint32_t(shot.hit_interval), uint32_t(shot.last_hit_enemy), uint32_t(shot.hit_cooldown),
+                uint32_t(shot.hit_type), uint32_t(shot.attack_id), uint32_t(shot.kind)
+            };
+            if (shot.kind == 1) {
+                observed.target_id = player_attack_pool(g_player)[shot.attack_id].unk_090;
+                if (auto* target = stage::find_enemy(observed.target_id)) {
+                    observed.target_present = 1;
+                    observed.target_x = float_bits(target->x);
+                    observed.target_y = float_bits(target->y);
+                    observed.target_z = float_bits(target->z);
+                }
+            }
+        }
     }
     title_compare_state(f[FieldMenuState], f[FieldMenuSubstate]);
     // Title readiness is a real observation point with no stage session.

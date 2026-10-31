@@ -47,6 +47,7 @@ HANDLE ready, resume, mapping;
 CompareChannel* channel;
 Snapshot previous_original{}, previous_candidate{}, current_original{}, current_candidate{};
 bool have_previous;
+int focus_shot = -1;
 FILE* recording;
 volatile LONG interrupted;
 
@@ -112,6 +113,37 @@ void capture(Snapshot& out, ComparePhase phase) {
         f[FieldPlayerX] = word(player + kPlayerX);
         f[FieldPlayerY] = word(player + kPlayerY);
         f[FieldPlayerState] = word(player + kPlayerState);
+        // 45de40/45be90: 1024 slots, stride 9c, starting at Player+20574.
+        uint32_t shots[1024][0x9c / 4];
+        read(player + 0x20574, shots, sizeof(shots));
+        uint32_t attacks[512][0xf8 / 4];
+        read(player + 0x1570, attacks, sizeof(attacks));
+        struct Target { uint32_t id, xyz[3]; };
+        std::vector<Target> targets;
+        if (uint32_t manager = word(kEnemyManagerPointer)) {
+            for (uint32_t node = word(manager + 0x18c); node;) {
+                uint32_t link[2]; read(node, link, sizeof(link));
+                Target target{word(link[0] + 0x6830), {}};
+                read(link[0] + 0x1270, target.xyz, sizeof(target.xyz));
+                targets.push_back(target);
+                node = link[1];
+            }
+        }
+        for (uint32_t i = 0; i < 1024; ++i) {
+            const auto* s = shots[i];
+            if (!(s[0] & 1u)) continue;
+            auto& observed = out.shots[out.shot_count++];
+            observed = {i, s[0], s[7], s[8], s[9], s[3], s[5], s[6],
+                s[24], s[25], s[26], s[29], s[30], s[31], s[32], s[33], s[34], s[35], s[36], s[38]};
+            if (observed.kind == 1) {
+                observed.target_id = attacks[observed.attack_id][0x90 / 4];
+                for (const auto& target : targets) if (target.id == observed.target_id) {
+                    observed.target_present = 1;
+                    observed.target_x = target.xyz[0]; observed.target_y = target.xyz[1]; observed.target_z = target.xyz[2];
+                    break;
+                }
+            }
+        }
     }
     uint32_t menu = word(kMenuPointer);
     f[FieldMenuState] = menu ? word(menu + 0x18) : 0xffffffffu;
@@ -392,11 +424,22 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
         std::printf("  card[%u] id/value/flags/timer/float: %u/%u/%x/%u/%08x | %u/%u/%x/%u/%08x\n",
             i, x.id,x.value,x.flags,x.timer,x.timer_float,y.id,y.value,y.flags,y.timer,y.timer_float);
     }
+    std::printf("  player_shots.count        %u  %u\n", a.shot_count, b.shot_count);
+    for (uint32_t i = 0; i < a.shot_count || i < b.shot_count; ++i) {
+        const auto& x = a.shots[i]; const auto& y = b.shots[i];
+        if (!std::memcmp(&x, &y, sizeof(x)) && int(x.slot) != focus_shot) continue;
+        uint32_t av[25], bv[25];
+        std::memcpy(av, &x, sizeof(x)); std::memcpy(bv, &y, sizeof(y));
+        std::printf("  player_shot slots=%u/%u (original/candidate)\n", x.slot, y.slot);
+        for (size_t j = 1; j < 25; ++j)
+            std::printf("    %-23s %08x  %08x%s\n", kCompareShotNames[j], av[j], bv[j], av[j] == bv[j] ? "" : " *");
+    }
 }
 bool compare() {
     const auto& a = current_original; const auto& b = current_candidate;
     const char* name = nullptr;
     uint32_t x = 0, y = 0;
+    focus_shot = -1;
     std::string card_name;
     if (a.tick != b.tick) { name = "alignment.tick"; x = a.tick; y = b.tick; }
     else if (a.phase != b.phase) { name = "alignment.phase"; x = a.phase; y = b.phase; }
@@ -412,6 +455,20 @@ bool compare() {
                 name = card_name.c_str(); x = av[j]; y = bv[j]; break;
             }
         }
+    }
+    if (!name && a.shot_count != b.shot_count) {
+        name = "player_shots.count"; x = a.shot_count; y = b.shot_count;
+    }
+    for (uint32_t i = 0; i < a.shot_count || i < b.shot_count; ++i) {
+        uint32_t av[25], bv[25];
+        std::memcpy(av, &a.shots[i], sizeof(av)); std::memcpy(bv, &b.shots[i], sizeof(bv));
+        if (!std::memcmp(av, bv, sizeof(av))) continue;
+        focus_shot = i < a.shot_count ? a.shots[i].slot : b.shots[i].slot;
+        if (!name) for (size_t j = 0; j < 25; ++j) if (av[j] != bv[j]) {
+            card_name = "player_shots[" + std::to_string(focus_shot) + "]." + kCompareShotNames[j];
+            name = card_name.c_str(); x = av[j]; y = bv[j]; break;
+        }
+        break;
     }
     if (!name) return true;
     std::printf("FIRST_DIFF tick=%u stage=%u replay_frame=%u phase=%s field=%s original=%08x (%u) candidate=%08x (%u)\n",

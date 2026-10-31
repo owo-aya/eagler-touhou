@@ -28,6 +28,7 @@ constexpr uint32_t kReplayStageStart = 0x462ea0;
 constexpr uint32_t kReplayShopResult = 0x4178d4;
 constexpr uint32_t kApp = 0x4ccdf0;
 constexpr uint32_t kPlayerPointer = 0x4cf410;
+constexpr uint32_t kEnemyManagerPointer = 0x4cf2d0;
 
 constexpr uint32_t kStatusCurrentStage = kStatus;
 constexpr uint32_t kStatusStartStage = kStatus + 4;

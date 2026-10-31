@@ -35,10 +35,25 @@ inline constexpr const char* kComparePhaseNames[] = {
     "menu-ready", "frame-end", "before-stage-cards", "before-stage-start", "before-shop-result"
 };
 struct CompareCard { uint32_t id, value, flags, timer, timer_float; };
+struct CompareShot {
+    uint32_t slot;
+    uint32_t flags, x, y, z, angle, width, height;
+    uint32_t life_previous, life, life_float, damage, damage_accum, damage_max;
+    uint32_t hit_interval, last_enemy, hit_cooldown, hit_group, attack_id, kind;
+    uint32_t target_id, target_present, target_x, target_y, target_z;
+};
+inline constexpr const char* kCompareShotNames[] = {
+    "slot", "flags", "x_bits", "y_bits", "z_bits", "angle_bits", "width_bits", "height_bits",
+    "life_previous", "life", "life_float_bits", "damage", "damage_accum", "damage_max",
+    "hit_interval", "last_enemy", "hit_cooldown", "hit_group", "attack_id", "kind",
+    "target_id", "target_present", "target_x_bits", "target_y_bits", "target_z_bits"
+};
 struct Snapshot {
     uint32_t tick, phase;
     uint32_t fields[kCompareFieldCount];
     CompareCard cards[256];
+    uint32_t shot_count;
+    CompareShot shots[1024];
 };
 struct CompareChannel {
     uint32_t input, seed, initialize, quit;
