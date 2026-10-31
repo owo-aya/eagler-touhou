@@ -46,7 +46,7 @@ static_assert(offsetof(Player, sht) == 0x47940);
 Player* g_player = nullptr;           // DAT_004cf410
 int32_t g_player_character = 0;       // DAT_004cccf4  pl00..pl03
 int32_t g_player_shot_type = 0;       // DAT_004cccf8  与角色相加选 SHT 条目
-GameStatusBlock g_status = {};        // 0x4cccdc
+GameStatusBlock g_status = {.difficulty = 1}; // Original image: DAT_004ccd00 starts at Normal.
 
 namespace {
 int32_t player_bullet_alloc(const float* pos,float angle,int32_t life,int32_t damage,
