@@ -108,13 +108,13 @@ void vm_position(AnmVm* vm, float* pos) {
     }
 }
 
-void start_orb(int slot, int index, int damage, bool reverse) {
+void start_orb(int slot, int index, int damage, bool reverse, float angle) {
     ReimuOrb& orb = g_orbs[slot];
     orb = {};
     std::memcpy(orb.pos, &g_player->x, sizeof(orb.pos));
     orb.center[0] = g_player->x;
     orb.center[1] = g_player->y;
-    orb.angle = wrap_angle(index * (kPi / 4.0f));
+    orb.angle = angle;
     orb.radial_speed = reverse ? -0.049087386f : 0.049087386f;
     orb.angular_speed = reverse ? -0.104719758f : 0.104719758f;
     create_vm(g_enhanced ? 23 : 22, orb.pos, &orb.vm);
@@ -165,11 +165,21 @@ stage::Enemy* nearest_enemy(float x, float y) {
 void update_reimu() {
     invulnerable(40);
     if (g_secondary) position_vm(g_secondary, &g_player->x);
-    if (g_timer != g_previous_timer && g_timer == 0)
-        for (int i = 0; i < 8; ++i) start_orb(i, i, 15, false);
+    if (g_timer != g_previous_timer && g_timer == 0) {
+        // 421a07: advance and wrap the single-precision phase after each orb.
+        float angle = 0.0f;
+        for (int i = 0; i < 8; ++i) {
+            start_orb(i, i, 15, false, angle);
+            angle = wrap_angle(angle + kPi / 4.0f);
+        }
+    }
     if (g_timer != g_previous_timer && g_enhanced && g_timer == 80) {
         sound_play_se_at(44, g_player->x);
-        for (int i = 0; i < 8; ++i) start_orb(8 + i, i, 7, true);
+        float angle = 0.0f;
+        for (int i = 0; i < 8; ++i) {
+            start_orb(8 + i, i, 7, true, angle);
+            angle = wrap_angle(angle + kPi / 4.0f);
+        }
     }
     if (g_timer == (g_enhanced ? 320 : 200)) {
         finish_reimu_orbs();
@@ -193,17 +203,22 @@ void update_reimu() {
                 orb.angle = wrap_angle(orb.angle + orb.angular_speed);
             }
             orb.radius += orb.radial_speed * stage::g_speed_scale;
-            const float x = orb.center[0] + std::cos(orb.angle) * orb.radius;
-            const float y = orb.center[1] + std::sin(orb.angle) * orb.radius;
+            // 404dd0 retains the trigonometric result through the multiply,
+            // then stores each offset as float before adding the center.
+            const float dx = static_cast<float>(std::cos(double(orb.angle)) * orb.radius);
+            const float dy = static_cast<float>(std::sin(double(orb.angle)) * orb.radius);
+            const float x = orb.center[0] + dx;
+            const float y = orb.center[1] + dy;
             orb.pos[0] = x;
             orb.pos[1] = y;
         } else {
             if (changed && orb.timer == launch) {
-                orb.angle = std::atan2(orb.velocity[1], orb.velocity[0]);
-                orb.speed = std::hypot(orb.velocity[0], orb.velocity[1]);
+                orb.angle = static_cast<float>(std::atan2(double(orb.velocity[1]), double(orb.velocity[0])));
+                const float speed_squared = orb.velocity[0] * orb.velocity[0] + orb.velocity[1] * orb.velocity[1];
+                orb.speed = static_cast<float>(std::sqrt(double(speed_squared)));
             } else if (changed) {
               if (stage::Enemy* target = nearest_enemy(orb.pos[0], orb.pos[1])) {
-                const float target_angle = std::atan2(target->y - orb.pos[1], target->x - orb.pos[0]);
+                const float target_angle = static_cast<float>(std::atan2(double(target->y - orb.pos[1]), double(target->x - orb.pos[0])));
                 const float turn = wrap_angle(target_angle - orb.angle);
                 if (std::fabs(turn) < kPi / 4.0f) {
                     if (std::fabs(turn) < 0.261799395f) orb.speed = std::min(8.0f, orb.speed + 0.2f);
@@ -214,8 +229,9 @@ void update_reimu() {
                 orb.speed *= 0.9f;
               }
             }
-            orb.pos[0] += std::cos(orb.angle) * orb.speed * stage::g_speed_scale;
-            orb.pos[1] += std::sin(orb.angle) * orb.speed * stage::g_speed_scale;
+            const float distance = orb.speed * stage::g_speed_scale;
+            orb.pos[0] += static_cast<float>(std::cos(double(orb.angle)) * distance);
+            orb.pos[1] += static_cast<float>(std::sin(double(orb.angle)) * distance);
         }
         orb.pos[0] = std::floor(orb.pos[0] * 100.0f) / 100.0f;
         orb.pos[1] = std::floor(orb.pos[1] * 100.0f) / 100.0f;
