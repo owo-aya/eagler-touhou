@@ -472,7 +472,7 @@ int run() {
 }
 int wmain(int argc, wchar_t** argv) {
     wchar_t exe[1024]; GetModuleFileNameW(nullptr, exe, 1024);
-    const auto root = parent(parent(parent(exe)));
+    const auto root = fullpath(parent(exe) + L"\\..\\..\\..\\..");
     options.original = root + L"\\toolchains\\game18\\th18.exe";
     options.candidate = root + L"\\ports\\th18\\build\\native\\th18.exe";
     options.original_user = parent(options.candidate) + L"\\compare-original";
@@ -508,9 +508,9 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
-    // This host has actually launched low-integrity children: cfg writes fail
-    // and desktop/D3D access fails. Diagnose that launch context before creating
-    // two GUI processes; do not change ACLs or replace the user's configuration.
+    // Old toolchains/re images inherited that directory's Low label and lowered
+    // themselves even when invoked from a Medium terminal. The build now emits
+    // to build/native; changing terminal or Explorer cannot fix an old image.
     HANDLE token; OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
     DWORD size = 0; GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
     std::vector<uint8_t> token_data(size);
@@ -519,8 +519,9 @@ int wmain(int argc, wchar_t** argv) {
     DWORD integrity = *GetSidSubAuthority(label->Label.Sid, *GetSidSubAuthorityCount(label->Label.Sid) - 1);
     CloseHandle(token);
     if (integrity < SECURITY_MANDATORY_MEDIUM_RID) {
-        std::fprintf(stderr, "compare18: low-integrity launch (RID=%lu): writing the medium-integrity user directory is blocked; this host also denied desktop/D3D9 access in this launch context.\n"
-            "Open ports\\th18\\portable\\compare.cmd from normal Windows Explorer. No administrator rights or ACL changes are needed.\n", integrity);
+        std::fprintf(stderr, "compare18: controller process is Low integrity (RID=%lu).\n"
+            "Rebuild with toolchains\\re\\compare18-build.cmd, then use ports\\th18\\portable\\compare.cmd\n"
+            "or ports\\th18\\build\\native\\compare18.exe. The old toolchains\\re image inherits a Low label.\n", integrity);
         return 2;
     }
     int result;

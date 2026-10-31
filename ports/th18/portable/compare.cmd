@@ -12,7 +12,7 @@ for %%D in (compare-original compare-candidate) do (
     )
 )
 pushd "%ROOT%"
-"%ROOT%\toolchains\re\compare18.exe" %*
+"%NATIVE%\compare18.exe" %*
 set "RESULT=%ERRORLEVEL%"
 popd
 echo compare18 exit=%RESULT%
