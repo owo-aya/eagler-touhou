@@ -85,6 +85,8 @@ bool replay_load(const char* name, bool from_dat);
 void replay_begin_record(const ConfigBlob& config);
 void replay_close();
 ReplayMode replay_mode();
+// A0x11 readiness is independent of the session's GUI/STD start clock.
+bool replay_stage_ready();
 uint32_t replay_compare_frame();
 const ReplayInfo& replay_info();
 bool replay_has_stage(int32_t stage);
@@ -97,7 +99,8 @@ const int32_t* replay_stage_cards();
 int32_t replay_stage_card_count();
 // 00462d20: after initial cards are installed with flags=1, before STD creation
 // and card_manager_stage_start. Capture/restore card values and selected card.
-// Clears battle input and leaves replay input disabled until start_stage.
+// Clears battle input. Playback waits for start_stage; recording may write
+// provisional frames which start_stage discards.
 void replay_prepare_stage_cards();
 // 00462ea0: after STD, card slot13/slot0 and Enemy/ECL resource creation;
 // before creating the "main" enemy and before the first gameplay frame.

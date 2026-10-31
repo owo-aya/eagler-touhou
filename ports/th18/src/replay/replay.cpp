@@ -261,6 +261,7 @@ void replay_begin_record(const ConfigBlob& config) {
 }
 
 ReplayMode replay_mode() { return g_mode; }
+bool replay_stage_ready() { return g_ready; }
 const ReplayInfo& replay_info() { return g_info; }
 bool replay_has_stage(int32_t stage) { return g_stages[stage].present; }
 const ReplayStageHeader& replay_stage_header(int32_t stage) { return g_stages[stage].header; }
@@ -313,12 +314,19 @@ void replay_prepare_stage_cards() {
     // 462dc7 / 462e7e reset +20c after the card checkpoint, including
     // continuation into the next stage. Its entry still observes the old frame.
     g_frame = 0;
+    // Record A0x11 can write while the GUI/STD transfer runs. Playback's
+    // per-stage cursor stays at -1 until 462ea0 restores its starting state.
+    g_ready = g_mode == ReplayMode::Record;
 }
 
 void replay_start_stage() {
     compare_checkpoint(StageStart);
     auto& header = g_stages[g_stage].header;
     if (g_mode == ReplayMode::Record) {
+        // 462f02 -> 463180 discards the provisional input blocks, then
+        // 4630e0 starts the actual stage recording at frame zero.
+        g_stages[g_stage].frames.clear();
+        g_stages[g_stage].fps.clear();
         capture_status(header.initial_status);
         header.x_sub = g_player->x_sub;
         header.y_sub = g_player->y_sub;

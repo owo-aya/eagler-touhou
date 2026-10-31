@@ -703,9 +703,15 @@ static ThreadStatus session_dispatch(void*) {
     return g_stage_started?session_update(g_stage_session):THREAD_CONTINUE;
 }
 static ThreadStatus battle_input_dispatch(void*) {
-    if(!g_stage_started)return THREAD_CONTINUE;
+    // 462940 / 462a50 survive session replacement. The old replay cursor
+    // remains live until 462d20 prepares the next stage.
+    if(!g_stage_session)return THREAD_CONTINUE;
     if(replay_mode()==ReplayMode::Playback) {
         if(stage::active_shop)return THREAD_CONTINUE;
+        if(!replay_stage_ready()) {
+            input_battle_clear();
+            return THREAD_CONTINUE;
+        }
         uint32_t held;
         if(replay_next_input(held))input_battle_update(held);
         else {
@@ -766,6 +772,7 @@ void stage_session_load(StageSession* s) {
             card_manager_acquire(Magatama2, 0);
     }
     replay_prepare_stage_cards();
+    g_input_dispatcher->flags|=2; // 462d4b: A0x11 joins the paused game tasks.
     bomb_begin_run(app_context()->selected_player);
     storage_log("session create: stage_create");
     storage_log("session: stage_create begin");
