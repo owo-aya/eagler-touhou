@@ -247,6 +247,9 @@ bool replay_load(const char* name, bool from_dat) {
 void replay_begin_record(const ConfigBlob& config) {
     replay_close();
     g_mode = ReplayMode::Record;
+    // 4615e0(Record) initializes +20c to -1; 462d20 resets it only after
+    // the stage-card observation/capture, before the first recorded frame.
+    g_frame = 0xffffffffu;
     std::memset(g_info.name, ' ', 8);
     g_info.config = config;
     g_info.player = session().player;
