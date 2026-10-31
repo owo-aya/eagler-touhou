@@ -265,7 +265,7 @@ const ReplayStageHeader& replay_stage_header(int32_t stage) { return g_stages[st
 void replay_begin_stage(int32_t stage_index) {
     g_stage = stage_index;
     g_ready = false;
-    g_frame = g_fps_cursor = 0;
+    g_fps_cursor = 0;
     g_finished = false;
     auto& stage = g_stages[g_stage];
     g_display_offset = stage.fps_offset;
@@ -302,6 +302,9 @@ void replay_prepare_stage_cards() {
     } else if (g_mode == ReplayMode::Playback) {
         apply_card_values(header.initial_values, header.initial_selected);
     }
+    // 462dc7 / 462e7e reset +20c after the card checkpoint, including
+    // continuation into the next stage. Its entry still observes the old frame.
+    g_frame = 0;
 }
 
 void replay_start_stage() {
