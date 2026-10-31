@@ -1349,7 +1349,23 @@ static void bullet_extra_update(EnemyBullet& b) {
                 break;
             case 8:
                 if(time>=x.i[0])end=true;
-                else {b.speed+=x.f[0]*g_speed_scale;b.angle=bullet_turn_angle(bullet_turn_angle(b.angle+x.f[1]*g_speed_scale));b.vx=std::cos(b.angle)*b.speed;b.vy=std::sin(b.angle)*b.speed;time+=timer_step;}
+                else {
+                    b.speed+=x.f[0]*g_speed_scale;
+                    b.angle=bullet_turn_angle(bullet_turn_angle(b.angle+x.f[1]*g_speed_scale));
+                    // 424263 -> 429bc0: multiply before rounding each component to float.
+                    const float angle=b.angle,speed=b.speed;
+                    float vx,vy;
+                    __asm {
+                        fld angle
+                        fsincos
+                        fmul speed
+                        fstp vx
+                        fmul speed
+                        fstp vy
+                    }
+                    b.vx=vx;b.vy=vy;
+                    time+=timer_step;
+                }
                 break;
             case 0x40000000: {
                 // 428460: ease velocity toward a player-relative direction, then derive polar motion.
