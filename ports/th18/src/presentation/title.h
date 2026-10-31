@@ -13,3 +13,5 @@ TitleMenu* title_menu_create();
 void title_menu_destroy(TitleMenu* menu);
 // ASCII 19's label-1 fade continues after the title menu leaves for gameplay.
 void title_finish_ambient_step();
+// Native TitleMenu +18/+20; 0xffffffff when no title menu exists.
+void title_compare_state(uint32_t& state, uint32_t& substate);

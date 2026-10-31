@@ -1,626 +1,518 @@
+#define NOMINMAX
 #include <windows.h>
-#include <conio.h>
 #include <shlobj.h>
 #include <cstdio>
-#include <cwchar>
 #include <cstring>
+#include <cwchar>
 #include <string>
-#include <userenv.h>
 #include <vector>
-
+#include <map>
+#include <stdexcept>
 #include "compare_fields.h"
 #include "th18_layout.h"
-
-#pragma comment(lib, "user32.lib")
 #pragma comment(lib, "shell32.lib")
-#pragma comment(lib, "userenv.lib")
-
-enum StepKind {
-    StepInput = 'i',
-    StepWait = 'w',
-    StepPrint = 'p',
-    StepStop = 's',
-};
-
-struct Step {
-    StepKind kind;
-    uint32_t bits;
-    uint32_t end_tick;
-};
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "advapi32.lib")
 
 namespace {
-
-struct Recipe {
-    uint32_t seed;
-    bool seed_set;
-    std::vector<Step> steps;
+struct InputStep { uint32_t tick, bits; };
+struct Options {
+    std::wstring original, candidate, game, original_user, candidate_user, load, save;
+    uint32_t seed = 0x1234, limit = 0;
+    bool batch = false;
+    std::vector<InputStep> steps;
 };
-
-enum ThreadStop {
-    StopNone,
-    StopException,
-    StopBoundary,
-    StopQuit,
+struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
+struct Original {
+    PROCESS_INFORMATION process{};
+    std::map<DWORD, HANDLE> threads;
+    std::vector<Hook> hooks;
+    DEBUG_EVENT pending{};
+    Hook* stepping = nullptr;
+    DWORD stepping_thread = 0;
+    std::vector<HANDLE> suspended;
+    bool held = false, input_seen = false, started = false, exited = false;
+    uint32_t tick = 0, bits = 0;
 };
+Options options;
+Original original;
+PROCESS_INFORMATION candidate{};
+HANDLE ready, resume, mapping;
+CompareChannel* channel;
+Snapshot previous_original{}, previous_candidate{}, current_original{}, current_candidate{};
+bool have_previous;
+FILE* recording;
+volatile LONG interrupted;
 
-const HANDLE kNoThread = nullptr;
-
-struct Process {
-    STARTUPINFOW start = {sizeof(start)};
-    PROCESS_INFORMATION info{};
-    void* environment = nullptr;
-    HANDLE ready;
-    HANDLE mapping;
-    Snapshot* snapshot;
-    HWND window = nullptr;
-    bool has_window;
-};
-
-struct DebugThread {
-    DWORD id;
-    HANDLE handle;
-    ThreadStop stop = StopNone;
-};
-
-struct Hook {
-    void* address;
-    uint8_t original;
-};
-
-struct Target {
-    Process process;
-    DebugThread thread;
-    Hook input_hook;
-    Hook boundary_hook;
-    uint32_t tick = 0;
-    uint32_t forced_bits = 0;
-    bool halted = false;
-    const Recipe* recipe = nullptr;
-    size_t step_index = 0;
-    bool seeded;
-};
-
-uint32_t parse_bits(const wchar_t* text) {
-    return static_cast<uint32_t>(wcstoul(text, nullptr, 0));
+BOOL WINAPI interrupt(DWORD) { InterlockedExchange(&interrupted, 1); return TRUE; }
+void read(uint32_t address, void* data, size_t size) {
+    if (!ReadProcessMemory(original.process.hProcess, reinterpret_cast<void*>(address), data, size, nullptr))
+        throw std::runtime_error("ReadProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
 }
-
-uint32_t parse_tick(const wchar_t* text) {
-    return static_cast<uint32_t>(wcstoul(text, nullptr, 10));
+uint32_t word(uint32_t address) { uint32_t result; read(address, &result, 4); return result; }
+void write(uint32_t address, const void* data, size_t size) {
+    if (!WriteProcessMemory(original.process.hProcess, reinterpret_cast<void*>(address), data, size, nullptr))
+        throw std::runtime_error("WriteProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
 }
-
-void add_step(Recipe& recipe, StepKind kind, uint32_t bits, uint32_t end_tick) {
-    if ((kind == StepWait || kind == StepPrint || kind == StepStop) && end_tick == 0)
-        return;
-    recipe.steps.push_back({kind, bits, end_tick});
+void put(uint32_t address, uint32_t value) { write(address, &value, 4); }
+void patch(Hook& hook, bool install) {
+    const uint8_t byte = install ? 0xcc : hook.byte;
+    write(hook.address, &byte, 1);
+    FlushInstructionCache(original.process.hProcess, reinterpret_cast<void*>(hook.address), 1);
 }
-
-void load_recipe(Recipe& recipe, const wchar_t* path) {
-    FILE* file = _wfopen(path, L"r");
-    if (file == nullptr) return;
-    char line[256];
-    while (std::fgets(line, sizeof(line), file) != nullptr) {
-        char kind[8] = {};
-        unsigned bits = 0;
-        unsigned end_tick = 0;
-        if (std::sscanf(line, "seed %x", &bits) == 1) {
-            recipe.seed_set = true;
-            recipe.seed = bits;
-        } else if (std::sscanf(line, "%7s %x %u", kind, &bits, &end_tick) >= 2) {
-            if (std::strcmp(kind, "i") == 0)
-                add_step(recipe, StepInput, bits, 0);
-            else if (std::strcmp(kind, "w") == 0)
-                add_step(recipe, StepWait, bits, end_tick);
-            else if (std::strcmp(kind, "p") == 0)
-                add_step(recipe, StepPrint, 0, end_tick);
-            else if (std::strcmp(kind, "s") == 0)
-                add_step(recipe, StepStop, 0, end_tick);
+void seed_original() {
+    const uint32_t state[2] = {options.seed & 0xffffu, 0};
+    write(kRng, state, sizeof(state));
+    write(kCardRng, state, sizeof(state));
+}
+void capture(Snapshot& out, ComparePhase phase) {
+    out = {};
+    out.tick = original.tick + (phase != FrameEnd && phase != MenuReady);
+    out.phase = phase;
+    auto* f = out.fields;
+    f[FieldState] = word(kAppState);
+    f[FieldNextState] = word(kAppNextState);
+    f[FieldStage] = word(kStatusCurrentStage);
+    f[FieldStartStage] = word(kStatusStartStage);
+    f[FieldPlayer] = word(kStatusPlayer);
+    f[FieldShot] = word(kStatusShot);
+    f[FieldDifficulty] = word(kStatusDifficulty);
+    f[FieldInputHeld] = word(kInput);
+    f[FieldInputPressed] = word(kInput + 0xc);
+    f[FieldBattleHeld] = word(kBattleInput);
+    f[FieldBattlePressed] = word(kBattleInput + 0xc);
+    f[FieldRngState] = word(kRng) & 0xffff;
+    f[FieldRngCounter] = word(kRng + 4);
+    f[FieldCardRngState] = word(kCardRng) & 0xffff;
+    f[FieldCardRngCounter] = word(kCardRng + 4);
+    f[FieldScore] = word(kStatusScore);
+    f[FieldMoney] = word(kStatusMoney);
+    f[FieldPower] = word(kStatusPower);
+    f[FieldLives] = word(kStatusLives);
+    f[FieldLifePieces] = word(kStatus + 0x70);
+    f[FieldBombs] = word(kStatus + 0x7c);
+    f[FieldBombPieces] = word(kStatus + 0x80);
+    uint32_t player = word(kPlayerPointer);
+    f[FieldPlayerPresent] = player != 0;
+    if (player) {
+        f[FieldPlayerX] = word(player + kPlayerX);
+        f[FieldPlayerY] = word(player + kPlayerY);
+        f[FieldPlayerState] = word(player + kPlayerState);
+    }
+    uint32_t menu = word(kMenuPointer);
+    f[FieldMenuState] = menu ? word(menu + 0x18) : 0xffffffffu;
+    f[FieldMenuSubstate] = menu ? word(menu + 0x20) : 0xffffffffu;
+    uint32_t session = word(kSessionPointer);
+    f[FieldSessionFlags] = session ? word(session + 0xb0) : 0;
+    uint32_t replay = word(kReplayPointer);
+    if (replay && session) f[FieldReplayFrame] = word(replay + 0x20c);
+    uint32_t manager = word(kCardManagerPointer);
+    f[FieldSelectedCard] = 0xffffffffu;
+    if (manager) {
+        uint32_t selected = word(manager + 0x38);
+        if (selected) f[FieldSelectedCard] = word(selected + 4);
+        uint32_t node = word(manager + 0x1c);
+        while (node) {
+            uint32_t card = word(node);
+            auto& c = out.cards[f[FieldCardCount]++];
+            c = {word(card + 4), word(card + 0x38), word(card + 0x50),
+                 word(card + 0x24), word(card + 0x28)};
+            node = word(node + 4);
         }
     }
-    std::fclose(file);
 }
 
-void save_recipe(const Recipe& recipe, const wchar_t* path) {
-    FILE* file = _wfopen(path, L"w");
-    if (file == nullptr) return;
-    if (recipe.seed_set) std::fprintf(file, "seed %04x\n", recipe.seed);
-    for (const Step& step : recipe.steps) {
-        if (step.kind == StepInput)
-            std::fprintf(file, "i %08x\n", step.bits);
-        else if (step.kind == StepWait)
-            std::fprintf(file, "w %08x %u\n", step.bits, step.end_tick);
-        else
-            std::fprintf(file, "%c 0 %u\n", static_cast<char>(step.kind),
-                         step.end_tick);
+std::wstring fullpath(const std::wstring& path) {
+    wchar_t result[1024]; GetFullPathNameW(path.c_str(), 1024, result, nullptr); return result;
+}
+std::wstring parent(const std::wstring& path) { return path.substr(0, path.find_last_of(L"\\/")); }
+std::vector<wchar_t> environment() {
+    std::vector<wchar_t> result;
+    wchar_t* env = GetEnvironmentStringsW();
+    for (const wchar_t* p = env; *p; p += wcslen(p) + 1) {
+        if (_wcsnicmp(p, L"_NO_DEBUG_HEAP=", 15) != 0)
+            result.insert(result.end(), p, p + wcslen(p) + 1);
     }
-    std::fclose(file);
-}
-
-void parse_recipe(Recipe& recipe, int argc, wchar_t** argv,
-                  std::vector<std::wstring>& original_args,
-                  std::vector<std::wstring>& candidate_args,
-                  std::wstring& original_user,
-                  std::wstring& candidate_user) {
-    wchar_t appdata[520];
-    GetEnvironmentVariableW(L"APPDATA", appdata, 520);
-    original_user = appdata;
-    candidate_user = appdata;
-    for (int i = 1; i < argc; ++i) {
-        if (wcscmp(argv[i], L"--original") == 0) {
-            original_args.push_back(argv[++i]);
-        } else if (wcscmp(argv[i], L"--candidate") == 0) {
-            candidate_args.push_back(argv[++i]);
-        } else if (wcscmp(argv[i], L"--original-user-dir") == 0 && i + 1 < argc) {
-            original_user = argv[++i];
-        } else if (wcscmp(argv[i], L"--candidate-user-dir") == 0 && i + 1 < argc) {
-            candidate_user = argv[++i];
-        } else if (wcscmp(argv[i], L"--compare-seed") == 0 && i + 1 < argc) {
-            recipe.seed_set = true;
-            recipe.seed = parse_bits(argv[++i]);
-        } else if (wcscmp(argv[i], L"--compare-load") == 0 && i + 1 < argc) {
-            load_recipe(recipe, argv[++i]);
-        } else if (wcscmp(argv[i], L"--compare-save") == 0 && i + 1 < argc) {
-            save_recipe(recipe, argv[++i]);
-        } else if (wcscmp(argv[i], L"--compare-step") == 0 && i + 1 < argc) {
-            const wchar_t* kind = argv[i + 1];
-            if (wcscmp(kind, L"i") == 0 && i + 2 < argc) {
-                add_step(recipe, StepInput, parse_bits(argv[i + 2]), 0);
-                i += 2;
-            } else if (wcscmp(kind, L"w") == 0 && i + 3 < argc) {
-                add_step(recipe, StepWait, parse_bits(argv[i + 2]),
-                         parse_tick(argv[i + 3]));
-                i += 3;
-            } else if (wcscmp(kind, L"p") == 0 && i + 2 < argc) {
-                add_step(recipe, StepPrint, 0, parse_tick(argv[i + 2]));
-                i += 2;
-            } else if (wcscmp(kind, L"s") == 0 && i + 2 < argc) {
-                add_step(recipe, StepStop, 0, parse_tick(argv[i + 2]));
-                i += 2;
-            }
-        }
-    }
-    if (recipe.seed_set) {
-        std::vector<Step> with_seed;
-        with_seed.push_back({StepInput, recipe.seed, 0});
-        with_seed.insert(with_seed.end(), recipe.steps.begin(), recipe.steps.end());
-        recipe.steps.swap(with_seed);
-    }
-}
-
-std::wstring absolute_path(const std::wstring& path) {
-    wchar_t full[520];
-    if (GetFullPathNameW(path.c_str(), 520, full, nullptr) == 0) return path;
-    return full;
-}
-
-void make_user_tree(const std::wstring& root) {
-    SHCreateDirectoryExW(nullptr, root.c_str(), nullptr);
-    wchar_t replay[600];
-    std::swprintf(replay, 600, L"%s\\ShanghaiAlice\\th18\\replay", root.c_str());
-    SHCreateDirectoryExW(nullptr, replay, nullptr);
-    wchar_t snapshot[600];
-    std::swprintf(snapshot, 600, L"%s\\ShanghaiAlice\\th18\\snapshot", root.c_str());
-    SHCreateDirectoryExW(nullptr, snapshot, nullptr);
-}
-
-bool launch(Process& process, const std::vector<std::wstring>& arguments,
-            const std::wstring& user_root, bool debug) {
-    std::wstring command;
-    for (size_t i = 0; i < arguments.size(); ++i) {
-        if (i != 0) command += L" ";
-        command += L"\"";
-        command += arguments[i];
-        command += L"\"";
-    }
-    make_user_tree(user_root);
-    CreateEnvironmentBlock(&process.environment, nullptr, FALSE);
-    if (process.environment == nullptr) return false;
-    wchar_t* cursor = static_cast<wchar_t*>(process.environment);
-    std::vector<wchar_t> rebuilt;
-    while (*cursor != L'\0') {
-        const size_t length = wcslen(cursor) + 1;
-        if (_wcsnicmp(cursor, L"APPDATA=", 8) == 0) {
-            std::wstring item = L"APPDATA=" + user_root;
-            rebuilt.insert(rebuilt.end(), item.begin(), item.end());
-            rebuilt.push_back(L'\0');
-        } else {
-            rebuilt.insert(rebuilt.end(), cursor, cursor + length);
-        }
-        cursor += length;
-    }
-    rebuilt.push_back(L'\0');
-    const DWORD flags = CREATE_UNICODE_ENVIRONMENT |
-                        (debug ? DEBUG_PROCESS : CREATE_NO_WINDOW);
-    if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, flags,
-                        rebuilt.data(), nullptr, &process.start, &process.info)) {
-        std::fwprintf(stderr, L"CreateProcess failed: %lu\n", GetLastError());
-        DestroyEnvironmentBlock(process.environment);
-        process.environment = nullptr;
-        return false;
-    }
-    DestroyEnvironmentBlock(process.environment);
-    process.environment = nullptr;
-    return true;
-}
-
-void open_channel(Process& process) {
-    process.ready = CreateEventW(nullptr, FALSE, FALSE,
-                                 L"Local\\TH18CompareCandidateReady");
-    process.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
-                                         PAGE_READWRITE, 0, sizeof(Snapshot),
-                                         L"Local\\TH18CompareCandidate");
-    if (process.ready == nullptr || process.mapping == nullptr) return;
-    process.snapshot = static_cast<Snapshot*>(MapViewOfFile(
-        process.mapping, FILE_MAP_WRITE, 0, 0, sizeof(Snapshot)));
-}
-
-struct WindowFind {
-    DWORD process_id;
-    HWND window;
-};
-
-BOOL CALLBACK find_window(HWND window, LPARAM parameter) {
-    WindowFind& find = *reinterpret_cast<WindowFind*>(parameter);
-    DWORD process_id = 0;
-    GetWindowThreadProcessId(window, &process_id);
-    if (process_id != find.process_id) return TRUE;
-    wchar_t class_name[16];
-    if (!GetClassNameW(window, class_name, 16) ||
-        wcscmp(class_name, L"TH18") != 0)
-        return TRUE;
-    find.window = window;
-    return FALSE;
-}
-
-HWND find_game_window(const Process& process) {
-    WindowFind find{process.info.dwProcessId, nullptr};
-    EnumWindows(find_window, reinterpret_cast<LPARAM>(&find));
-    return find.window;
-}
-
-uint32_t read_u32(HANDLE process, uint32_t address) {
-    uint32_t value = 0;
-    SIZE_T read = 0;
-    ReadProcessMemory(process, reinterpret_cast<void*>(address), &value,
-                      sizeof(value), &read);
-    return value;
-}
-
-uint64_t read_u64(HANDLE process, uint32_t value) { return value; }
-
-uint64_t read_float(HANDLE process, uint32_t address) {
-    float value = 0.0f;
-    SIZE_T read = 0;
-    ReadProcessMemory(process, reinterpret_cast<void*>(address), &value,
-                      sizeof(value), &read);
-    uint64_t result = 0;
-    std::memcpy(&result, &value, sizeof(value));
+    FreeEnvironmentStringsW(env);
+    const wchar_t item[] = L"_NO_DEBUG_HEAP=1";
+    result.insert(result.end(), item, item + _countof(item));
+    result.push_back(0);
     return result;
 }
-
-void fill_snapshot(Target& target, Snapshot& snapshot) {
-    HANDLE process = target.process.info.hProcess;
-    snapshot.forced_bits = target.forced_bits;
-    snapshot.field_count = kCompareFieldCount;
-    snapshot.fields[FieldTick] = read_u64(process, target.tick);
-    snapshot.fields[FieldState] = read_u64(process, read_u32(process, kAppState));
-    snapshot.fields[FieldNextState] = read_u64(process, read_u32(process, kAppNextState));
-    snapshot.fields[FieldStage] = read_u64(process, read_u32(process, kStatusCurrentStage));
-    snapshot.fields[FieldCurrentStage] = read_u64(process, read_u32(process, kStatusCurrentStage));
-    snapshot.fields[FieldStartStage] = read_u64(process, read_u32(process, kStatusStartStage));
-    snapshot.fields[FieldPlayer] = read_u64(process, read_u32(process, kStatusPlayer));
-    snapshot.fields[FieldShot] = read_u64(process, read_u32(process, kStatusShot));
-    snapshot.fields[FieldDifficulty] = read_u64(process, read_u32(process, kStatusDifficulty));
-    snapshot.fields[FieldInputHeld] = read_u64(process, read_u32(process, kInput));
-    snapshot.fields[FieldInputPressed] = read_u64(process, read_u32(process, kInput + 0x0c));
-    snapshot.fields[FieldBattleHeld] = read_u64(process, read_u32(process, kInput) & 0xffff);
-    snapshot.fields[FieldBattlePressed] = read_u64(process, read_u32(process, kInput + 0x0c) & 0xffff);
-    snapshot.fields[FieldRngState] = read_u64(process, read_u32(process, kRng) & 0xffff);
-    snapshot.fields[FieldRngCounter] = read_u64(process, read_u32(process, kRng + 4));
-    snapshot.fields[FieldCardRngState] = read_u64(process, read_u32(process, kCardRng) & 0xffff);
-    snapshot.fields[FieldCardRngCounter] = read_u64(process, read_u32(process, kCardRng + 4));
-    snapshot.fields[FieldScore] = read_u64(process, read_u32(process, kStatusScore));
-    snapshot.fields[FieldMoney] = read_u64(process, read_u32(process, kStatusMoney));
-    snapshot.fields[FieldPower] = read_u64(process, read_u32(process, kStatusPower));
-    snapshot.fields[FieldLives] = read_u64(process, read_u32(process, kStatusLives));
-    const uint32_t player = read_u32(process, kPlayerPointer);
-    if (player != 0) {
-        snapshot.fields[FieldPlayerX] = read_float(process, player + kPlayerX);
-        snapshot.fields[FieldPlayerY] = read_float(process, player + kPlayerY);
-        snapshot.fields[FieldPlayerState] = read_u64(process, read_u32(process, player + kPlayerState));
+void launch(PROCESS_INFORMATION& process, const std::wstring& exe,
+            std::wstring arguments, bool debug) {
+    std::wstring command = L"\"" + exe + L"\" " + arguments;
+    STARTUPINFOW si{sizeof(si)};
+    auto env = environment();
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE,
+        CREATE_UNICODE_ENVIRONMENT | (debug ? DEBUG_ONLY_THIS_PROCESS : 0),
+        env.data(), options.game.c_str(), &si, &process))
+        throw std::runtime_error("CreateProcess error=" + std::to_string(GetLastError()));
+}
+void add_hook(uint32_t address, ComparePhase phase = FrameEnd) {
+    Hook hook{address, 0, phase};
+    read(address, &hook.byte, 1);
+    original.hooks.push_back(hook);
+    patch(original.hooks.back(), true);
+}
+void execute_hook(Hook& hook, DEBUG_EVENT& event, CONTEXT& context) {
+    // While the original instruction is exposed, other threads must not pass it.
+    for (const auto& entry : original.threads) if (entry.first != event.dwThreadId) {
+        SuspendThread(entry.second);
+        original.suspended.push_back(entry.second);
     }
-    std::snprintf(snapshot.text, sizeof(snapshot.text),
-        "ORIGINAL tick=%u state=%u next=%u stage=%u in=%08x/%08x "
-        "rng=%04x:%u card=%04x:%u score=%u money=%d power=%d lives=%d",
-        target.tick, static_cast<unsigned>(snapshot.fields[FieldState]),
-        static_cast<unsigned>(snapshot.fields[FieldNextState]),
-        static_cast<unsigned>(snapshot.fields[FieldStage]),
-        static_cast<unsigned>(snapshot.fields[FieldInputHeld]),
-        static_cast<unsigned>(snapshot.fields[FieldInputPressed]),
-        static_cast<unsigned>(snapshot.fields[FieldRngState]),
-        static_cast<unsigned>(snapshot.fields[FieldRngCounter]),
-        static_cast<unsigned>(snapshot.fields[FieldCardRngState]),
-        static_cast<unsigned>(snapshot.fields[FieldCardRngCounter]),
-        static_cast<unsigned>(snapshot.fields[FieldScore]),
-        static_cast<int>(snapshot.fields[FieldMoney]),
-        static_cast<int>(snapshot.fields[FieldPower]),
-        static_cast<int>(snapshot.fields[FieldLives]));
-}
-
-void print_text(const char* label, const Snapshot& snapshot) {
-    std::printf("%s", snapshot.text);
-    float x;
-    float y;
-    std::memcpy(&x, &snapshot.fields[FieldPlayerX], sizeof(x));
-    std::memcpy(&y, &snapshot.fields[FieldPlayerY], sizeof(y));
-    std::printf(" px=%.9g py=%.9g pstate=%u\n", x, y,
-                static_cast<unsigned>(snapshot.fields[FieldPlayerState]));
-    std::fflush(stdout);
-}
-
-void advance_to_input(Target& target, const Recipe& recipe) {
-    target.forced_bits = 0;
-    while (target.step_index < recipe.steps.size()) {
-        const Step& step = recipe.steps[target.step_index];
-        if (step.kind != StepInput && step.kind != StepWait) break;
-        if (step.kind == StepInput) {
-            target.forced_bits = step.bits;
-            ++target.step_index;
-            return;
-        }
-        if (target.tick < step.end_tick) {
-            target.forced_bits = step.bits;
-            return;
-        }
-        ++target.step_index;
-    }
-}
-
-bool boundary_actions(Target& target, const Recipe& recipe) {
-    bool print = false;
-    while (target.step_index < recipe.steps.size()) {
-        const Step& step = recipe.steps[target.step_index];
-        if ((step.kind == StepPrint || step.kind == StepStop) &&
-            target.tick < step.end_tick)
-            break;
-        if (step.kind == StepPrint) print = true;
-        if (step.kind == StepStop) {
-            target.thread.stop = StopBoundary;
-            ++target.step_index;
-            return true;
-        }
-        ++target.step_index;
-    }
-    return print;
-}
-
-void set_software_hook(Target& target, void* address, uint8_t original) {
-    SIZE_T written = 0;
-    const uint8_t breakpoint = 0xcc;
-    WriteProcessMemory(target.process.info.hProcess, address, &breakpoint, 1, &written);
-    FlushInstructionCache(target.process.info.hProcess, address, 1);
-}
-
-void clear_software_hook(Target& target, void* address, uint8_t original) {
-    SIZE_T written = 0;
-    WriteProcessMemory(target.process.info.hProcess, address, &original, 1, &written);
-    FlushInstructionCache(target.process.info.hProcess, address, 1);
-}
-
-bool resume_single_step(Target& target, uint32_t address) {
-    CONTEXT context = {};
-    context.ContextFlags = CONTEXT_CONTROL;
-    if (!GetThreadContext(target.process.info.hThread, &context)) return false;
-    context.Eip = address;
+    patch(hook, false);
+    context.Eip = hook.address;
     context.EFlags |= 0x100;
-    return SetThreadContext(target.process.info.hThread, &context) != FALSE;
+    SetThreadContext(original.threads.at(event.dwThreadId), &context);
+    original.stepping = &hook;
+    original.stepping_thread = event.dwThreadId;
+    ContinueDebugEvent(event.dwProcessId, event.dwThreadId, DBG_CONTINUE);
+}
+void release_original() {
+    auto& e = original.pending;
+    CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL;
+    GetThreadContext(original.threads.at(e.dwThreadId), &ctx);
+    auto& hook = *original.stepping;
+    execute_hook(hook, e, ctx);
+    original.held = false;
 }
 
-void continue_thread(Target& target, const DEBUG_EVENT& event, DWORD status) {
-    ContinueDebugEvent(event.dwProcessId, event.dwThreadId, status);
-}
-
-void store_u32(HANDLE process, uint32_t address, uint32_t value) {
-    SIZE_T written = 0;
-    WriteProcessMemory(process, reinterpret_cast<void*>(address), &value,
-                       sizeof(value), &written);
-}
-
-void handle_breakpoint(Target& target, const DEBUG_EVENT& event) {
-    const Recipe& recipe = *target.recipe;
-    const uint32_t address = reinterpret_cast<uint32_t>(
-        event.u.Exception.ExceptionRecord.ExceptionAddress);
-    if (address == reinterpret_cast<uint32_t>(target.input_hook.address)) {
-        CONTEXT context = {};
-        context.ContextFlags = CONTEXT_INTEGER | CONTEXT_CONTROL;
-        if (GetThreadContext(target.process.info.hThread, &context) &&
-            context.Ecx == kInput) {
-            store_u32(target.process.info.hProcess, kInput, target.forced_bits);
-        }
-        clear_software_hook(target, target.input_hook.address,
-                            target.input_hook.original);
-        if (resume_single_step(target, address))
-            target.thread.stop = StopException;
-        return;
-    }
-    if (address == reinterpret_cast<uint32_t>(target.boundary_hook.address)) {
-        ++target.tick;
-        const bool print = boundary_actions(target, recipe);
-        if (print && target.process.snapshot != nullptr) {
-            fill_snapshot(target, *target.process.snapshot);
-            print_text("ORIGINAL", *target.process.snapshot);
-        }
-        if (target.thread.stop == StopBoundary) target.halted = true;
-        advance_to_input(target, recipe);
-        clear_software_hook(target, target.boundary_hook.address,
-                            target.boundary_hook.original);
-        if (resume_single_step(target, address))
-            target.thread.stop = StopException;
-        if (target.thread.stop == StopException) target.thread.stop = StopBoundary;
-    }
-}
-
-void handle_single_step(Target& target, const DEBUG_EVENT& event) {
-    if (target.thread.stop != StopException) return;
-    set_software_hook(target, target.input_hook.address,
-                      target.input_hook.original);
-    if (!target.halted) {
-        set_software_hook(target, target.boundary_hook.address,
-                          target.boundary_hook.original);
-    }
-    target.thread.stop = StopNone;
-}
-
-void configure_hardware(Target& target) {
-    CONTEXT context = {};
-    context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-    if (!GetThreadContext(target.process.info.hThread, &context)) return;
-    context.Dr0 = kInputUpdate;
-    context.Dr1 = kSchedulerReturn;
-    context.Dr7 = (context.Dr7 & ~0x00003303u) | 0x00000101u;
-    SetThreadContext(target.process.info.hThread, &context);
-}
-
-bool wait_channel(Target& target) {
-    if (target.process.snapshot == nullptr) return true;
-    return WaitForSingleObject(target.process.ready, INFINITE) == WAIT_OBJECT_0;
-}
-
-void continue_channel(Target& target) {
-    if (target.process.snapshot == nullptr) return;
-    HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE,
-                              L"Local\\TH18CompareCandidateContinue");
-    if (event != nullptr) {
-        SetEvent(event);
-        CloseHandle(event);
-    }
-}
-
-void compare(const Snapshot& original, const Snapshot& candidate) {
-    for (size_t i = 0; i < kCompareFieldCount; ++i) {
-        if (original.fields[i] == candidate.fields[i]) continue;
-        static const char* names[kCompareFieldCount] = {
-            "tick", "state", "next_state", "stage", "current_stage", "start_stage",
-            "player", "shot", "difficulty", "input_held", "input_pressed",
-            "battle_held", "battle_pressed", "rng_state", "rng_counter",
-            "card_rng_state", "card_rng_counter", "score", "money", "power",
-            "lives", "player_x", "player_y", "player_state",
-        };
-        std::printf("FIRST_DIFF tick=%u field=%s original=%llu candidate=%llu\n",
-                    static_cast<unsigned>(original.fields[FieldTick]), names[i],
-                    static_cast<unsigned long long>(original.fields[i]),
-                    static_cast<unsigned long long>(candidate.fields[i]));
-        std::fflush(stdout);
-        return;
-    }
-}
-
-void debug_loop(Target& target, const Recipe& recipe) {
-    DEBUG_EVENT event;
-    for (;;) {
-        if (target.thread.stop == StopBoundary) {
-            const int command = _getch();
-            if (command == 'q' || command == 'Q') {
-                if (target.process.window == nullptr)
-                    target.process.window = find_game_window(target.process);
-                if (target.process.window != nullptr)
-                    PostMessageW(target.process.window, WM_CLOSE, 0, 0);
-                target.thread.stop = StopNone;
-            } else if (command == 'r' || command == 'R') {
-                Snapshot snapshot;
-                fill_snapshot(target, snapshot);
-                print_text("ORIGINAL", snapshot);
+// Returns with the debug event outstanding: every thread is stopped.
+bool next_original() {
+    DEBUG_EVENT e;
+    while (!interrupted) {
+        if (!WaitForDebugEvent(&e, 100)) {
+            if (WaitForSingleObject(candidate.hProcess, 0) == WAIT_OBJECT_0) {
+                DWORD code; GetExitCodeProcess(candidate.hProcess, &code);
+                std::printf("CANDIDATE_EXIT code=%08lx while waiting for original\n", code);
+                return false;
             }
             continue;
         }
-        if (!WaitForDebugEvent(&event, 1000)) continue;
         DWORD status = DBG_CONTINUE;
-        if (event.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
-            const DWORD code = event.u.Exception.ExceptionRecord.ExceptionCode;
-            if (code == STATUS_SINGLE_STEP) {
-                handle_single_step(target, event);
-            } else if (code == STATUS_BREAKPOINT && event.u.Exception.dwFirstChance) {
-                handle_breakpoint(target, event);
+        if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
+            original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
+            CloseHandle(e.u.CreateProcessInfo.hFile);
+            original.hooks.reserve(6);
+            add_hook(kInputUpdate);
+            add_hook(kSchedulerReturn);
+            add_hook(kConfigLoad);
+            add_hook(kReplayStageCards, StageCards);
+            add_hook(kReplayStageStart, StageStart);
+            add_hook(kReplayShopResult, ShopResult);
+        } else if (e.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
+            original.threads[e.dwThreadId] = e.u.CreateThread.hThread;
+        } else if (e.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT) {
+            CloseHandle(original.threads.at(e.dwThreadId));
+            original.threads.erase(e.dwThreadId);
+        } else if (e.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT) {
+            if (e.u.LoadDll.hFile) CloseHandle(e.u.LoadDll.hFile);
+        } else if (e.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT) {
+            std::printf("ORIGINAL_EXIT code=%lu tick=%u\n", e.u.ExitProcess.dwExitCode, original.tick);
+            ContinueDebugEvent(e.dwProcessId, e.dwThreadId, DBG_CONTINUE);
+            original.exited = true;
+            return false;
+        } else if (e.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
+            const DWORD code = e.u.Exception.ExceptionRecord.ExceptionCode;
+            if (code == EXCEPTION_SINGLE_STEP && original.stepping && e.dwThreadId == original.stepping_thread) {
+                patch(*original.stepping, true);
+                original.stepping = nullptr;
+                for (HANDLE thread : original.suspended) ResumeThread(thread);
+                original.suspended.clear();
+            } else if (code == EXCEPTION_BREAKPOINT) {
+                const uint32_t address = reinterpret_cast<uint32_t>(e.u.Exception.ExceptionRecord.ExceptionAddress);
+                Hook* hook = nullptr;
+                for (auto& h : original.hooks) if (h.address == address) hook = &h;
+                if (hook) {
+                    CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+                    GetThreadContext(original.threads.at(e.dwThreadId), &ctx);
+                    bool stop = false;
+                    ComparePhase phase = hook->phase;
+                    if (address == kConfigLoad) {
+                        char path[1024];
+                        WideCharToMultiByte(CP_ACP, 0, options.original_user.c_str(), -1, path, sizeof(path), nullptr, nullptr);
+                        write(kUserPath, path, strlen(path) + 1);
+                    } else if (address == kInputUpdate && ctx.Ecx == kInput) {
+                        // 401c50 has already copied held -> prev. Only replace held.
+                        put(kInput, original.bits);
+                        original.input_seen = true;
+                    } else if (address == kSchedulerReturn && original.input_seen) {
+                        original.input_seen = false;
+                        uint32_t menu = word(kMenuPointer);
+                        if (!original.started && menu && word(kAppState) == 4 &&
+                            word(menu + 0x18) == 1 && word(menu + 0x20) == 2) {
+                            original.started = true;
+                            phase = MenuReady;
+                            stop = true;
+                        } else if (original.started) {
+                            ++original.tick;
+                            stop = true;
+                        }
+                    } else if (address != kInputUpdate && address != kSchedulerReturn &&
+                               address != kConfigLoad && original.started) {
+                        stop = true;
+                    }
+                    if (stop) {
+                        original.pending = e;
+                        original.stepping = hook;
+                        original.held = true;
+                        capture(current_original, phase);
+                        return true;
+                    }
+                    execute_hook(*hook, e, ctx);
+                    continue;
+                }
             } else {
+                std::printf("ORIGINAL_EXCEPTION code=%08lx address=%p first=%lu tick=%u\n", code,
+                    e.u.Exception.ExceptionRecord.ExceptionAddress, e.u.Exception.dwFirstChance, original.tick);
                 status = DBG_EXCEPTION_NOT_HANDLED;
             }
-        } else if (event.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT) {
-            continue_thread(target, event, DBG_CONTINUE);
-            DWORD exit_code = 0;
-            GetExitCodeProcess(target.process.info.hProcess, &exit_code);
-            std::printf("original exit=%lu\n", exit_code);
-            std::fflush(stdout);
-            return;
-        } else if (event.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
-            target.thread.id = event.dwThreadId;
-            target.thread.handle = event.u.CreateThread.hThread;
-            configure_hardware(target);
         }
-        continue_thread(target, event, status);
+        ContinueDebugEvent(e.dwProcessId, e.dwThreadId, status);
+    }
+    return false;
+}
+bool next_candidate() {
+    HANDLE waits[] = {ready, candidate.hProcess};
+    while (!interrupted) {
+        DWORD result = WaitForMultipleObjects(2, waits, FALSE, 100);
+        if (result == WAIT_OBJECT_0) { current_candidate = channel->current; return true; }
+        if (result == WAIT_OBJECT_0 + 1) {
+            DWORD code; GetExitCodeProcess(candidate.hProcess, &code);
+            std::printf("CANDIDATE_EXIT code=%lu\n", code);
+            return false;
+        }
+    }
+    return false;
+}
+void print_pair(const Snapshot& a, const Snapshot& b) {
+    std::printf("tick=%u/%u phase=%s/%s\n", a.tick, b.tick,
+        kComparePhaseNames[a.phase], kComparePhaseNames[b.phase]);
+    for (size_t i = 0; i < kCompareFieldCount; ++i)
+        std::printf("  %-25s %08x  %08x%s\n", kCompareFieldNames[i], a.fields[i], b.fields[i],
+            a.fields[i] == b.fields[i] ? "" : " *");
+    for (uint32_t i = 0; i < a.fields[FieldCardCount] || i < b.fields[FieldCardCount]; ++i) {
+        const auto& x = a.cards[i]; const auto& y = b.cards[i];
+        std::printf("  card[%u] id/value/flags/timer/float: %u/%u/%x/%u/%08x | %u/%u/%x/%u/%08x\n",
+            i, x.id,x.value,x.flags,x.timer,x.timer_float,y.id,y.value,y.flags,y.timer,y.timer_float);
     }
 }
-
-}  // namespace
-
-int wmain(int argc, wchar_t** argv) {
-    std::fwprintf(stderr,
-        L"usage: compare18.exe --original EXE [args] --candidate EXE [args] "
-        L"--original-user-dir DIR --candidate-user-dir DIR "
-        L"[--compare-seed N] [--compare-load FILE] [--compare-save FILE] "
-        L"[--compare-step i BITS|w BITS TICK|p TICK|s TICK]\n");
-
-    Recipe recipe{};
-    std::vector<std::wstring> original_args;
-    std::vector<std::wstring> candidate_args;
-    std::wstring original_user;
-    std::wstring candidate_user;
-    parse_recipe(recipe, argc, argv, original_args, candidate_args,
-                 original_user, candidate_user);
-    if (original_args.empty() || candidate_args.empty()) return 2;
-    original_user = absolute_path(original_user);
-    candidate_user = absolute_path(candidate_user);
-
-    Target original;
-    Target candidate;
-    original.recipe = &recipe;
-    candidate.recipe = &recipe;
-    if (!launch(original.process, original_args, original_user, true) ||
-        !launch(candidate.process, candidate_args, candidate_user, false))
-        return 1;
-    open_channel(candidate.process);
-    original.input_hook.address = reinterpret_cast<void*>(kInputUpdate);
-    original.boundary_hook.address = reinterpret_cast<void*>(kSchedulerReturn);
-    ReadProcessMemory(original.process.info.hProcess, original.input_hook.address,
-                      &original.input_hook.original, 1, nullptr);
-    ReadProcessMemory(original.process.info.hProcess, original.boundary_hook.address,
-                      &original.boundary_hook.original, 1, nullptr);
-    set_software_hook(original, original.input_hook.address,
-                      original.input_hook.original);
-    set_software_hook(original, original.boundary_hook.address,
-                      original.boundary_hook.original);
-    advance_to_input(original, recipe);
-
-    DEBUG_EVENT event;
-    for (;;) {
-        if (!WaitForDebugEvent(&event, 1000)) continue;
-        DWORD status = DBG_CONTINUE;
-        if (event.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
-            const DWORD code = event.u.Exception.ExceptionRecord.ExceptionCode;
-            if (code == STATUS_BREAKPOINT && event.u.Exception.dwFirstChance) {
-                handle_breakpoint(original, event);
-        } else if (code == STATUS_SINGLE_STEP) {
-                handle_single_step(original, event);
-            } else {
-                status = DBG_EXCEPTION_NOT_HANDLED;
-            }
-        } else if (event.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT) {
-            ContinueDebugEvent(event.dwProcessId, event.dwThreadId, DBG_CONTINUE);
-            break;
-        }
-        ContinueDebugEvent(event.dwProcessId, event.dwThreadId, status);
+bool compare() {
+    const auto& a = current_original; const auto& b = current_candidate;
+    const char* name = nullptr;
+    uint32_t x = 0, y = 0;
+    std::string card_name;
+    if (a.tick != b.tick) { name = "alignment.tick"; x = a.tick; y = b.tick; }
+    else if (a.phase != b.phase) { name = "alignment.phase"; x = a.phase; y = b.phase; }
+    else for (size_t i = 0; i < kCompareFieldCount; ++i) {
+        if (a.fields[i] != b.fields[i]) { name = kCompareFieldNames[i]; x = a.fields[i]; y = b.fields[i]; break; }
     }
-    CloseHandle(original.process.info.hThread);
-    CloseHandle(original.process.info.hProcess);
-    CloseHandle(candidate.process.info.hThread);
-    CloseHandle(candidate.process.info.hProcess);
-    return 0;
+    if (!name) {
+        const char* names[] = {"id", "value", "flags", "timer", "timer_float_bits"};
+        for (uint32_t i = 0; !name && i < a.fields[FieldCardCount]; ++i) {
+            const uint32_t* av = &a.cards[i].id; const uint32_t* bv = &b.cards[i].id;
+            for (size_t j = 0; j < 5; ++j) if (av[j] != bv[j]) {
+                card_name = "cards[" + std::to_string(i) + "]." + names[j];
+                name = card_name.c_str(); x = av[j]; y = bv[j]; break;
+            }
+        }
+    }
+    if (!name) return true;
+    std::printf("FIRST_DIFF tick=%u stage=%u replay_frame=%u phase=%s field=%s original=%08x (%u) candidate=%08x (%u)\n",
+        a.tick, a.fields[FieldStage], a.fields[FieldReplayFrame], kComparePhaseNames[a.phase], name, x, x, y, y);
+    if (have_previous) { std::puts("PREVIOUS FRAME"); print_pair(previous_original, previous_candidate); }
+    std::puts("CURRENT"); print_pair(a, b);
+    return false;
+}
+
+uint32_t scheduled_input(uint32_t tick) {
+    uint32_t bits = 0;
+    for (const auto& step : options.steps) if (step.tick <= tick) bits = step.bits;
+    return bits;
+}
+bool commands(uint32_t& bits, uint32_t& stop_tick) {
+    char line[160];
+    for (;;) {
+        std::printf("compare18 [s / c / n FRAMES / u HEX / p / q]> "); std::fflush(stdout);
+        if (!std::fgets(line, sizeof(line), stdin)) return false;
+        if (line[0] == 'q') return false;
+        if (line[0] == 'p') {
+            if (have_previous) { std::puts("PREVIOUS FRAME"); print_pair(previous_original, previous_candidate); }
+            print_pair(current_original, current_candidate);
+        } else if (line[0] == 'u') {
+            unsigned value; if (sscanf_s(line + 1, "%x", &value) == 1) {
+                bits = value;
+                options.steps.push_back({original.tick + 1, bits});
+                if (recording) { std::fprintf(recording, "at %u %08x\n", original.tick + 1, bits); std::fflush(recording); }
+            }
+        } else if (line[0] == 's') { stop_tick = original.tick + 1; return true; }
+        else if (line[0] == 'c') { stop_tick = 0; return true; }
+        else if (line[0] == 'n') {
+            unsigned count; if (sscanf_s(line + 1, "%u", &count) == 1) { stop_tick = original.tick + count; return true; }
+        }
+    }
+}
+void cleanup() {
+    // Release the IPC waiter on normal exit; quit is consumed without a logic tick.
+    if (channel) { channel->quit = 1; SetEvent(resume); }
+    if (candidate.hProcess) {
+        if (WaitForSingleObject(candidate.hProcess, 3000) == WAIT_TIMEOUT) TerminateProcess(candidate.hProcess, 0);
+        CloseHandle(candidate.hThread); CloseHandle(candidate.hProcess);
+    }
+    // The original may be held inside a callback with other threads stopped.
+    // End this owned debuggee rather than letting it run unobserved on exit.
+    if (original.process.hProcess) {
+        if (!original.exited) {
+            TerminateProcess(original.process.hProcess, 0);
+            if (original.held) {
+                ContinueDebugEvent(original.pending.dwProcessId, original.pending.dwThreadId, DBG_CONTINUE);
+                original.held = false;
+            }
+            DEBUG_EVENT e;
+            while (WaitForDebugEvent(&e, 1000)) {
+                ContinueDebugEvent(e.dwProcessId, e.dwThreadId, DBG_CONTINUE);
+                if (e.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT) break;
+            }
+        }
+        for (auto& entry : original.threads) CloseHandle(entry.second);
+        CloseHandle(original.process.hProcess); CloseHandle(original.process.hThread);
+    }
+    if (recording) std::fclose(recording);
+    if (channel) UnmapViewOfFile(channel);
+    if (mapping) CloseHandle(mapping);
+    if (ready) CloseHandle(ready);
+    if (resume) CloseHandle(resume);
+}
+void load_inputs() {
+    if (options.load.empty()) return;
+    FILE* file; _wfopen_s(&file, options.load.c_str(), L"r");
+    if (!file) throw std::runtime_error("cannot open input recipe");
+    char line[256]; unsigned tick, bits;
+    while (std::fgets(line, sizeof(line), file)) {
+        if (sscanf_s(line, "seed %x", &bits) == 1) options.seed = bits;
+        else if (sscanf_s(line, "at %u %x", &tick, &bits) == 2) options.steps.push_back({tick, bits});
+    }
+    std::fclose(file);
+}
+int run() {
+    options.original = fullpath(options.original); options.candidate = fullpath(options.candidate);
+    options.game = parent(options.original);
+    options.original_user = fullpath(options.original_user);
+    options.candidate_user = fullpath(options.candidate_user);
+    SHCreateDirectoryExW(nullptr, options.original_user.c_str(), nullptr);
+    SHCreateDirectoryExW(nullptr, (options.original_user + L"\\replay").c_str(), nullptr);
+    SHCreateDirectoryExW(nullptr, options.candidate_user.c_str(), nullptr);
+    load_inputs();
+    if (!options.save.empty()) {
+        _wfopen_s(&recording, options.save.c_str(), L"w");
+        if (!recording) throw std::runtime_error("cannot create input recipe");
+        std::fprintf(recording, "seed %04x\n", options.seed);
+        for (auto& s : options.steps) std::fprintf(recording, "at %u %08x\n", s.tick, s.bits);
+        std::fflush(recording);
+    }
+    wchar_t name[100]; DWORD pid = GetCurrentProcessId();
+    swprintf_s(name, L"Local\\TH18Compare-%lu-Ready", pid);
+    ready = CreateEventW(nullptr, FALSE, FALSE, name);
+    swprintf_s(name, L"Local\\TH18Compare-%lu-Resume", pid);
+    resume = CreateEventW(nullptr, FALSE, FALSE, name);
+    swprintf_s(name, L"Local\\TH18Compare-%lu-State", pid);
+    mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(CompareChannel), name);
+    channel = static_cast<CompareChannel*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(CompareChannel)));
+    *channel = {};
+    launch(original.process, options.original, L"", true);
+    launch(candidate, options.candidate, L"--compare-ipc " + std::to_wstring(pid) +
+        L" --game-dir \"" + options.game + L"\" --user-dir \"" + options.candidate_user + L"\"", false);
+    std::printf("START original_pid=%lu candidate_pid=%lu; waiting for title input readiness\n",
+        original.process.dwProcessId, candidate.dwProcessId); std::fflush(stdout);
+    if (!next_original() || !next_candidate()) return 2;
+    seed_original();
+    channel->seed = options.seed; channel->initialize = 1;
+    std::printf("ALIGNED menu-ready tick=0 seed=%04x fields=%u; c=continue s=step q=quit\n", options.seed, kCompareFieldCount);
+    uint32_t stop_tick = options.batch ? 0 : 0xffffffffu;
+    bool pause = !options.batch;
+    bool matched = true;
+    for (;;) {
+        uint32_t bits = scheduled_input(original.tick + 1);
+        if (pause && !commands(bits, stop_tick)) break;
+        if (recording && bits != original.bits) { std::fprintf(recording, "at %u %08x\n", original.tick + 1, bits); std::fflush(recording); }
+        if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
+            previous_original = current_original; previous_candidate = current_candidate; have_previous = true;
+        }
+        original.bits = channel->input = bits;
+        release_original(); SetEvent(resume);
+        if (!next_original() || !next_candidate()) return 2;
+        channel->initialize = 0;
+        matched = compare();
+        if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
+            if (matched && (original.tick % 300 == 0 || original.tick == 1))
+                std::printf("MATCH tick=%u stage=%u replay_frame=%u\n", original.tick,
+                    current_original.fields[FieldStage], current_original.fields[FieldReplayFrame]);
+            if (options.limit && original.tick >= options.limit) return matched ? 0 : 1;
+            pause = !matched || (stop_tick && original.tick >= stop_tick);
+        } else pause = !matched;
+        std::fflush(stdout);
+        if (!matched && options.batch) return 1;
+    }
+    return matched ? 0 : 1;
+}
+}
+int wmain(int argc, wchar_t** argv) {
+    wchar_t exe[1024]; GetModuleFileNameW(nullptr, exe, 1024);
+    const auto root = parent(parent(parent(exe)));
+    options.original = root + L"\\toolchains\\game18\\th18.exe";
+    options.candidate = root + L"\\ports\\th18\\build\\native\\th18.exe";
+    options.original_user = parent(options.candidate) + L"\\compare-original";
+    options.candidate_user = parent(options.candidate) + L"\\compare-candidate";
+    for (int i = 1; i < argc; ++i) {
+        std::wstring arg = argv[i];
+        if (arg == L"--help") {
+            std::puts("compare18 [--original EXE] [--candidate EXE]\n"
+                "  [--original-user-dir DIR] [--candidate-user-dir DIR]\n"
+                "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N]\n"
+                "  [--limit FRAMES] [--batch]\n"
+                "Defaults: toolchains/game18/th18.exe and ports/th18/build/native/th18.exe;\n"
+                "separate compare-original/compare-candidate profiles beneath build/native.\n"
+                "Commands: s=one frame, c=continue until next difference, n N=run N frames,\n"
+                "u HEX=set input from next frame, p=current/previous, q=close both processes.\n"
+                "Input recipe: seed HEX; at TICK HEX (tick 1 follows title readiness).\n"
+                "--batch exits on first difference; default mode keeps both stopped.");
+            return 0;
+        }
+        if (arg == L"--original") options.original = argv[++i];
+        else if (arg == L"--candidate") options.candidate = argv[++i];
+        else if (arg == L"--original-user-dir") options.original_user = argv[++i];
+        else if (arg == L"--candidate-user-dir") options.candidate_user = argv[++i];
+        else if (arg == L"--compare-load") options.load = argv[++i];
+        else if (arg == L"--compare-save") options.save = argv[++i];
+        else if (arg == L"--compare-seed") options.seed = wcstoul(argv[++i], nullptr, 0);
+        else if (arg == L"--limit") options.limit = wcstoul(argv[++i], nullptr, 10);
+        else if (arg == L"--batch") options.batch = true;
+    }
+    if (options.original.empty() || options.candidate.empty() || options.original_user.empty() || options.candidate_user.empty()) {
+        std::puts("compare18 --original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR\n"
+                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch]");
+        return 2;
+    }
+    SetConsoleCtrlHandler(interrupt, TRUE);
+    // This host has actually launched low-integrity children: cfg writes fail
+    // and desktop/D3D access fails. Diagnose that launch context before creating
+    // two GUI processes; do not change ACLs or replace the user's configuration.
+    HANDLE token; OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
+    DWORD size = 0; GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
+    std::vector<uint8_t> token_data(size);
+    GetTokenInformation(token, TokenIntegrityLevel, token_data.data(), size, &size);
+    auto* label = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(token_data.data());
+    DWORD integrity = *GetSidSubAuthority(label->Label.Sid, *GetSidSubAuthorityCount(label->Label.Sid) - 1);
+    CloseHandle(token);
+    if (integrity < SECURITY_MANDATORY_MEDIUM_RID) {
+        std::fprintf(stderr, "compare18: low-integrity launch (RID=%lu): writing the medium-integrity user directory is blocked; this host also denied desktop/D3D9 access in this launch context.\n"
+            "Open ports\\th18\\portable\\compare.cmd from normal Windows Explorer. No administrator rights or ACL changes are needed.\n", integrity);
+        return 2;
+    }
+    int result;
+    try { result = run(); }
+    catch (const std::exception& e) { std::fprintf(stderr, "compare18: %s\n", e.what()); result = 2; }
+    cleanup();
+    return result;
 }

@@ -11,6 +11,8 @@
 #include "core/app.h"
 #include "core/game_session.h"
 #include "core/input.h"
+#include "dev/compare.h"
+#include "../../../../toolchains/re/compare_fields.h"
 #include "core/rng.h"
 #include "player/player.h"
 #include "resources/dat.h"
@@ -291,6 +293,7 @@ const int32_t* replay_stage_cards() { return g_stages[g_stage].header.initial_ca
 int32_t replay_stage_card_count() { return card_count(replay_stage_cards()); }
 
 void replay_prepare_stage_cards() {
+    compare_checkpoint(StageCards);
     input_battle_reset();
     g_ready = false;
     auto& header = g_stages[g_stage].header;
@@ -302,6 +305,7 @@ void replay_prepare_stage_cards() {
 }
 
 void replay_start_stage() {
+    compare_checkpoint(StageStart);
     auto& header = g_stages[g_stage].header;
     if (g_mode == ReplayMode::Record) {
         capture_status(header.initial_status);
@@ -368,6 +372,7 @@ bool replay_display_fps(uint8_t& fps) {
 }
 
 void replay_shop_result() {
+    compare_checkpoint(ShopResult);
     // 00417880 clears battle input through 00418ce0 before saving/restoring cards.
     input_battle_reset();
     auto& header = g_stages[g_stage].header;
@@ -389,6 +394,8 @@ uint32_t replay_spell_time(int32_t index, uint32_t value) {
     if (g_mode == ReplayMode::Record) stored = value;
     return g_mode == ReplayMode::Playback ? stored : value;
 }
+
+uint32_t replay_compare_frame() { return g_frame; }
 
 void replay_finish_run(bool cleared, float slow_rate) {
     if (g_mode != ReplayMode::Record) return;

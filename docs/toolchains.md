@@ -72,6 +72,8 @@ C:\Users\87804\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Win
 
 ## 社区工具与参考索引
 
+TH18 本地在线对照入口、字段映射、构建及运行状态见 [compare18.md](compare18.md)。
+
 遇到函数、字段、脚本或资源格式疑点时，先按下表查阅已有资料，再回到项目指定原版 EXE 与资源确认对应关系，只继续调查尚未解释的部分。核对后的名称与类型可用于 Ghidra，已确认的机制落实到源码。社区命名、偏移和补丁后的行为均不能替代原版依据。
 
 ### 本地版本与状态（2026-10-27）

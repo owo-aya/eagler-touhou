@@ -5,6 +5,16 @@ constexpr uint32_t kCardRng = 0x4cf280;
 constexpr uint32_t kRng = 0x4cf288;
 constexpr uint32_t kStatus = 0x4cccdc;
 constexpr uint32_t kInput = 0x4ca210;
+constexpr uint32_t kBattleInput = 0x4ca428;
+constexpr uint32_t kMenuPointer = 0x4cf43c;
+constexpr uint32_t kSessionPointer = 0x4cf2e4;
+constexpr uint32_t kReplayPointer = 0x4cf418;
+constexpr uint32_t kCardManagerPointer = 0x4cf298;
+constexpr uint32_t kConfigLoad = 0x4543a0;
+constexpr uint32_t kUserPath = 0x568c61;
+constexpr uint32_t kReplayStageCards = 0x462d20;
+constexpr uint32_t kReplayStageStart = 0x462ea0;
+constexpr uint32_t kReplayShopResult = 0x417880;
 constexpr uint32_t kApp = 0x4ccdf0;
 constexpr uint32_t kPlayerPointer = 0x4cf410;
 

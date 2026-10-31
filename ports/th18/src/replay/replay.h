@@ -85,6 +85,7 @@ bool replay_load(const char* name, bool from_dat);
 void replay_begin_record(const ConfigBlob& config);
 void replay_close();
 ReplayMode replay_mode();
+uint32_t replay_compare_frame();
 const ReplayInfo& replay_info();
 bool replay_has_stage(int32_t stage);
 const ReplayStageHeader& replay_stage_header(int32_t stage);

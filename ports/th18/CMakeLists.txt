@@ -15,6 +15,7 @@ endif()
 
 set(TH18_SOURCES
     src/main.cpp
+    src/dev/compare.cpp
     src/core/app.cpp
     src/core/frame.cpp
     src/core/input.cpp

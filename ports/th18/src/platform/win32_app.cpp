@@ -10,6 +10,7 @@
 #include "core/frame_input.h"
 #include "core/input.h"
 #include "core/thread.h"
+#include "dev/compare.h"
 #include "platform/gfx.h"
 #include "platform/input.h"
 #include "platform/win32_app.h"
@@ -170,6 +171,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int platform_run(HINSTANCE hinst) {
+    compare_parse_command_line();
     timeBeginPeriod(1);
 
     char game_dir[520];
@@ -281,7 +283,11 @@ int platform_run(HINSTANCE hinst) {
         acc += (double)(now.QuadPart - prev.QuadPart) / (double)freq.QuadPart;
         prev = now;
 
-        if (acc >= step) {
+        if (compare_enabled() || acc >= step) {
+            if (!compare_wait_frame()) {
+                PostQuitMessage(0);
+                continue;
+            }
             // 全屏失焦或切模式期间停止逻辑，也不累计恢复后的补帧。
             // 关闭请求仍交给app状态机清理，即使设备尚未恢复。
             if (app_context()->next_state != 3 && !gfx_ready()) {
@@ -289,10 +295,11 @@ int platform_run(HINSTANCE hinst) {
                 Sleep(10);
                 continue;
             }
-            uint32_t raw_bits = input_sample_device();
+            uint32_t raw_bits = compare_enabled() ? compare_input() : input_sample_device();
             input_update(raw_bits);
             frame_update(input_frame());
             int32_t rc = thread_run_logic();
+            compare_end_frame();
             if (rc <= 0) {
                 app_context_shutdown();
                 stage_dispatchers_shutdown();
@@ -323,7 +330,7 @@ int platform_run(HINSTANCE hinst) {
                 }
                 ++fps_frames;
             }
-            acc -= step;
+            acc = compare_enabled() ? 0 : acc - step;
         }
         Sleep(1);
     }

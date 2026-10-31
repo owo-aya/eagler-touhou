@@ -1038,6 +1038,12 @@ void title_scene_destroy(TitleScene* scene)
     delete scene;
 }
 
+void title_compare_state(uint32_t& state, uint32_t& substate) {
+    auto* menu = static_cast<TitleMenu*>(app_context()->title_menu);
+    state = menu ? uint32_t(menu->state) : 0xffffffffu;
+    substate = menu ? uint32_t(menu->substate) : 0xffffffffu;
+}
+
 TitleMenu* title_menu_create()
 {
     app_context()->extra_ending_view=-1; // 464b80 resets the Extra viewer global.
