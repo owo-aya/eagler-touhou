@@ -30,6 +30,9 @@ struct Original {
     DEBUG_EVENT pending{};
     Hook* stepping = nullptr;
     DWORD stepping_thread = 0;
+    DWORD stage_loader = 0;
+    bool loader_parked = false, upload_active = false;
+    CONTEXT upload_context{};
     std::vector<HANDLE> suspended;
     bool held = false, input_seen = false, started = false, exited = false;
     uint32_t tick = 0, bits = 0;
@@ -194,16 +197,22 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            original.hooks.reserve(6);
+            original.hooks.reserve(9);
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
             add_hook(kReplayStageCards, StageCards);
             add_hook(kReplayStageStart, StageStart);
             add_hook(kReplayShopResult, ShopResult);
+            add_hook(kStageLoaderEntry);
+            add_hook(kResourcePollBegin);
+            add_hook(kResourcePollEnd);
         } else if (e.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateThread.hThread;
         } else if (e.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT) {
+            if (e.dwThreadId == original.stage_loader) {
+                original.stage_loader = 0;
+            }
             CloseHandle(original.threads.at(e.dwThreadId));
             original.threads.erase(e.dwThreadId);
         } else if (e.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT) {
@@ -216,10 +225,17 @@ bool next_original() {
         } else if (e.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
             const DWORD code = e.u.Exception.ExceptionRecord.ExceptionCode;
             if (code == EXCEPTION_SINGLE_STEP && original.stepping && e.dwThreadId == original.stepping_thread) {
+                const uint32_t completed = original.stepping->address;
                 patch(*original.stepping, true);
                 original.stepping = nullptr;
                 for (HANDLE thread : original.suspended) ResumeThread(thread);
                 original.suspended.clear();
+                if (completed == kStageLoaderEntry && !original.upload_active) {
+                    // Let the main frame which published the session finish
+                    // before allowing its asynchronous constructor to run.
+                    SuspendThread(original.threads.at(e.dwThreadId));
+                    original.loader_parked = true;
+                }
             } else if (code == EXCEPTION_BREAKPOINT) {
                 const uint32_t address = reinterpret_cast<uint32_t>(e.u.Exception.ExceptionRecord.ExceptionAddress);
                 Hook* hook = nullptr;
@@ -233,6 +249,31 @@ bool next_original() {
                         char path[1024];
                         WideCharToMultiByte(CP_ACP, 0, options.original_user.c_str(), -1, path, sizeof(path), nullptr, nullptr);
                         write(kUserPath, path, strlen(path) + 1);
+                    } else if (address == kStageLoaderEntry) {
+                        original.stage_loader = e.dwThreadId;
+                    } else if (address == kResourcePollBegin) {
+                        const uint32_t session = word(kSessionPointer);
+                        if (!original.upload_active && original.started && session &&
+                            (word(session + 0xb0) & 4)) {
+                            original.upload_active = true;
+                            original.upload_context = ctx;
+                            original.upload_context.Eip = kResourcePollBegin;
+                            if (original.loader_parked) {
+                                ResumeThread(original.threads.at(original.stage_loader));
+                                original.loader_parked = false;
+                            }
+                        }
+                    } else if (address == kResourcePollEnd && original.upload_active) {
+                        const uint32_t session = word(kSessionPointer);
+                        if (original.stage_loader || (word(session + 0xb0) & 4)) {
+                            // 486880 waits for this main-thread upload loop.
+                            // Repeat only that balanced native code segment;
+                            // no second input/audio/ANM/gameplay tick is run.
+                            SetThreadContext(original.threads.at(e.dwThreadId), &original.upload_context);
+                            ContinueDebugEvent(e.dwProcessId, e.dwThreadId, DBG_CONTINUE);
+                            continue;
+                        }
+                        original.upload_active = false;
                     } else if (address == kInputUpdate && ctx.Ecx == kInput) {
                         // 401c50 has already copied held -> prev. Only replace held.
                         put(kInput, original.bits);
@@ -249,8 +290,7 @@ bool next_original() {
                             ++original.tick;
                             stop = true;
                         }
-                    } else if (address != kInputUpdate && address != kSchedulerReturn &&
-                               address != kConfigLoad && original.started) {
+                    } else if (hook->phase != FrameEnd && original.started) {
                         stop = true;
                     }
                     if (stop) {

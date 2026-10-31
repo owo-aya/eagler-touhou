@@ -13,6 +13,11 @@ constexpr uint32_t kCardManagerPointer = 0x4cf298;
 constexpr uint32_t kConfigLoad = 0x4543a0;
 constexpr uint32_t kUserPath = 0x568c61;
 constexpr uint32_t kReplayStageCards = 0x462d20;
+// Loader entry: MOV ECX,[4cf2e4]; JMP 4424e0. No resource lock is held here.
+constexpr uint32_t kStageLoaderEntry = 0x4432b0;
+// 453460: after input sampling and before the state machine/callbacks.
+constexpr uint32_t kResourcePollBegin = 0x45357e;
+constexpr uint32_t kResourcePollEnd = 0x4535d4;
 constexpr uint32_t kReplayStageStart = 0x462ea0;
 // 417880 is also called for destruction with a null shop/replay manager.
 // 4178d4 is reached only with both objects present, after clearing battle input
