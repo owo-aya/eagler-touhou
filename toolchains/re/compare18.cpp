@@ -612,9 +612,13 @@ int run() {
         channel->initialize = 0;
         matched = compare();
         if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
-            if (matched && (original.tick % 300 == 0 || original.tick == 1))
-                std::printf("MATCH tick=%u stage=%u replay_frame=%u\n", original.tick,
-                    current_original.fields[FieldStage], current_original.fields[FieldReplayFrame]);
+            if (matched && (original.tick % 300 == 0 || original.tick == 1 ||
+                    current_original.fields[FieldLives] != previous_original.fields[FieldLives] ||
+                    current_original.fields[FieldPlayerState] != previous_original.fields[FieldPlayerState]))
+                std::printf("MATCH tick=%u stage=%u replay_frame=%u player_state=%u lives=%d bombs=%d\n", original.tick,
+                    current_original.fields[FieldStage], current_original.fields[FieldReplayFrame],
+                    current_original.fields[FieldPlayerState], int(current_original.fields[FieldLives]),
+                    int(current_original.fields[FieldBombs]));
             if (options.limit && original.tick >= options.limit) {
                 std::printf("LIMIT tick=%u stage=%u replay_frame=%u matched=%s\n", original.tick,
                     current_original.fields[FieldStage], current_original.fields[FieldReplayFrame], matched ? "yes" : "no");
