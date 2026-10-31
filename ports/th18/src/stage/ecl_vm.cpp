@@ -210,6 +210,9 @@ static void motion_combine(Enemy& e) {
     final->vel_y=e.absolute_motion.y+e.relative_motion.y-e.y;
     final->unk_03c=e.absolute_motion.z+e.relative_motion.z-e.z;
     e.x+=final->vel_x;e.y+=final->vel_y;e.z+=final->unk_03c;
+    // 42ec00 calls 402cc0 on the combined motion before applying bounds.
+    e.x=std::floor(e.x*100.0f)/100.0f;
+    e.y=std::floor(e.y*100.0f)/100.0f;
     if(e.flag&0x20000) {
         auto* bounds=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&e)+0x620c);
         e.x=std::clamp(e.x,bounds[0]-bounds[2]*0.5f,bounds[0]+bounds[2]*0.5f);
@@ -239,6 +242,10 @@ static void motion_advance(Enemy& e,Motion& m,int pos,int angle,int speed,int ra
     if((m.type_flags&15)==0){m.x+=m.vel_x;m.y+=m.vel_y;m.z+=m.unk_03c;}
     else if((m.type_flags&15)==2){m.x=m.vel_x+std::cos(m.angle)*m.angle_add;m.y=m.vel_y+std::sin(m.angle)*m.angle_add;m.z=m.unk_03c;}
     else if((m.type_flags&15)==3)ellipse_position(m);
+    // 42e5a0 advances both absolute and relative motions through 402cc0,
+    // whose final 404b40/floor quantization applies to every motion mode.
+    m.x=std::floor(m.x*100.0f)/100.0f;
+    m.y=std::floor(m.y*100.0f)/100.0f;
 }
 
 static int32_t vm_read_int(EclThread*, const ecl::InsHeader*, int32_t);
