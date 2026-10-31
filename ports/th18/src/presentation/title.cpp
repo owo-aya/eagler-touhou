@@ -241,6 +241,8 @@ void enter_rank_menu(TitleMenu* menu)
 
 void enter_player_menu(TitleMenu* menu)
 {
+    // 466740 case 0 selects the deck bank and calls 407da0(1) before CardMenu.
+    card_manager_restore_deck(menu->selection == 2 ? 2 : menu->rank_selection == 4 ? 1 : 0);
     // 00466740: normal-game bank 0; Extra bank 1. CardSelect mode 2 starts
     // collapsed, at (640,70), with the character row focused.
     if (menu->rank_selection == 4 && !menu->extra_unlocked[menu->player_selection]) {
@@ -539,6 +541,7 @@ void update_main_menu(TitleMenu* menu)
                 app_context()->practice_lives = 0;
                 menu->rank_selection = menu->selection == 1 ? 4 : menu->normal_rank_selection;
                 app_context()->difficulty = menu->rank_selection;
+                g_status.difficulty = menu->rank_selection;
                 // 465aa0 changes state through 4646e0; 466280 creates the
                 // rank page on the following logic frame, from substate 0.
                 anm_interrupt(menu->title, 3);
@@ -610,6 +613,7 @@ void update_rank_menu(TitleMenu* menu)
     case 3:
         if (menu->timer > 0xd) {
             anm_set_label(menu->rank_heading, 1);
+            g_status.difficulty = menu->rank_selection;
             menu->state = 6;
             set_substate(menu, 0);
         }
@@ -622,6 +626,7 @@ void update_rank_menu(TitleMenu* menu)
             } else {
                 menu->normal_rank_selection = menu->rank_selection;
             }
+            g_status.difficulty = menu->normal_rank_selection;
             enter_main_menu(menu);
         }
         break;
@@ -711,6 +716,10 @@ void update_player_menu(TitleMenu* menu)
             app->selected_player = menu->player_selection;
             app->difficulty = menu->rank_selection;
             app->start_stage = app->current_stage = menu->rank_selection == 4 ? 7 : 1;
+            // 466740 writes these globals before requesting app state 7.
+            g_status.player = menu->player_selection;
+            g_status.spell_id = -1;
+            g_status.start_stage = g_status.current_stage = app->current_stage;
             const int bank = menu->rank_selection == 4 ? 1 : 0;
             app->initial_card_count = card_profile_deck_count(bank);
             for (int slot = 0; slot < app->initial_card_count; ++slot)
@@ -719,6 +728,8 @@ void update_player_menu(TitleMenu* menu)
             app->selected_spell = -1;
             replay_close();
             session().mode = GameMode::Full;
+            menu->state = 2;
+            set_substate(menu, 0);
         }
         break;
     case 4:
