@@ -73,7 +73,9 @@ void publish(ComparePhase phase) {
                 uint32_t(shot.hit_interval), uint32_t(shot.last_hit_enemy), uint32_t(shot.hit_cooldown),
                 uint32_t(shot.hit_type), uint32_t(shot.attack_id), uint32_t(shot.kind)
             };
-            if (shot.kind == 1) {
+            // +90 is an enemy ID only for the 45f7c0 homing callback. A
+            // recycled straight-shot attack can retain unrelated old bytes.
+            if (shot.kind == 1 && player_attack_pool(g_player)[shot.attack_id].handler_update == 1) {
                 observed.target_id = player_attack_pool(g_player)[shot.attack_id].unk_090;
                 if (auto* target = stage::find_enemy(observed.target_id)) {
                     observed.target_present = 1;

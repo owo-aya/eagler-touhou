@@ -135,7 +135,7 @@ void capture(Snapshot& out, ComparePhase phase) {
             auto& observed = out.shots[out.shot_count++];
             observed = {i, s[0], s[7], s[8], s[9], s[3], s[5], s[6],
                 s[24], s[25], s[26], s[29], s[30], s[31], s[32], s[33], s[34], s[35], s[36], s[38]};
-            if (observed.kind == 1) {
+            if (observed.kind == 1 && attacks[observed.attack_id][0xec / 4] == 0x45f7c0) {
                 observed.target_id = attacks[observed.attack_id][0x90 / 4];
                 for (const auto& target : targets) if (target.id == observed.target_id) {
                     observed.target_present = 1;
