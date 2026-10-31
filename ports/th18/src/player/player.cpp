@@ -59,8 +59,6 @@ const char* const kPlayerAnmNames[4] = {"pl00.anm", "pl01.anm", "pl02.anm", "pl0
 AnmVm* g_option_vm[4] = {};
 AnmVm* g_option_max_vm[4] = {};
 AnmVm* g_focus_vm;
-int g_option_power = -1;
-bool g_option_full = false;
 
 inline AnmResource* player_anm(Player* p) {
     return reinterpret_cast<AnmResource*>(
@@ -131,8 +129,9 @@ void player_options_rebuild(Player* p) {
             anm_manage_vm(g_option_max_vm[i],&g_option_max_vm[i]);
         }
     }
-    // Only the ordinary options depend on a change in the power tier.
-    if (power != g_option_power) {
+    // 45d84d compares Player+476f8, which the follow/death paths clear.
+    // The same power tier must rebuild options that have already exited.
+    if (power != p->unk_476f8) {
         for (int i=0;i<4;++i) {
             if (g_option_vm[i]) {
                 if(i<power)mark_option_deleted(g_option_vm[i]);
@@ -142,34 +141,36 @@ void player_options_rebuild(Player* p) {
             g_option_vm[i]=nullptr;
             const int q=0x670+i*0xf0;
             put_i32(p,q,i<power?2:0);
+            put_i32(p,q+0xdc,0);
             if(i>=power)continue;
             const int slot=power*(power-1)/2+i;
             for(int k=0;k<4;++k) {
                 const int source=(k<2?0x40:0x90)+slot*8+(k&1)*4;
                 put_i32(p,q+0x64+k*4,int(*reinterpret_cast<const float*>(sht+source)*128));
             }
+            const int x=p->x_sub+get_i32(p,q+0x64+(p->focus_mode!=0?8:0));
+            const int y=p->y_sub+get_i32(p,q+0x68+(p->focus_mode!=0?8:0));
+            put_i32(p,q+0x54,x);put_i32(p,q+0x58,y);
+            put_i32(p,q+0x5c,x);put_i32(p,q+0x60,y);
+            put_i32(p,q+0xd0,i);
+            put_i32(p,q+0xd8,get_i32(p,q+0xd8)&~2);
             if(g_player_character==2) {
                 put_f32(p,q+0xa8,*reinterpret_cast<const float*>(sht+0x40+slot*8));
                 put_f32(p,q+0xac,*reinterpret_cast<const float*>(sht+0x44+slot*8));
             }
-            put_i32(p,q+0xd4,1);
             g_option_vm[i]=create(option_script[g_player_character],false);
             anm_manage_vm(g_option_vm[i],&g_option_vm[i]);
         }
-        g_option_power=power;
         p->unk_476f8=power;
+        player_reset(p); // 45dc2c: snap all 4+12 options after a tier rebuild.
     }
-    g_option_full=full;
     // Native +0x18 card callbacks run even when the main power tier is unchanged.
     card_manager_options_reset();
 }
 void player_options_update(Player* p) {
-    if (g_status.power/g_status.power_step != g_option_power ||
-        (g_status.power == g_status.power_max) != g_option_full)
-        player_options_rebuild(p);
-    const int power=g_status.power/g_status.power_step;
-    p->unk_476f8=power;
-    for(int i=0;i<power;++i) {
+    // 45b170 -> 45bc90 advances the four slots without refreshing or
+    // overwriting +476f8; only the explicit 45d5e0 callers rebuild them.
+    for(int i=0;i<4;++i) {
         const int q=0x670+i*0xf0;
         if(get_i32(p,q)==0)continue;
         int x=p->x_sub+get_i32(p,q+0x64+p->focus_mode*8);
@@ -534,7 +535,6 @@ void player_destroy(Player* p) {
         thread_remove(static_cast<Thread*>(p->thread_render));
     }
     for(int i=0;i<4;++i){if(g_option_vm[i])anm_vm_free(g_option_vm[i]);if(g_option_max_vm[i])anm_vm_free(g_option_max_vm[i]);g_option_vm[i]=g_option_max_vm[i]=nullptr;}
-    g_option_power=-1;
     if(g_focus_vm)anm_vm_free(g_focus_vm);
     g_focus_vm=nullptr;
     g_player = nullptr;
@@ -1568,7 +1568,7 @@ void player_confirm_death(Player* p) {
         for (AnmVm** slot : {&g_option_vm[i],&g_option_max_vm[i]})
             if (*slot) { anm_set_label(*slot,1); anm_manage_vm(*slot,nullptr); }
     }
-    p->unk_476f8=0; g_option_power=-1;
+    p->unk_476f8=0;
     for (int i=0;i<12;++i) {
         const int offset=0xa30+i*0xf0;
         put_i32(p,offset,0);

@@ -321,6 +321,7 @@ void replay_prepare_stage_cards() {
 
 void replay_start_stage() {
     compare_checkpoint(StageStart);
+    input_battle_reset(); // 462eea: before replay position/options callbacks.
     auto& header = g_stages[g_stage].header;
     if (g_mode == ReplayMode::Record) {
         // 462f02 -> 463180 discards the provisional input blocks, then
@@ -332,19 +333,19 @@ void replay_start_stage() {
         header.y_sub = g_player->y_sub;
         header.focus = g_player->focus_mode;
     } else if (g_mode == ReplayMode::Playback) {
-        apply_status(header.initial_status);
         g_player->x_sub = header.x_sub;
         g_player->y_sub = header.y_sub;
         g_player->x = static_cast<float>(header.x_sub) / 128.0f;
         g_player->y = static_cast<float>(header.y_sub) / 128.0f;
+        player_reset(g_player); // 462fca: retained options snap to the restored position.
         g_player->focus_mode = header.focus;
         for (auto& point : g_player->trail) {
             point[0] = header.x_sub;
             point[1] = header.y_sub;
         }
         player_refresh_power_options();
+        apply_status(header.initial_status); // 46302f refreshes before 463040 restores status.
     }
-    input_battle_reset();
     g_frame = g_fps_cursor = 0;
     g_ready = true;
 }

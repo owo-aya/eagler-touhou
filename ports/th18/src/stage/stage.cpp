@@ -819,6 +819,8 @@ void stage_session_start(StageSession* s) {
     if(g_status.spell_id < 0)bgm_play(session().stage==7?15:(session().stage-1)*2+1);
     g_stage_started=true;
     s->task_logic->flags|=2;static_cast<Thread*>(g_player->thread_logic)->flags|=2;
+    // 443e60 / 4444b2 refresh again after replay restoration and main creation.
+    player_refresh_power_options();
     stage::g_enemy_manager->task_logic->flags|=2;stage::g_stage->task_logic->flags|=2;
     stage::background_logic_task->flags|=2;
     stage::hud_start_cards(); // 443e60/4443c0: player -> replay -> main -> HUD (407f10).
