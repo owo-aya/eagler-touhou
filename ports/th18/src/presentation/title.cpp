@@ -81,7 +81,6 @@ struct TitleMenu {
 
 namespace {
 
-AnmVm* g_finishing_ambient = nullptr;
 int g_practice_selection = 0;
 
 constexpr const char* kMenuItems[] = {
@@ -101,6 +100,26 @@ AnmVm* create_vm(AnmResource* resource, int script)
     anm_vm_set_script(vm, resource, script);
     anm_queue_add(vm);
     return vm;
+}
+
+void create_ambient(TitleMenu* menu)
+{
+    // 405bf0/407420: copy ASCII's initialized template, execute once, then
+    // let the first ANM queue (priority 22) advance it after TitleInf (8).
+    AnmResource* resource = anm_get(2, "ascii.anm");
+    menu->ambient = anm_vm_alloc(resource);
+    anm_vm_bind_script(menu->ambient, resource, 19);
+    anm_vm_update(menu->ambient);
+    anm_manage_vm(menu->ambient, &menu->ambient);
+    anm_queue_add(menu->ambient);
+}
+
+void finish_ambient(TitleMenu* menu)
+{
+    anm_set_label(menu->ambient, 1);
+    // The queue owns the fading subtree after the title releases its handle.
+    anm_manage_vm(menu->ambient, nullptr);
+    menu->ambient = nullptr;
 }
 
 void update_vm(AnmVm* vm)
@@ -198,7 +217,7 @@ void enter_rank_menu(TitleMenu* menu)
     // 00466280 creates ASCII 19 once at TitleInf+0x650. Its op502 instances
     // continue through character/card selection and a return to the title.
     if (menu->ambient == nullptr)
-        menu->ambient = create_vm(anm_get(2, "ascii.anm"), 19);
+        create_ambient(menu);
     // 00466280: script 59 contains the four ordinary ranks; script 60
     // contains Extra alone, whose local selection index is zero.
     anm_vm_free(menu->rank);
@@ -256,7 +275,7 @@ void enter_spell_practice(TitleMenu* menu, bool returning_from_game)
 {
     anm_interrupt(menu->title, 3);
     if (menu->ambient == nullptr)
-        menu->ambient = create_vm(anm_get(2, "ascii.anm"), 19);
+        create_ambient(menu);
     menu->spell_practice = spell_practice_create(menu->player_selection, returning_from_game);
     menu->state = 18;
 }
@@ -264,7 +283,7 @@ void enter_spell_practice(TitleMenu* menu, bool returning_from_game)
 // 4686e0: Player Data is the parent selector of the achievement page.
 void enter_player_data(TitleMenu* menu)
 {
-    if(menu->ambient==nullptr)menu->ambient=create_vm(anm_get(2,"ascii.anm"),19);
+    if(menu->ambient==nullptr)create_ambient(menu);
     anm_vm_free(menu->data_heading);anm_vm_free(menu->data_choices);
     menu->data_heading=create_vm(menu->anm,0x2f);
     menu->data_choices=create_vm(menu->anm,0x6d);
@@ -298,7 +317,7 @@ void update_player_data(TitleMenu* menu)
         menu->achievements=achievement_menu_create(false);menu->state=23;
     } else if(menu->substate==4 && menu->timer>5) {
         anm_set_label(menu->data_heading,1);
-        anm_set_label(menu->ambient,1);g_finishing_ambient=menu->ambient;menu->ambient=nullptr;
+        finish_ambient(menu);
         enter_main_menu(menu);
     }
 }
@@ -310,7 +329,7 @@ void enter_clear_result(TitleMenu* menu)
     menu->title = create_vm(menu->anm, 7);
     anm_interrupt(menu->title, 3);
     menu->first_entry = false;
-    menu->ambient = create_vm(anm_get(2, "ascii.anm"), 19);
+    create_ambient(menu);
     menu->result_heading = create_vm(menu->anm, 0x2b);
     menu->result_player = create_vm(menu->anm, 0x3d + session().player);
     menu->result_rank = create_vm(menu->anm, 0x41 + static_cast<int>(session().difficulty));
@@ -331,9 +350,7 @@ void finish_clear_result(TitleMenu* menu)
     score_save();
     replay_close();
     app_context()->run_cleared = false;
-    anm_set_label(menu->ambient, 1);
-    g_finishing_ambient = menu->ambient;
-    menu->ambient = nullptr;
+    finish_ambient(menu);
     bgm_play(0);
     enter_main_menu(menu);
 }
@@ -601,9 +618,7 @@ void update_rank_menu(TitleMenu* menu)
         if (menu->timer > 5) {
             anm_set_label(menu->rank_heading, 1);
             if (menu->rank_selection == 4 || menu->selection == 2) {
-                anm_set_label(menu->ambient, 1);
-                g_finishing_ambient = menu->ambient;
-                menu->ambient = nullptr;
+                finish_ambient(menu);
             } else {
                 menu->normal_rank_selection = menu->rank_selection;
             }
@@ -833,7 +848,6 @@ ThreadStatus title_menu_logic_step(void* ctx)
     update_vm(menu->title);
     update_vm(menu->logo);
     update_vm(menu->version);
-    update_vm(menu->ambient);
     update_vm(menu->rank);
     update_vm(menu->rank_heading);
     update_vm(menu->player);
@@ -862,7 +876,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             menu->selection=5;menu->data_selection=2;
             menu->title=create_vm(menu->anm,7);menu->first_entry=false;
             anm_interrupt(menu->title,3);
-            menu->ambient=create_vm(anm_get(2,"ascii.anm"),19);
+            create_ambient(menu);
             menu->achievements=achievement_menu_create(true);menu->state=23;
             bgm_play(0);score_data().state[0x26]=1;menu->music_timer=-1;
         } else if (app_context()->run_cleared)
@@ -922,9 +936,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             menu->player_selection = spell_practice_player(menu->spell_practice);
             spell_practice_destroy(menu->spell_practice);
             menu->spell_practice = nullptr;
-            anm_set_label(menu->ambient, 1);
-            g_finishing_ambient = menu->ambient;
-            menu->ambient = nullptr;
+            finish_ambient(menu);
             enter_main_menu(menu);
         }
     } else if (menu->state == 15) {
@@ -1098,21 +1110,9 @@ void title_menu_destroy(TitleMenu* menu)
     if (menu->ambient != nullptr) {
         // 00464d20 sends label 1; ASCII 19 and its 18 children fade for ten
         // frames under the global ANM task after TitleInf has been destroyed.
-        anm_set_label(menu->ambient, 1);
-        g_finishing_ambient = menu->ambient;
+        finish_ambient(menu);
     }
     if (menu->cards != nullptr)
         card_select_destroy(menu->cards);
     delete menu;
-}
-
-void title_finish_ambient_step()
-{
-    if (g_finishing_ambient != nullptr) {
-        anm_vm_update(g_finishing_ambient);
-        if (g_finishing_ambient->script_cursor < 0) {
-            anm_vm_free(g_finishing_ambient);
-            g_finishing_ambient = nullptr;
-        }
-    }
 }

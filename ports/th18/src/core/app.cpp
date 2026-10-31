@@ -380,7 +380,6 @@ ThreadStatus app_context_step(void* ctx) {
         if (unchanged && app->state == 7 && (stage_session_flags() & 4))
             stage_session_load(static_cast<StageSession*>(app->stage_session));
     }
-    title_finish_ambient_step();
     return THREAD_CONTINUE;
 }
 
