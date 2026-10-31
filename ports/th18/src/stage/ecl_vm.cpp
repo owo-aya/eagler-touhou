@@ -2516,7 +2516,7 @@ int32_t script_vm_run(EclThread* t,float delta) {
             interp_eval1(raw);
             auto* values=reinterpret_cast<float*>(raw);auto* ints=reinterpret_cast<int32_t*>(raw);
             ints[10]=vm_read_int(t,ins,2);ints[11]=vm_read_int(t,ins,3);
-            const float to=vm_read_number(t,ins,4),from=vm_read_number(t,ins,5);
+            const float from=vm_read_number(t,ins,4),to=vm_read_number(t,ins,5);
             values[0]=from;values[1]=to;values[2]=values[3]=0;
             *vm_write_float(t,ins,1)=from;
             ints[5]=-1;ints[6]=0;values[7]=0;ints[8]=0;ints[9]|=1;
