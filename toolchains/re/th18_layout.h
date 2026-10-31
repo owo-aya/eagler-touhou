@@ -18,6 +18,9 @@ constexpr uint32_t kStageLoaderEntry = 0x4432b0;
 // 453460: after input sampling and before the state machine/callbacks.
 constexpr uint32_t kResourcePollBegin = 0x45357e;
 constexpr uint32_t kResourcePollEnd = 0x4535d4;
+constexpr uint32_t kAudioRequests = 0x56d204;
+constexpr uint32_t kSoundUpdate = 0x476d20;
+constexpr uint32_t kAnmManagerPointer = 0x51f65c;
 constexpr uint32_t kReplayStageStart = 0x462ea0;
 // 417880 is also called for destruction with a null shop/replay manager.
 // 4178d4 is reached only with both objects present, after clearing battle input
