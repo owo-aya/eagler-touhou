@@ -12,6 +12,7 @@
 #include "presentation/anm.h"
 #include "resources/dat.h"
 #include "resources/std_file.h"
+#include "stage/session.h"
 #include "stage/stage.h"
 
 namespace {
@@ -73,10 +74,12 @@ struct Background {
 
 Background* g_background = nullptr;
 Background* g_previous;
+Background* g_render_background;
 float g_camera_values[6]{};
 Vec3 g_camera_delta{};
 Thread* g_retained_render;
 Thread* g_retained_render_upper;
+Thread* g_retained_logic;
 Thread* g_fade_logic;
 Thread* g_fade_render;
 float g_fade_time;
@@ -429,6 +432,7 @@ void stage_background_create(const char* std_name) {
 }
 
 static void destroy_background(Background*& background) {
+    Background* destroyed = background;
     for (BackgroundObject& object : background->objects)
         for (BackgroundQuad& quad : object.quads) anm_vm_free(quad.vm);
     for (BackgroundOverlay& overlay : background->overlays)
@@ -438,18 +442,27 @@ static void destroy_background(Background*& background) {
     if (background->depth != nullptr) background->depth->Release();
     std::free(background->data);
     delete background;
+    // 41bb50 clears either global reference that still names this STD.
+    if (g_background == destroyed) g_background = nullptr;
+    if (g_previous == destroyed) g_previous = nullptr;
+    if (g_render_background == destroyed) g_render_background = nullptr;
     background = nullptr;
 }
 
 static void update_background(Background& bg) {
+    // 41c0a0: retired STDs remain allocated with flags bit8 set.
+    if (bg.retiring && static_cast<int>(bg.transition_time) < 1) return;
+    if (bg.incoming && static_cast<int>(bg.transition_time) >= 60) return;
     bg.eye_delta = {};
     // 41c0a0 clears camera +0xfc/+0x100 before A14 applies this frame's shake.
     gfx_set_camera_shake(3, 0, 0);
     // 41c0a0 caches camera +254 before the STD script changes its look vector.
     bg.direction = normalized(add(bg.look, bg.look_offset));
-    for (BackgroundObject& object : bg.objects)
-        for (BackgroundQuad& quad : object.quads) anm_vm_update(quad.vm);
-    run_script(bg);
+    if (!bg.incoming || static_cast<int>(bg.transition_time) < 30) {
+        for (BackgroundObject& object : bg.objects)
+            for (BackgroundQuad& quad : object.quads) anm_vm_update(quad.vm);
+        run_script(bg);
+    }
     // 41c0a0 publishes the camera before overlay updates and camera motion.
     const Vec3 eye = add(bg.eye, bg.eye_offset);
     const float values[] = {eye.x, eye.y, eye.z,
@@ -488,7 +501,13 @@ void stage_background_interrupt(int label) {
 }
 
 static void render_background(Background& bg, int first_layer, int last_layer) {
-    if (!bg.visible) return;
+    if (bg.retiring && static_cast<int>(bg.transition_time) < 1) return;
+    if (bg.incoming && static_cast<int>(bg.transition_time) >= 60) return;
+    // 41c290/41c700 publish their object's camera even while its geometry is
+    // hidden. B05/B09 inherit the last STD pass, including the outgoing STD.
+    g_render_background = &bg;
+    setup_camera(bg);
+    if (!bg.visible || (bg.incoming && static_cast<int>(bg.transition_time) >= 30)) return;
     IDirect3DDevice9* device = gfx_device();
     D3DVIEWPORT9 previous_viewport;
     D3DMATRIX previous_view, previous_projection, previous_world;
@@ -506,7 +525,6 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     device->SetDepthStencilSurface(bg.depth);
     const D3DVIEWPORT9 viewport{32, 16, 384, 448, 0.0f, 1.0f};
     device->SetViewport(&viewport);
-    setup_camera(bg);
     const D3DMATRIX world = identity();
     uint32_t fog_color = 0;
     for (int channel = 0; channel < 4; ++channel)
@@ -566,22 +584,33 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
 void stage_background_set_visible(bool visible) { g_background->visible = visible; }
 
 void stage_background_release_depth() {
-    for (Background* bg : {g_background, g_previous}) {
-        if (bg != nullptr) {
-            bg->depth->Release();
-            bg->depth = nullptr;
-        }
+    if (g_background != nullptr) {
+        g_background->depth->Release();
+        g_background->depth = nullptr;
+    }
+    if (g_previous != nullptr && g_previous != g_background) {
+        g_previous->depth->Release();
+        g_previous->depth = nullptr;
     }
 }
 
 void stage_background_create_depth() {
-    for (Background* bg : {g_background, g_previous})
-        if (bg != nullptr) create_depth(*bg);
+    if (g_background != nullptr) create_depth(*g_background);
+    if (g_previous != nullptr && g_previous != g_background) create_depth(*g_previous);
 }
 
 namespace {
+ThreadStatus update_retained(void*) {
+    // The session-owned dispatcher stops during loading; the original STD's
+    // A12 task does not. Once it resumes, stage_background_update runs both.
+    if (!stage_session_started() &&
+        (stage_session() == nullptr || (stage_session_flags() & 0x800) == 0))
+        update_background(*g_previous);
+    return THREAD_CONTINUE;
+}
+
 ThreadStatus render_retained(void*) {
-    if (g_background != nullptr) {
+    if (g_background != g_previous) {
         g_retained_render = nullptr;
         return THREAD_DONE;
     }
@@ -590,7 +619,7 @@ ThreadStatus render_retained(void*) {
 }
 
 ThreadStatus render_retained_upper(void*) {
-    if (g_background != nullptr) {
+    if (g_background != g_previous) {
         g_retained_render_upper = nullptr;
         return THREAD_DONE;
     }
@@ -636,6 +665,7 @@ ThreadStatus draw_fade(void*) {
 }
 
 void stage_background_destroy() {
+    if (g_retained_logic) { thread_remove(g_retained_logic); g_retained_logic = nullptr; }
     if (g_retained_render) { thread_remove(g_retained_render); g_retained_render = nullptr; }
     if (g_retained_render_upper) { thread_remove(g_retained_render_upper); g_retained_render_upper = nullptr; }
     if (g_fade_logic) {
@@ -647,9 +677,16 @@ void stage_background_destroy() {
 }
 
 void stage_background_retain_current() {
+    if (g_retained_logic) thread_remove(g_retained_logic);
+    // 4432c0 destroys the preceding retained STD, then aliases the current
+    // STD as previous. 41b850 replaces current only when the next STD loads.
+    if (g_previous != nullptr && g_previous != g_background) destroy_background(g_previous);
     g_previous = g_background;
-    g_background = nullptr;
-    // The original STD keeps its own B task while the stage session is replaced.
+    g_retained_logic = thread_create(update_retained);
+    g_retained_logic->flags |= 2;
+    thread_set_priority(g_retained_logic, 0x12);
+    thread_enqueue_logic(g_retained_logic);
+    // The original STD keeps its own B tasks while the session is replaced.
     g_retained_render = thread_create(render_retained);
     thread_set_priority(g_retained_render, 3);
     thread_enqueue_render(g_retained_render);
@@ -678,25 +715,20 @@ void stage_background_begin_transition() {
 }
 
 void stage_background_update() {
-    if (g_previous && g_previous->retiring) {
-        if (static_cast<int>(g_previous->transition_time) < 1) destroy_background(g_previous);
-        else update_background(*g_previous);
-    }
-    // 41c0a0: the incoming STD runs its script only below the 30-frame mark.
-    if (!g_background->incoming || static_cast<int>(g_background->transition_time) < 30)
-        update_background(*g_background);
+    // New tasks precede old tasks at equal priority (401180/401230).
+    update_background(*g_background);
+    if (g_previous != nullptr && g_previous != g_background) update_background(*g_previous);
 }
 
 void stage_background_render() {
-    if (g_previous) render_background(*g_previous, 0, 8);
-    if (g_background && (!g_background->incoming || static_cast<int>(g_background->transition_time) < 30))
-        render_background(*g_background, 0, 8);
+    render_background(*g_background, 0, 8);
+    if (g_previous != nullptr && g_previous != g_background) render_background(*g_previous, 0, 8);
 }
 
 void stage_background_render_anm(int layer) {
     // B0x05/layer0 and B0x09/layer2 use the STD camera left by the background.
     // 4876b0 switches to the screen camera at B0x0a.
-    Background& bg = *g_background;
+    Background& bg = *g_render_background;
     IDirect3DDevice9* device = gfx_device();
     D3DVIEWPORT9 viewport;
     D3DMATRIX view, projection, world;
@@ -733,11 +765,11 @@ void stage_background_render_anm(int layer) {
 }
 
 void stage_background_render_upper() {
-    if (g_previous) render_background(*g_previous, 8, 12);
-    if (g_background && (!g_background->incoming || static_cast<int>(g_background->transition_time) < 30))
-        render_background(*g_background, 8, 12);
+    render_background(*g_background, 8, 12);
+    if (g_previous != nullptr && g_previous != g_background) render_background(*g_previous, 8, 12);
     // 41c700 is the B0x06 pass: its timer advances after layers 8..11.
-    if (g_previous && g_previous->retiring) g_previous->transition_time -= stage::g_speed_scale;
+    if (g_previous && g_previous->retiring && static_cast<int>(g_previous->transition_time) > 0)
+        g_previous->transition_time -= stage::g_speed_scale;
     if (g_background && g_background->incoming) {
         g_background->transition_time -= stage::g_speed_scale;
         if (static_cast<int>(g_background->transition_time) < 1) g_background->incoming = false;
