@@ -14,7 +14,10 @@ constexpr uint32_t kConfigLoad = 0x4543a0;
 constexpr uint32_t kUserPath = 0x568c61;
 constexpr uint32_t kReplayStageCards = 0x462d20;
 constexpr uint32_t kReplayStageStart = 0x462ea0;
-constexpr uint32_t kReplayShopResult = 0x417880;
+// 417880 is also called for destruction with a null shop/replay manager.
+// 4178d4 is reached only with both objects present, after clearing battle input
+// and immediately before choosing the result record/restore branch.
+constexpr uint32_t kReplayShopResult = 0x4178d4;
 constexpr uint32_t kApp = 0x4ccdf0;
 constexpr uint32_t kPlayerPointer = 0x4cf410;
 

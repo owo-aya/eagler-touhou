@@ -375,9 +375,9 @@ bool replay_display_fps(uint8_t& fps) {
 }
 
 void replay_shop_result() {
-    compare_checkpoint(ShopResult);
     // 00417880 clears battle input through 00418ce0 before saving/restoring cards.
     input_battle_reset();
+    compare_checkpoint(ShopResult); // Native result branch at 4178d4, not the destructor entry.
     auto& header = g_stages[g_stage].header;
     if (g_mode == ReplayMode::Record) {
         capture_status(header.shop_status);
