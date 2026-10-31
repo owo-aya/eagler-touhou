@@ -1458,7 +1458,28 @@ static int bullet_player_collision(EnemyBullet& b,bool query) {
         if(!card_manager_owned(Yuyuko) || ++g_graze_cancel_count%6!=0)return collision;
         b.cancel_flag=1;
     }
-    b.cancel_state=3;anm_interrupt(b.vm,1);
+    b.cancel_state=3;
+    // 4248a0 -> 412f20 schedules the embedded exit; 423e10 executes it at
+    // the end of this update. It also creates a separate cancellation VM.
+    anm_set_label(b.vm,1);
+    if(b.cancel_script>=0) {
+        auto* effect=anm_vm_alloc(g_bullet_anm);
+        anm_vm_bind_script(effect,g_bullet_anm,b.cancel_script);
+        effect->flags3|=0x1000u;
+        effect->extra_x=b.x;effect->extra_y=b.y;effect->extra_z=0.1f;
+        anm_vm_update(effect);anm_queue_add(effect);
+        g_cancel_effects.push_back(effect);anm_manage_vm(effect,&g_cancel_effects.back());
+        if(b.cancel_flag!=0)anm_set_label(effect,3);
+        // 429ad0(effect,30,6,zero,velocity*speed_scale*10).
+        auto* raw=reinterpret_cast<uint8_t*>(effect)+0x90;
+        auto* f=reinterpret_cast<float*>(raw);
+        auto* i=reinterpret_cast<int32_t*>(raw);
+        f[0]=f[1]=f[2]=0;
+        f[3]=b.vx*g_speed_scale*10.0f;f[4]=b.vy*g_speed_scale*10.0f;f[5]=0;
+        f[6]=f[7]=f[8]=f[9]=f[10]=f[11]=0;
+        if((i[19]&1)==0){i[18]=0;i[19]|=1;}
+        i[15]=-1;i[16]=0;f[17]=0;i[20]=30;i[21]=6;
+    }
     return collision;
 }
 
