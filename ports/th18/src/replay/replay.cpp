@@ -303,6 +303,11 @@ void replay_prepare_stage_cards() {
     if (g_mode == ReplayMode::Record) {
         capture_cards(header.initial_cards, header.initial_values, header.initial_selected);
     } else if (g_mode == ReplayMode::Playback) {
+        // 462e04..462e6e: both initial load and stage transfer replace the
+        // complete deck here, preserving 407da0(0)'s acquisition history.
+        card_manager_clear_cards();
+        for (int32_t i = 0; i < 256 && header.initial_cards[i] >= 0; ++i)
+            card_manager_acquire(static_cast<CardId>(header.initial_cards[i]), CardAdd_NoImmediate);
         apply_card_values(header.initial_values, header.initial_selected);
     }
     // 462dc7 / 462e7e reset +20c after the card checkpoint, including

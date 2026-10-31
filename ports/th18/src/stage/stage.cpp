@@ -752,16 +752,16 @@ void stage_session_load(StageSession* s) {
     if (s->param == 0)
         score_data().character[session().player][0x12ef5 + (app_context()->difficulty * 9 + stage_index) * 8] = 1;
     stage::g_difficulty = app_context()->difficulty;
+    if(new_run && replay_mode()==ReplayMode::Playback)card_manager_begin_playback();
     player_system_init(app_context()->difficulty,stage_index,new_run);
     session().score=g_status.score;
     replay_begin_stage(stage_index);
     g_status.spell_id = replay_mode() == ReplayMode::Playback ?
         replay_info().spell_id : app_context()->selected_spell;
     if(new_run) {
-        if(replay_mode()==ReplayMode::Playback)card_manager_begin_run(replay_stage_cards(),replay_stage_card_count(),1);
-        else card_manager_begin_run(app_context()->initial_cards,app_context()->initial_card_count);
+        if(replay_mode()!=ReplayMode::Playback)card_manager_begin_run(app_context()->initial_cards,app_context()->initial_card_count);
         // 4424e0: Extra's default Magatama2 is added before the replay card
-        // checkpoint. A deck or playback that already contains it gets one copy.
+        // checkpoint, before playback replaces the title's equipped deck.
         if (stage_index == 7 && !card_manager_owned(Magatama2))
             card_manager_acquire(Magatama2, 0);
     }

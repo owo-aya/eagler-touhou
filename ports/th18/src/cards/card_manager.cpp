@@ -105,6 +105,18 @@ ThreadStatus render(void*) {
     stage::hud_render_cards();
     return THREAD_CONTINUE;
 }
+
+void start_run_tasks() {
+    g_task = thread_create(update);
+    g_task->flags |= 2; // 原407f10：局内Card任务受ThreadManager特殊/暂停态控制。
+    thread_set_priority(g_task, 0x16);
+    thread_enqueue_logic(g_task);
+    Thread* render_task = thread_create(render);
+    render_task->flags |= 2; // 4082b0: the card draw task has the special/pause flag.
+    thread_set_priority(render_task, 0x33);
+    thread_enqueue_render(render_task);
+    g_cards.thread_b = render_task;
+}
 } // namespace
 
 void card_manager_begin_run(const int32_t* ids, int count, uint32_t flags) {
@@ -124,15 +136,16 @@ void card_manager_begin_run(const int32_t* ids, int count, uint32_t flags) {
     }
     card_manager_player_reset();
     card_manager_options_reset();
-    g_task = thread_create(update);
-    g_task->flags |= 2; // 原407f10：局内Card任务受ThreadManager特殊/暂停态控制。
-    thread_set_priority(g_task, 0x16);
-    thread_enqueue_logic(g_task);
-    Thread* render_task = thread_create(render);
-    render_task->flags |= 2; // 4082b0: the card draw task has the special/pause flag.
-    thread_set_priority(render_task, 0x33);
-    thread_enqueue_render(render_task);
-    g_cards.thread_b = render_task;
+    start_run_tasks();
+}
+
+void card_manager_begin_playback() {
+    // 4424e0/4615e0 retain the title's cards and acquisition history until
+    // 462d20 clears the instances. Only the replay branch replaces that deck.
+    g_ability = anm_get(0x1e, "ability.anm");
+    g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
+    g_player_attached = true;
+    start_run_tasks();
 }
 
 void card_manager_end_run() {
