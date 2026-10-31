@@ -40,13 +40,6 @@ constexpr const char* kShortRanks[] = {"E ", "N ", "H ", "L ", "EX"};
 constexpr const char* kStageResults[] = {"tst", "St1", "St2", "St3", "St4", "St5", "St6", "Ex ", "All"};
 constexpr const char* kStageNames[] = {"Stage 1", "Stage 2", "Stage 3", "Stage 4", "Stage 5", "Stage 6", "Extra  "};
 
-AnmVm* create_vm(AnmResource* resource, int script) {
-    AnmVm* vm = anm_vm_alloc(resource);
-    anm_vm_set_script(vm, resource, script);
-    anm_queue_add(vm);
-    return vm;
-}
-
 void change_page(ReplayMenu* menu, ReplayPage page) {
     menu->page = page;
     menu->timer = 0;
@@ -83,10 +76,6 @@ void begin_playback(ReplayMenu* menu) {
     sound_play_se(50);
     // 0x467eda：原参数0.05经454720截断为0，下一A1停止标题曲。
     bgm_fade(0.05f);
-}
-
-void leave_menu(ReplayMenu* menu) {
-    if (menu->heading) anm_set_label(menu->heading, 1);
 }
 
 void update_name(ReplayMenu* menu, const FrameInput& input) {
@@ -197,19 +186,30 @@ ReplayMenu* replay_menu_create(ReplayMenuMode mode) {
         g_return_slot = 0;
     }
     if (mode != ReplayMenuMode::InGameSave) {
-        menu->heading = create_vm(anm_get(0x10, "title.anm"),
+        // 467b10/46a5d0 -> 405bf0: bind the template, execute once, then
+        // advance in the ANM A0x22 pass, including this initialization frame.
+        AnmResource* resource = anm_get(0x10, "title.anm");
+        menu->heading = anm_vm_alloc(resource);
+        anm_vm_bind_script(menu->heading, resource,
             mode == ReplayMenuMode::Browse ? 40 : 44);
+        anm_vm_update(menu->heading);
+        anm_manage_vm(menu->heading, &menu->heading);
+        anm_queue_add(menu->heading);
     }
     return menu;
 }
 
 void replay_menu_destroy(ReplayMenu* menu) {
-    anm_vm_free(menu->heading);
+    if (menu->heading) {
+        // 467b10/46a5d0 release the handle after label 1; its fade belongs
+        // to the ANM queue after the menu (and its owner slot) is gone.
+        anm_set_label(menu->heading, 1);
+        anm_manage_vm(menu->heading, nullptr);
+    }
     delete menu;
 }
 
 ReplayMenuResult replay_menu_update(ReplayMenu* menu) {
-    if (menu->heading) anm_vm_update(menu->heading);
     const FrameInput input = input_frame();
     const uint32_t movement = input.pressed | input.repeat;
     ReplayMenuResult result{ReplayMenuAction::None, {}, 0};
@@ -276,7 +276,6 @@ ReplayMenuResult replay_menu_update(ReplayMenu* menu) {
         break;
     case ReplayPage::Leaving:
         if (menu->timer > 5) {
-            leave_menu(menu);
             if (menu->mode == ReplayMenuMode::ClearSave) bgm_play(0);
             result.action = ReplayMenuAction::Back;
         }
@@ -284,6 +283,14 @@ ReplayMenuResult replay_menu_update(ReplayMenu* menu) {
     }
     ++menu->timer;
     return result;
+}
+
+int replay_menu_substate(const ReplayMenu* menu) {
+    // 467b10 and 46a5d0 share Enter/Slots, but use different exit states.
+    constexpr int substates[] = {1, 2, 4, 3, 3, 5};
+    if (menu->page == ReplayPage::Leaving && menu->mode == ReplayMenuMode::ClearSave)
+        return 4;
+    return substates[static_cast<int>(menu->page)];
 }
 
 void replay_menu_render(ReplayMenu* menu) {

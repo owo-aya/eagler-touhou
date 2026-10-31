@@ -354,7 +354,8 @@ void finish_clear_result(TitleMenu* menu)
     app_context()->run_cleared = false;
     finish_ambient(menu);
     bgm_play(0);
-    enter_main_menu(menu);
+    menu->state = 1;
+    set_substate(menu, 0);
 }
 
 void update_clear_result(TitleMenu* menu)
@@ -370,8 +371,8 @@ void update_clear_result(TitleMenu* menu)
             anm_set_label(menu->result_rank, 1);
             score_save();
             if (g_status.continues == 0) {
-                menu->replay = replay_menu_create(ReplayMenuMode::ClearSave);
                 menu->state = 16;
+                set_substate(menu, 0);
             } else finish_clear_result(menu);
         }
         return;
@@ -419,17 +420,39 @@ void update_clear_result(TitleMenu* menu)
 
 void update_replay_page(TitleMenu* menu)
 {
+    if (menu->substate == 0) {
+        // 4646e0 only changes state and resets the substate/timer. The
+        // following 467b10/46a5d0 call owns page and ANM initialization.
+        if (menu->ambient == nullptr) create_ambient(menu);
+        menu->replay = replay_menu_create(menu->state == 12 ?
+            ReplayMenuMode::Browse : ReplayMenuMode::ClearSave);
+        if (menu->title == nullptr) {
+            // 464ed0 return reason 2 enters 467b10 directly in this frame.
+            menu->title = create_vm(menu->anm, 7);
+            anm_interrupt(menu->title, 3);
+            menu->first_entry = false;
+        }
+    }
     const ReplayMenuResult result = replay_menu_update(menu->replay);
     if (result.action == ReplayMenuAction::Back) {
         replay_menu_destroy(menu->replay);
         menu->replay = nullptr;
         if (menu->state == 16) finish_clear_result(menu);
-        else enter_main_menu(menu);
+        else {
+            finish_ambient(menu);
+            menu->state = 1;
+            set_substate(menu, 0);
+        }
     } else if (result.action == ReplayMenuAction::Start) {
         replay_load(result.filename.c_str(), false);
         auto* app = app_context();
         app->start_stage = app->current_stage = result.stage;
         app->next_state = 0xd;
+        menu->state = 2;
+        set_substate(menu, 0);
+    } else {
+        const int substate = replay_menu_substate(menu->replay);
+        if (menu->substate != substate) set_substate(menu, substate);
     }
 }
 
@@ -489,6 +512,9 @@ void render_clear_result(const TitleMenu* menu)
 void update_main_menu(TitleMenu* menu)
 {
     switch (menu->substate) {
+    case 0:
+        enter_main_menu(menu);
+        break;
     case 1:
         if (menu->timer == 0x78)
             menu->version = create_vm(menu->anm_v, 0);
@@ -552,8 +578,8 @@ void update_main_menu(TitleMenu* menu)
                 enter_spell_practice(menu, false);
             } else if (menu->selection == 4) {
                 anm_interrupt(menu->title, 3);
-                menu->replay = replay_menu_create(ReplayMenuMode::Browse);
                 menu->state = 12;
+                set_substate(menu, 0);
             }
             else if(menu->selection==5) {
                 anm_interrupt(menu->title,3);menu->data_selection=0;
@@ -892,6 +918,17 @@ ThreadStatus title_menu_logic_step(void* ctx)
             bgm_play(0);score_data().state[0x26]=1;menu->music_timer=-1;
         } else if (app_context()->run_cleared)
             enter_clear_result(menu);
+        else if (app_context()->prev_state == 7 && session().mode == GameMode::Replay) {
+            // 464ed0 return reason 2 restores Replay, including the selected
+            // slot saved by 467b10, and runs its initializer immediately.
+            replay_close();
+            session().mode = GameMode::Full;
+            bgm_play(0);
+            menu->selection = 4;
+            menu->state = 12;
+            set_substate(menu, 0);
+            update_replay_page(menu);
+        }
         else if (app_context()->prev_state == 7 && session().mode == GameMode::Practice) {
             menu->selection = 2;
             menu->rank_selection = menu->normal_rank_selection = app_context()->difficulty;
