@@ -327,9 +327,12 @@ bool compare() {
 }
 
 uint32_t scheduled_input(uint32_t tick) {
-    uint32_t bits = 0;
-    for (const auto& step : options.steps) if (step.tick <= tick) bits = step.bits;
-    return bits;
+    const InputStep* selected = nullptr;
+    for (const auto& step : options.steps) {
+        if (step.tick <= tick && (!selected || step.tick >= selected->tick))
+            selected = &step;
+    }
+    return selected ? selected->bits : 0;
 }
 bool commands(uint32_t& bits, uint32_t& stop_tick) {
     char line[160];
