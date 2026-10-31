@@ -97,8 +97,10 @@ const ReplayStageHeader& replay_stage_header(int32_t stage);
 void replay_begin_stage(int32_t stage);
 const int32_t* replay_stage_cards();
 int32_t replay_stage_card_count();
-// 00462d20: after initial cards are installed with flags=1, before STD creation
-// and card_manager_stage_start. Capture/restore card values and selected card.
+// 00462d20: observe the existing deck first, before STD/card stage callbacks.
+// Recording captures that deck, its values and selection. Playback then clears
+// the deck, acquires the recorded cards in order with flags=1, selects the
+// recorded card and restores card values, on both initial load and transfer.
 // Clears battle input. Playback waits for start_stage; recording may write
 // provisional frames which start_stage discards.
 void replay_prepare_stage_cards();
