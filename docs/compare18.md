@@ -2,7 +2,7 @@
 
 ## 当前状态
 
-控制器、候选逻辑帧及恢复前观察点已集成并构建。固定输入含往返移动及两次决死 Bomb，32 状态字、持卡及有效自机弹字段已匹配至 tick 5000／录像帧 4879，包括标题、首关加载、两个恢复前观察点、灵梦 Bomb 与蓄力效果；该范围内没有首差。末端在 tick 4971 耗尽残机，包含 Game Over 过渡，首关尚未通关；Boss、购买及第二关流程未跑通。临时 RNG／碰撞采集已移除。
+ReimuL 定性回放已实际读入并打完第一关 Boss，双方在商店结果恢复前的分数、金币、火力、残机／碎片、Bomb／碎片及持卡一致，表现 RNG 不同。最后成对边界为 tick 10418；随后候选跨关绘制访问异常退出，未完成第二关及全录像。系统错误偏移 `0x52c4e` 经链接符号定位为 `background.cpp::setup_camera()`：跨关保留旧背景后，`stage_background_render_anm()` 仍引用已置空的当前背景。此处游戏跨关问题本轮只定位，未改游戏代码。
 
 从普通交互桌面运行。屏保桌面下曾出现 `CreateDevice=0x8876086c`；恢复 Default 输入桌面后双方均正常启动。使用 `build/native/compare18.exe`，旧 `toolchains/re/compare18.exe` 继承 Low 完整性标签，不能写现有比较用户目录。入口不修改 ACL、UAC 或完整性标签。曾一次在原版成绩载入 `463A30` 异常退出，后续未复现，原因仍未确定。
 
@@ -51,6 +51,8 @@
 
 默认首差打印 tick、关卡、录像帧、观察阶段、字段和双方十六进制／整数值，随后保持原版调试事件与候选事件等待，不自动放行。`s/c` 是用户明确要求在当前差异之后继续调查。当前与上一完整帧只在内存保留。
 
+`--observe` 用于定性回放：仍按原字段严格比较，打印首个原始差异后继续；每 300 tick 及自机状态／残机变化时输出双方进度，恢复前观察点仍打印双方值。`exact=no` 和退出码 1 表示出现过原始字段差异，不自动判为游戏行为失步。默认不加该选项时仍在首差暂停。
+
 ```powershell
 # 只运行 120 个一致帧；--batch 在首差退出，适合正常桌面环境的有界调用。
 & ports/th18/build/native/compare18.exe --batch --limit 120
@@ -77,6 +79,14 @@ at 81 00000000
 ```
 
 固定场景文件为 `ports/th18/portable/compare18-reimu-normal.input`：灵梦、Normal、bank 0 的 Kozuchi（42），同上述三次单帧确认，tick 140 起按住射击，tick 577、1867 单帧 Bomb 救回决死，tick 800 起左右往返。两份比较成绩文件的 bank 0 均为 `[42]`。可用 `compare.cmd --compare-load ports/th18/portable/compare18-reimu-normal.input` 继续定位。当前本地 `build/native/replay/th18_01.rpy` 为灵梦／Normal／第一关、3880 帧，没有完整跨关录像；Boss、购买和第二关操作仍需沿固定场景补齐。
+
+本地 `reps/ReimuL.rpy` 为灵梦／Lunatic／六关 All，机签 FCN_NN，共 101600 帧。源录像只读、不提交；本轮使用两个比较目录中原本空闲的 `replay/th18_01.rpy` 副本。菜单输入保存在 `ports/th18/portable/compare18-reimul.input`，从标题六次上移选择 Replay，再选择第一槽、第一关：
+
+```powershell
+& ports/th18/build/native/compare18.exe --batch --observe --limit 20000 --compare-load ports/th18/portable/compare18-reimul.input
+```
+
+首个原始差异在 tick 90 的录像菜单 `title.substate`，未阻止双方进入回放。首关商店结果恢复前实际为金币 249／残机 2，录像内记录的结果为金币 169／残机 3；回放恢复会覆盖这些字段，故穿过商店不等于验证了真实购买计算。不要据恢复后的相等声称整局一致。
 
 `--original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR` 可指定路径；`--compare-seed N` 可指定初始种子；`--help` 不启动游戏。
 

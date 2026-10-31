@@ -20,7 +20,7 @@ struct InputStep { uint32_t tick, bits; };
 struct Options {
     std::wstring original, candidate, game, original_user, candidate_user, load, save;
     uint32_t seed = 0x1234, limit = 0;
-    bool batch = false;
+    bool batch = false, observe = false;
     std::vector<InputStep> steps;
 };
 struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
@@ -435,7 +435,7 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
             std::printf("    %-23s %08x  %08x%s\n", kCompareShotNames[j], av[j], bv[j], av[j] == bv[j] ? "" : " *");
     }
 }
-bool compare() {
+bool compare(bool report = true) {
     const auto& a = current_original; const auto& b = current_candidate;
     const char* name = nullptr;
     uint32_t x = 0, y = 0;
@@ -471,6 +471,7 @@ bool compare() {
         break;
     }
     if (!name) return true;
+    if (!report) return false;
     std::printf("FIRST_DIFF tick=%u stage=%u replay_frame=%u phase=%s field=%s original=%08x (%u) candidate=%08x (%u)\n",
         a.tick, a.fields[FieldStage], a.fields[FieldReplayFrame], kComparePhaseNames[a.phase], name, x, x, y, y);
     if (have_previous) { std::puts("PREVIOUS FRAME"); print_pair(previous_original, previous_candidate); }
@@ -595,10 +596,11 @@ int run() {
     have_previous = true;
     std::printf("ALIGNED menu-ready tick=0 seed=%04x fields=%u; c=continue s=step q=quit\n", options.seed, kCompareFieldCount);
     bool matched = compare();
-    if (!matched && options.batch) return 1;
+    bool difference_seen = !matched;
+    if (!matched && options.batch && !options.observe) return 1;
     if (matched) std::puts("MATCH tick=0 phase=menu-ready");
     uint32_t stop_tick = options.batch ? 0 : 0xffffffffu;
-    bool pause = !options.batch || !matched;
+    bool pause = !options.batch || (!matched && !options.observe);
     for (;;) {
         if (pause && !commands(stop_tick)) break;
         const bool frame_boundary = current_original.phase == FrameEnd || current_original.phase == MenuReady;
@@ -610,9 +612,22 @@ int run() {
         release_original(); SetEvent(resume);
         if (!next_original() || !next_candidate()) return 2;
         channel->initialize = 0;
-        matched = compare();
+        matched = compare(!options.observe || !difference_seen);
+        difference_seen |= !matched;
         if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
-            if (matched && (original.tick % 300 == 0 || original.tick == 1 ||
+            if (options.observe && (original.tick % 300 == 0 || original.tick == 1 ||
+                    current_original.fields[FieldLives] != previous_original.fields[FieldLives] ||
+                    current_candidate.fields[FieldLives] != previous_candidate.fields[FieldLives] ||
+                    current_original.fields[FieldPlayerState] != previous_original.fields[FieldPlayerState] ||
+                    current_candidate.fields[FieldPlayerState] != previous_candidate.fields[FieldPlayerState])) {
+                const auto* a = current_original.fields; const auto* b = current_candidate.fields;
+                std::printf("OBSERVE tick=%u/%u stage=%u/%u replay_frame=%u/%u app=%u/%u player_state=%u/%u lives=%d/%d bombs=%d/%d score=%u/%u exact=%s\n",
+                    current_original.tick, current_candidate.tick, a[FieldStage], b[FieldStage],
+                    a[FieldReplayFrame], b[FieldReplayFrame], a[FieldState], b[FieldState],
+                    a[FieldPlayerState], b[FieldPlayerState], int(a[FieldLives]), int(b[FieldLives]),
+                    int(a[FieldBombs]), int(b[FieldBombs]), a[FieldScore], b[FieldScore], matched ? "yes" : "no");
+            }
+            if (!options.observe && matched && (original.tick % 300 == 0 || original.tick == 1 ||
                     current_original.fields[FieldLives] != previous_original.fields[FieldLives] ||
                     current_original.fields[FieldPlayerState] != previous_original.fields[FieldPlayerState]))
                 std::printf("MATCH tick=%u stage=%u replay_frame=%u player_state=%u lives=%d bombs=%d\n", original.tick,
@@ -622,14 +637,17 @@ int run() {
             if (options.limit && original.tick >= options.limit) {
                 std::printf("LIMIT tick=%u stage=%u replay_frame=%u matched=%s\n", original.tick,
                     current_original.fields[FieldStage], current_original.fields[FieldReplayFrame], matched ? "yes" : "no");
-                return matched ? 0 : 1;
+                return (options.observe ? difference_seen : !matched) ? 1 : 0;
             }
-            pause = !matched || (stop_tick && original.tick >= stop_tick);
-        } else pause = !matched;
+            pause = (!matched && !options.observe) || (stop_tick && original.tick >= stop_tick);
+        } else {
+            if (options.observe) { std::puts("OBSERVE BEFORE REPLAY RESTORE"); print_pair(current_original, current_candidate); }
+            pause = !matched && !options.observe;
+        }
         std::fflush(stdout);
-        if (!matched && options.batch) return 1;
+        if (!matched && options.batch && !options.observe) return 1;
     }
-    return matched ? 0 : 1;
+    return (options.observe ? difference_seen : !matched) ? 1 : 0;
 }
 }
 int wmain(int argc, wchar_t** argv) {
@@ -645,13 +663,15 @@ int wmain(int argc, wchar_t** argv) {
             std::puts("compare18 [--original EXE] [--candidate EXE]\n"
                 "  [--original-user-dir DIR] [--candidate-user-dir DIR]\n"
                 "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N]\n"
-                "  [--limit FRAMES] [--batch]\n"
+                "  [--limit FRAMES] [--batch] [--observe]\n"
                 "Defaults: toolchains/game18/th18.exe and ports/th18/build/native/th18.exe;\n"
                 "separate compare-original/compare-candidate profiles beneath build/native.\n"
                 "Commands: s=one frame, c=continue until next difference, n N=run N frames,\n"
                 "u HEX=set input from next frame, p=current/previous, q=close both processes.\n"
                 "Input recipe: seed HEX; at TICK HEX (tick 1 follows title readiness).\n"
-                "--batch exits on first difference; default mode keeps both stopped.");
+                "--batch exits on first difference; default mode keeps both stopped.\n"
+                "--observe continues after differences, printing the first raw difference and paired progress;\n"
+                "exact fields and pre-restore observations are retained. Exit 1 means a raw difference occurred.");
             return 0;
         }
         if (arg == L"--original") options.original = argv[++i];
@@ -663,6 +683,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (arg == L"--compare-seed") options.seed = wcstoul(argv[++i], nullptr, 0);
         else if (arg == L"--limit") options.limit = wcstoul(argv[++i], nullptr, 10);
         else if (arg == L"--batch") options.batch = true;
+        else if (arg == L"--observe") options.observe = true;
     }
     if (options.original.empty() || options.candidate.empty() || options.original_user.empty() || options.candidate_user.empty()) {
         std::puts("compare18 --original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR\n"
