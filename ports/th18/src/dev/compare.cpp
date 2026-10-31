@@ -59,7 +59,9 @@ void publish(ComparePhase phase) {
         f[FieldPlayerState] = g_player->state;
     }
     title_compare_state(f[FieldMenuState], f[FieldMenuSubstate]);
-    f[FieldSessionFlags] = stage_session_flags();
+    // Title readiness is a real observation point with no stage session.
+    // Match the original collector's absent-session representation.
+    f[FieldSessionFlags] = stage_session() ? stage_session_flags() : 0;
     f[FieldReplayFrame] = replay_compare_frame();
     f[FieldCardCount] = card_manager_card_count();
     f[FieldSelectedCard] = card_manager_selected_id();
