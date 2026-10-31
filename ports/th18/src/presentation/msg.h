@@ -1,5 +1,4 @@
 #pragma once
-#include <cstdint>
 
 struct AnmResource;
 struct AnmVm;
@@ -15,9 +14,3 @@ bool msg_active();
 bool msg_wait_released();
 // 004412b0 / 004414c0: pause hides the scene and suppresses skip for two frames.
 void msg_set_paused(bool paused);
-
-enum MsgEvent : uint32_t {
-    MSG_FINISHED = 1,
-    MSG_SHOP = 2,
-};
-uint32_t msg_take_events();

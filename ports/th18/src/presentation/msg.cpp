@@ -16,6 +16,7 @@
 #include "stage/ecl_format.h"
 #include "stage/enemy.h"
 #include "stage/hud.h"
+#include "stage/session.h"
 #include "stage/stage.h"
 
 namespace {
@@ -75,7 +76,6 @@ float g_time;
 float g_x;
 float g_y;
 float g_width;
-uint32_t g_events;
 
 int integer(const MsgInstr* instruction, int index = 0)
 {
@@ -293,7 +293,6 @@ void msg_load(const void* file_data, AnmResource* logo)
     g_front = anm_get(5, "front.anm");
     g_text = anm_get(0, "text.anm");
     g_paused = false;
-    g_events = 0;
 }
 
 void msg_start(int entry)
@@ -344,19 +343,11 @@ void msg_unload()
         anm_vm_free(vm);
     g_effects.clear();
     g_file = nullptr;
-    g_events = 0;
 }
 
 bool msg_active() { return g_active; }
 void msg_position_word(AnmVm* vm) { position_word(vm); }
 bool msg_wait_released() { return !g_active || g_release != 0; }
-
-uint32_t msg_take_events()
-{
-    const uint32_t events = g_events;
-    g_events = 0;
-    return events;
-}
 
 void msg_set_paused(bool paused)
 {
@@ -415,7 +406,6 @@ void msg_update()
         switch (instruction->type) {
         case MSG_END:
             destroy_scene();
-            g_events |= MSG_FINISHED;
             return;
         case MSG_LEFT_CREATE:
         case MSG_RIGHT_CREATE: {
@@ -551,7 +541,7 @@ void msg_update()
             create_effect(g_front, 0x30);
             break;
         case MSG_OPEN_SHOP:
-            g_events |= MSG_SHOP;
+            stage_session_request_shop();
             g_cursor = next;
             return;
         }

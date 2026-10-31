@@ -18,6 +18,7 @@ bool stage_session_started();
 bool stage_session_can_pause();
 void stage_session_set_paused(bool paused);
 void stage_session_set_wave(int wave);
+void stage_session_request_shop(); // 440d83: MSG36 sets session+0xb0 bit 0x20000.
 void stage_screen_shake(int duration, int from, int to);
 void stage_bomb_shake(int amplitude, int rise, int hold, int fall);
 

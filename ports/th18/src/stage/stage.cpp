@@ -38,7 +38,6 @@ static void draw_clear_bonus();
 static bool g_stage_loaded, g_stage_started;
 
 namespace stage {
-static uint32_t message_events;
 static Shop* active_shop;
 static Thread* shop_task;
 bool shop_active() {return active_shop!=nullptr;}
@@ -291,7 +290,6 @@ ThreadStatus stage_logic(void* ctx) {
     // 43bb70: Boss HUD/name precedes MSG (43c8aa), then ANM runs at A0x22.
     msg_update();
     stage.dialog_active=msg_active();
-    message_events|=msg_take_events();
     return THREAD_CONTINUE;
 }
 
@@ -497,6 +495,10 @@ void stage_session_set_wave(int wave) {
     g_stage_session->wave = wave;
 }
 
+void stage_session_request_shop() {
+    g_stage_session->flags |= 0x20000u;
+}
+
 // 0x00443d80：B 队会话任务。清 game_data 的 +0xc0/+0xc4/+0xc8/+0xcc（本帧色调/闪烁状态），
 // 返回 THREAD_CONTINUE。
 ThreadStatus session_render(void* ctx) {
@@ -607,16 +609,6 @@ static ThreadStatus shop_dispatch(void*) {
 ThreadStatus session_update(void* ctx) {
     auto* s = static_cast<StageSession*>(ctx);
     stage::Stage* st = stage::g_stage;
-    if((stage::message_events&MSG_SHOP)!=0) {
-        stage::message_events&=~MSG_SHOP;
-        stage::active_shop=shop_create(session().stage);
-        player_set_shop_active(true);
-        stage::shop_task = thread_create(shop_dispatch);
-        stage::shop_task->flags |= 2;
-        thread_set_priority(stage::shop_task, 0x0c);
-        thread_enqueue_logic(stage::shop_task);
-    }
-
     if ((s->flags & 0x4000) != 0) {
         if ((s->flags & 0x10) != 0) return THREAD_QUIT;
         ++s->retry_counter;
@@ -647,14 +639,25 @@ ThreadStatus session_update(void* ctx) {
     // The initial/transfer time-zero and time-30 entries run in session_dispatch.
     // An already started final-stage session keeps its separate ending clock.
 
-    // 退出流程：bit4..6 任一置位 → 原版返回 3（THREAD_QUIT）结束会话任务。
-    if ((s->flags & 0x70) != 0) return THREAD_QUIT;
-
     // bit2（重开/退出中的淡出）→ 置 bit7 后继续跑一帧。
     if ((s->flags & 4) != 0) {
         s->flags |= 0x80;
         return THREAD_CONTINUE;
     }
+
+    // 443b05..443c17: consume MSG36 after the entry/bit4 gates, before 0x70.
+    if ((s->flags & 0x20000u) != 0) {
+        player_set_shop_active(true); // 443bfa: Player enters before 4171b0.
+        stage::active_shop = shop_create(session().stage);
+        stage::shop_task = thread_create(shop_dispatch);
+        stage::shop_task->flags |= 2;
+        thread_set_priority(stage::shop_task, 0x0c);
+        thread_enqueue_logic(stage::shop_task);
+        s->flags &= ~0x20000u;
+    }
+
+    // 退出流程：bit4..6 任一置位 → 原版返回 3（THREAD_QUIT）结束会话任务。
+    if ((s->flags & 0x70) != 0) return THREAD_QUIT;
 
     // 结束等待（+0xb0 bit0x10000）：+0xb4 帧计数递增，到 +0xb8 后原版播 BGM/清标志。
     if ((s->flags & 0x10000) != 0) {
@@ -675,7 +678,6 @@ ThreadStatus session_update(void* ctx) {
 }
 
 static ThreadStatus session_dispatch(void*) {
-    if(g_stage_started && (g_stage_session->flags&0x70)!=0)return THREAD_QUIT;
     if(g_stage_loaded && !g_stage_started) {
         auto* s=g_stage_session;
         auto& st=*stage::g_stage;
