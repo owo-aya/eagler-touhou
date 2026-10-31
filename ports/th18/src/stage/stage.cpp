@@ -804,6 +804,9 @@ void stage_session_load(StageSession* s) {
     storage_log("session: laser mgr ok");
     storage_log("session create: threads");
 
+    // 44319d -> 45d5e0: refresh after replay/card/resource loading, rather
+    // than constructing new options before the 462d20 card boundary.
+    player_refresh_power_options();
     g_stage_transfer=false;g_stage_loaded=true;s->flags&=~4u;
 }
 void stage_session_start(StageSession* s) {
@@ -847,6 +850,9 @@ void stage_session_destroy(StageSession* s) {
     }
     if(!g_stage_loaded) {
         card_manager_end_run();g_stage_transfer=false;
+        // A transfer can be abandoned before its loader runs. The retained
+        // Player still owns SHT, both tasks and the plXX.anm VM trees.
+        player_system_shutdown();
         stage_background_destroy();
         if(stage::g_stage) {
             stage::hud_destroy();
@@ -861,15 +867,16 @@ void stage_session_destroy(StageSession* s) {
     msg_unload();
     score_save();
     const bool carry=g_stage_transfer && app_context()->next_state==0xc;
-    if(carry)card_manager_detach_player();
-    else {
+    if(!carry) {
         stage::hud_destroy();
         g_stage_transfer=false;
         card_manager_end_run();
     }
     bomb_end_run();
     spell_destroy();
-    player_system_shutdown();
+    // 443415 selects the retained Player branch for next_state 0xc.
+    // Bomb/Enemy/ECL have separate per-stage destruction below.
+    if(!carry)player_system_shutdown();
     thread_remove(s->task_render);
     laser::destroy_laser_manager(laser::laser_manager);
     laser::destroy_manager(laser::manager);

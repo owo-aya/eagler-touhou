@@ -536,6 +536,7 @@ void player_destroy(Player* p) {
     for(int i=0;i<4;++i){if(g_option_vm[i])anm_vm_free(g_option_vm[i]);if(g_option_max_vm[i])anm_vm_free(g_option_max_vm[i]);g_option_vm[i]=g_option_max_vm[i]=nullptr;}
     g_option_power=-1;
     if(g_focus_vm)anm_vm_free(g_focus_vm);
+    g_focus_vm=nullptr;
     g_player = nullptr;
     // 攻击对象各自的子弹 ANM VM 由 anm_vm_alloc 分配，销毁前归还。
     AttackObject* pool = player_attack_pool(p);
@@ -544,6 +545,9 @@ void player_destroy(Player* p) {
             anm_vm_free(pool[i].anm_vm);
         }
     }
+    // 45b115 releases plXX.anm only when Player itself is destroyed. The
+    // port caches that resource, so retire its detached VMs at this boundary.
+    anm_delete_independent(40 + g_player_character);
     std::free(p->sht);
     delete p;
 }
@@ -1257,7 +1261,9 @@ void player_attack_update(Player* p) {
             continue;
         }
         if(a->handler_update==1 && a->active==1) {
-            stage::Enemy* target=a->unk_090?stage::find_enemy(a->unk_090):nullptr;
+            // 45f7da..45f844: retained shots can update while the stage's
+            // EnemyManager has been destroyed and its replacement is loading.
+            stage::Enemy* target=stage::g_enemy_manager && a->unk_090?stage::find_enemy(a->unk_090):nullptr;
             // 45f7c0 only searches when the saved ID was zero on entry.
             if(a->unk_090==0 && stage::g_enemy_manager) {
                 float nearest=256.0f*256.0f;
@@ -1750,7 +1756,7 @@ player_tick_tail:
     vm->flags2|=8u; vm->scale_x=vm->scale_y=scale;
     for (int offset:{0x634,0x648,0x65c}) player_tick_timer(p,offset);
     p->flags_4779c&=~0x200u;
-    if(!msg_active() && stage::enemy_count()!=0 && (stage_session_flags()&0x4000)==0 &&
+    if(!msg_active() && stage::g_enemy_manager && stage::enemy_count()!=0 && (stage_session_flags()&0x4000)==0 &&
        p->shot_timer>0x13 && (p->flags_4779c&0x194)==0)player_shoot_update(p);
     else {
         if((p->flags_476e0&1)==0){p->unk_476dc=0;p->flags_476e0|=1;}
@@ -1763,7 +1769,6 @@ player_tick_tail:
 }
 
 ThreadStatus player_logic_task(void* ctx) {
-    if(!stage_session_started())return THREAD_CONTINUE;
     // 原版 LAB_0045caa0：暂停对象非 0 时直接返回 1，否则进 FUN_0045be90。
     if(stage::shop_active())return THREAD_CONTINUE;
     player_update(static_cast<Player*>(ctx));
@@ -1771,7 +1776,6 @@ ThreadStatus player_logic_task(void* ctx) {
 }
 
 ThreadStatus player_render_task(void* ctx) {
-    if(!stage_session_started())return THREAD_CONTINUE;
     // 原版 LAB_0045cac0：state 2（死亡演出）直接跳过绘制。
     player_render_update(static_cast<Player*>(ctx));
     return THREAD_CONTINUE;
@@ -1864,6 +1868,10 @@ void player_system_init(uint32_t difficulty, uint32_t stage,bool new_run) {
     g_status.counter_00c=g_status.counter_010=g_status.counter_014=0;
     g_player_character=g_status.player;g_player_shot_type=g_status.shot;
 
+    // 442647 -> 442a68 skips Player/SHT construction on stage transfer.
+    // Its A17/B1d tasks, position, options and attacks remain owned by it.
+    if(!new_run)return;
+
     g_player = player_create();
 
     // Spell Practice always starts at four power steps, including stages 1/7.
@@ -1877,8 +1885,6 @@ void player_system_init(uint32_t difficulty, uint32_t stage,bool new_run) {
     }
     g_status.power = power;
     }
-    if(!new_run)card_manager_player_reset();
-    player_refresh_power_options();
 
     // 行 199–203：stage == 7 且未持有 MAGATAMA2 时加卡（卡管理器实例接入后在此调
     // card_manager_owns(CardId::Magatama2) / card_manager_add(...) 与 FUN_004094c0）。

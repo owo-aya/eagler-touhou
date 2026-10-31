@@ -415,8 +415,8 @@ void bomb_end_run() {
         if (orb.hitbox) orb.hitbox->flags &= ~1u;
         orb = {};
     }
-    // Player resources are cached here; release their detached effects at stage exit.
-    anm_delete_independent(40 + g_player_id);
+    // plXX.anm is shared with Player/options/attacks. Its remaining VMs
+    // belong to Player's lifetime (45b020), not this Bomb's stage exit.
     if (g_player_id == 2) stage::set_enemy_bullets_frozen(false);
     g_active = g_card_active = false;
 }
