@@ -24,6 +24,8 @@ uint32_t float_bits(float value) {
 }
 void publish(ComparePhase phase) {
     if (quitting) return;
+    bool initialized;
+    do {
     Snapshot& out = channel->current;
     out = {};
     out.tick = tick + (phase != FrameEnd && phase != MenuReady);
@@ -78,7 +80,11 @@ void publish(ComparePhase phase) {
     }
     quitting = channel->quit != 0;
     input = channel->input;
-    if (channel->initialize) rng_reset(uint16_t(channel->seed));
+    initialized = channel->initialize != 0;
+    if (initialized) rng_reset(uint16_t(channel->seed));
+    // Initialization acknowledges another snapshot at the same boundary,
+    // before render or the first working frame can consume the new seed.
+    } while (initialized && !quitting);
 }
 }
 void compare_parse_command_line() {

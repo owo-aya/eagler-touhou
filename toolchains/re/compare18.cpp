@@ -434,6 +434,13 @@ int run() {
     if (!next_original() || !next_candidate()) return 2;
     seed_original();
     channel->seed = options.seed; channel->initialize = 1;
+    SetEvent(resume);
+    if (!next_candidate()) return 2;
+    channel->initialize = 0;
+    capture(current_original, MenuReady);
+    previous_original = current_original;
+    previous_candidate = current_candidate;
+    have_previous = true;
     std::printf("ALIGNED menu-ready tick=0 seed=%04x fields=%u; c=continue s=step q=quit\n", options.seed, kCompareFieldCount);
     uint32_t stop_tick = options.batch ? 0 : 0xffffffffu;
     bool pause = !options.batch;
