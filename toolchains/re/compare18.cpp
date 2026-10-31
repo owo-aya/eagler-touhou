@@ -442,9 +442,11 @@ int run() {
     previous_candidate = current_candidate;
     have_previous = true;
     std::printf("ALIGNED menu-ready tick=0 seed=%04x fields=%u; c=continue s=step q=quit\n", options.seed, kCompareFieldCount);
+    bool matched = compare();
+    if (!matched && options.batch) return 1;
+    if (matched) std::puts("MATCH tick=0 phase=menu-ready");
     uint32_t stop_tick = options.batch ? 0 : 0xffffffffu;
-    bool pause = !options.batch;
-    bool matched = true;
+    bool pause = !options.batch || !matched;
     for (;;) {
         if (pause && !commands(stop_tick)) break;
         const bool frame_boundary = current_original.phase == FrameEnd || current_original.phase == MenuReady;
