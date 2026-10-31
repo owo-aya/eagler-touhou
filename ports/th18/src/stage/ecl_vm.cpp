@@ -878,8 +878,10 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         b.render_bucket=bullet_render_buckets[type];
         b.cursor=*reinterpret_cast<const int32_t*>(raw+0x480);
         std::memcpy(b.extras,raw+0x28,sizeof(b.extras));b.vx=std::cos(angle)*speed;b.vy=std::sin(angle)*speed;
-        anm_vm_bind_script(vm,g_bullet_anm,def.script);
         vm->callback_object=&b;vm->sprite_callback=1;
+        // 424fe0 -> 477d60 executes the embedded script's initial frame
+        // before setting its appearance branch, then executes it again below.
+        anm_vm_set_script(vm,g_bullet_anm,def.script);
         // 424fe0: embedded bullet VMs use playfield coordinates even when
         // their ANM script does not select a draw layer (304).
         vm->flags3=(vm->flags3&~0x200000u)|0x100000u;
@@ -887,7 +889,7 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
             const int label=b.extras[b.cursor++].i[0];
             b.appearing=true;b.x-=b.vx*4;b.y-=b.vy*4;
             if(label!=1)anm_set_label(vm,7+label);
-        } else anm_set_label(vm,2);
+        } else vm->frame_counter=2; // Native Bullet+4bc is VM variable 0, not label 2.
         bullet_extra_start(b);vm->extra_x=b.x;vm->extra_y=b.y;anm_vm_update(vm);
     }
     if(slot.const474&0x20)sound_play_se_at(int(slot.const478),origin_x);
