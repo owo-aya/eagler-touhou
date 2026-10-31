@@ -201,7 +201,6 @@ void enter_rank_menu(TitleMenu* menu)
         menu->ambient = create_vm(anm_get(2, "ascii.anm"), 19);
     // 00466280: script 59 contains the four ordinary ranks; script 60
     // contains Extra alone, whose local selection index is zero.
-    anm_interrupt(menu->title, 3);
     anm_vm_free(menu->rank);
     anm_vm_free(menu->rank_heading);
     const bool extra = menu->rank_selection == 4;
@@ -522,7 +521,12 @@ void update_main_menu(TitleMenu* menu)
                 app_context()->selected_spell = -1;
                 app_context()->practice_lives = 0;
                 menu->rank_selection = menu->selection == 1 ? 4 : menu->normal_rank_selection;
-                enter_rank_menu(menu);
+                app_context()->difficulty = menu->rank_selection;
+                // 465aa0 changes state through 4646e0; 466280 creates the
+                // rank page on the following logic frame, from substate 0.
+                anm_interrupt(menu->title, 3);
+                menu->state = 5;
+                set_substate(menu, 0);
             } else if (menu->selection == 3) {
                 session().mode = GameMode::SpellPractice;
                 enter_spell_practice(menu, false);
@@ -870,6 +874,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             // 464ed0 return reason 4 skips the already confirmed rank/player pages.
             menu->title = create_vm(menu->anm, 7);
             menu->first_entry = false;
+            anm_interrupt(menu->title, 3);
             enter_rank_menu(menu);
             anm_interrupt(menu->rank, menu->rank_selection + 7);
             anm_interrupt(menu->rank, 6);

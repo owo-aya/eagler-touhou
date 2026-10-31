@@ -1,0 +1,9 @@
+# Reimu / Normal, bank 0 of the two comparison profiles: Kozuchi (42).
+seed 1234
+at 1 00000001
+at 2 00000000
+at 40 00000001
+at 41 00000000
+at 80 00000001
+at 81 00000000
+at 140 00000001
