@@ -445,6 +445,7 @@ void draw_curve(Laser& l) {
     const float half_width=l.curve.width*0.5f;
     float u=0;const float u_step=1.0f/float(l.nodes.size()-1);
     float shake_x,shake_y;gfx_get_camera_shake(gfx_current_camera(),shake_x,shake_y);
+    const float raster_scale = gfx_render_scale();
     for(size_t i=0;i<l.nodes.size();++i) {
         const auto& n=l.nodes[i];
         for(int side=0;side<2;++side) {
@@ -452,7 +453,8 @@ void draw_curve(Laser& l) {
             float normal=wrap(n.angle+turn);
             if(i)normal=wrap(normal+wrap(wrap(l.nodes[i-1].angle+turn)-normal)*0.5f);
             const float x=std::cos(normal)*half_width,y=std::sin(normal)*half_width;
-            vertices[i*2+side]={n.x+x+224+shake_x,n.y+y+16+shake_y,0,1,0xffffffff,u,l.body->uv[side==0?1:3]};
+            vertices[i*2+side]={(n.x+x+224+shake_x)*raster_scale,(n.y+y+16+shake_y)*raster_scale,
+                0,1,0xffffffff,u,l.body->uv[side==0?1:3]};
         }
         u+=u_step;
     }

@@ -121,8 +121,9 @@ ThreadStatus render_return_cover(void*) {
     gfx_select_camera(2);
     auto* device=gfx_device();
     struct Vertex {float x,y,z,rhw;uint32_t color;};
-    const Vertex vertices[]={{0,0,0,1,0xff000000},{640,0,0,1,0xff000000},
-                             {0,480,0,1,0xff000000},{640,480,0,1,0xff000000}};
+    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
+    const Vertex vertices[]={{0,0,0,1,0xff000000},{width,0,0,1,0xff000000},
+                             {0,height,0,1,0xff000000},{width,height,0,1,0xff000000}};
     device->SetTexture(0,nullptr);
     device->SetRenderState(D3DRS_ZENABLE,FALSE);
     device->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);

@@ -458,8 +458,9 @@ static ThreadStatus clear_fade_render(void*) {
     auto* device = gfx_device();
     struct Vertex { float x, y, z, rhw; uint32_t color; };
     const uint32_t color = g_clear_fade_alpha << 24;
-    const Vertex vertices[] = {{0,0,0,1,color}, {640,0,0,1,color},
-                              {0,480,0,1,color}, {640,480,0,1,color}};
+    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
+    const Vertex vertices[] = {{0,0,0,1,color}, {width,0,0,1,color},
+                              {0,height,0,1,color}, {width,height,0,1,color}};
     device->SetTexture(0, nullptr);
     device->SetRenderState(D3DRS_ZENABLE, FALSE);
     device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);

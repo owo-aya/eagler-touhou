@@ -222,7 +222,12 @@ void scene_position(const AnmVm* vm, float* out);
 void transform_scene_position(const AnmVm* vm, float* out)
 {
     const uint32_t mode = (vm->flags3 >> 22) & 7;
-    const float factor = (mode == 2 || mode == 4) ? 0.5f : 1.0f;
+    const bool background_3d = ((vm->flags2 >> 26) & 31) == 8 &&
+        vm->draw_layer == 2 && stage::g_stage != nullptr;
+    // 4063d0: modes 1/3 scale positions, 2/4 scale by S/2, and mode 0
+    // already contains native pixels. Keep this helper's result in 640 space.
+    const float factor = (mode == 2 || mode == 4) ? 0.5f :
+        (mode == 0 && !background_3d ? 1.0f / gfx_render_scale() : 1.0f);
     for (int axis = 0; axis < 3; ++axis) out[axis] *= factor;
     if (vm->root != nullptr && (vm->flags3 & 0x40000u) == 0) {
         if (vm->flags3 & 0x2000000u) {
@@ -917,11 +922,13 @@ void anm_draw_vm(AnmVm* vm)
     // 480160 keeps local Z after converting XY; it does not inherit root Z.
     world._43 = render_type == 8 ? (vm->pos_z + vm->extra_z + offset[2]) * scene_scale : 0.0f;
     world._44 = 1.0f;
-    // sub_4063d0 / sub_47e8f0：op313=2 的素材用 1280 坐标，其余标题
-    // primitive 用 640 坐标。当前投影统一为 1280，所以后者在这里乘二。
+    // Express native 47e8f0 geometry in the port's 1280 virtual canvas.
     const uint32_t coordinate_mode = (vm->flags3 >> 22) & 7;
     // Background layer 2 uses native world units, not the 1280 UI canvas.
-    const float size_scale = (background_3d || coordinate_mode == 2) ? 1.0f : 2.0f;
+    // 47e8f0: only modes 1/2 scale geometry. Mode 3's ASCII atlas already
+    // contains native-resolution pixels, although its position is 640-based.
+    const float size_scale = (background_3d || coordinate_mode == 2) ? 1.0f :
+        coordinate_mode == 1 ? 2.0f : 2.0f / gfx_render_scale();
     world._11 *= size_scale;
     world._12 *= size_scale;
     world._13 *= size_scale;
@@ -986,8 +993,8 @@ void anm_draw_vm(AnmVm* vm)
         float shake_x,shake_y;gfx_get_camera_shake(gfx_current_camera(),shake_x,shake_y);
         for(int i=0;i<4;++i) {
             const auto& v=vertices[i];
-            float x=(v.x*world._11+v.y*world._21+world._41)*0.5f+shake_x;
-            float y=(v.x*world._12+v.y*world._22+world._42)*0.5f+shake_y;
+            float x=((v.x*world._11+v.y*world._21+world._41)*0.5f+shake_x)*gfx_render_scale();
+            float y=((v.x*world._12+v.y*world._22+world._42)*0.5f+shake_y)*gfx_render_scale();
             if(render_type==0){x=std::nearbyint(x)-0.5f;y=std::nearbyint(y)-0.5f;}
             screen[i]={x,y,vm->pos_z+vm->extra_z+offset[2],1,v.color,v.u,v.v};
         }
@@ -1150,7 +1157,10 @@ void anm_draw_vm(AnmVm* vm)
         gfx_get_camera_shake(camera, shake_x, shake_y);
         projection._31 = 2.0f * shake_x / viewport.Width;
         projection._32 = -2.0f * shake_y / viewport.Height;
-        dev->SetViewport(&viewport);
+        const float raster_scale = gfx_render_scale();
+        const D3DVIEWPORT9 raster_viewport{DWORD(viewport.X*raster_scale),DWORD(viewport.Y*raster_scale),
+            DWORD(viewport.Width*raster_scale),DWORD(viewport.Height*raster_scale),0,1};
+        dev->SetViewport(&raster_viewport);
         set_matrix(dev, D3DTS_VIEW, view);
         set_matrix(dev, D3DTS_PROJECTION, projection);
         dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SpriteVertex));
@@ -1169,7 +1179,8 @@ void anm_vm_scene_position(const AnmVm* vm, float position[3])
 void anm_vm_corners(AnmVm* vm, float corners[4][2])
 {
     const uint32_t coordinate_mode = (vm->flags3 >> 22) & 7;
-    const float size_scale = coordinate_mode == 2 ? 0.5f : 1.0f;
+    const float size_scale = coordinate_mode == 2 ? 0.5f :
+        coordinate_mode == 1 ? 1.0f : 1.0f / gfx_render_scale();
     float position[3];
     scene_position(vm, position);
     const float center_x = position[0], center_y = position[1];

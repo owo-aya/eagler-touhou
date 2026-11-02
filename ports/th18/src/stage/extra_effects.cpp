@@ -90,10 +90,12 @@ ThreadStatus draw_auras(void*) {
     // 455610 (B0x0e): preserve scene RGB and replace its alpha with 255
     // before sampling @R. Background sprites leave their own alpha in it;
     // using that alpha again would suppress the distortion's circle mask.
-    const AuraVertex opaque_alpha[4]={
+    AuraVertex opaque_alpha[4]={
         {32,16,0,1,0xff000000,0,0},{416,16,0,1,0xff000000,0,0},
         {32,464,0,1,0xff000000,0,0},{416,464,0,1,0xff000000,0,0}
     };
+    const float raster_scale = gfx_render_scale();
+    for (auto& vertex : opaque_alpha) { vertex.x *= raster_scale; vertex.y *= raster_scale; }
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,opaque_alpha,sizeof(AuraVertex));
     // 455530 renders layer35 at B0x0f, after the background has been drawn.
     // 455d80 uses text66's @R texture. The pause-copy rectangle excludes
@@ -125,6 +127,7 @@ ThreadStatus draw_auras(void*) {
     for(const auto& aura:auras)for(int x=0;x<16;++x) {
         AuraVertex strip[34];
         for(int y=0;y<17;++y){strip[y*2]=aura.vertices[x*17+y];strip[y*2+1]=aura.vertices[(x+1)*17+y];}
+        for (auto& vertex : strip) { vertex.x *= raster_scale; vertex.y *= raster_scale; }
         device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,32,strip,sizeof(AuraVertex));
     }
     return THREAD_CONTINUE;
@@ -199,9 +202,10 @@ void extra_lightning_draw(AnmVm* vm) {
     Vertex vertices[64];float position[3],shake_x,shake_y;
     anm_vm_scene_position(vm,position);
     gfx_get_camera_shake(gfx_current_camera(),shake_x,shake_y);
+    const float raster_scale = gfx_render_scale();
     for(int n=0;n<lightning.time;++n)
-        vertices[n]={position[0]+lightning.points[n][0]+shake_x,
-                     position[1]+lightning.points[n][1]+shake_y,0,1,lightning.colors[n]};
+        vertices[n]={(position[0]+lightning.points[n][0]+shake_x)*raster_scale,
+                     (position[1]+lightning.points[n][1]+shake_y)*raster_scale,0,1,lightning.colors[n]};
     auto* device=gfx_device();anm_apply_blend(vm);
     device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
     device->SetRenderState(D3DRS_LIGHTING,FALSE);

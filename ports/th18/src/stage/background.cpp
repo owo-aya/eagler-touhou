@@ -396,7 +396,8 @@ void draw_overlay(BackgroundOverlay& overlay) {
 }
 
 void create_depth(Background& bg) {
-    gfx_device()->CreateDepthStencilSurface(640, 480, D3DFMT_D16, D3DMULTISAMPLE_NONE,
+    const float scale = gfx_render_scale();
+    gfx_device()->CreateDepthStencilSurface(UINT(640*scale), UINT(480*scale), D3DFMT_D16, D3DMULTISAMPLE_NONE,
                                            0, TRUE, &bg.depth, nullptr);
 }
 
@@ -523,7 +524,8 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     device->GetRenderState(D3DRS_ZFUNC, &previous_zfunc);
     device->GetRenderState(D3DRS_FOGENABLE, &previous_fog);
     device->SetDepthStencilSurface(bg.depth);
-    const D3DVIEWPORT9 viewport{32, 16, 384, 448, 0.0f, 1.0f};
+    const float scale = gfx_render_scale();
+    const D3DVIEWPORT9 viewport{DWORD(32*scale),DWORD(16*scale),DWORD(384*scale),DWORD(448*scale),0,1};
     device->SetViewport(&viewport);
     const D3DMATRIX world = identity();
     uint32_t fog_color = 0;
@@ -643,8 +645,9 @@ ThreadStatus draw_fade(void*) {
     // 4758b0 -> 4754e0: the stage transition's original black screen object.
     struct Vertex { float x, y, z, rhw; uint32_t color; };
     const uint32_t color = static_cast<uint32_t>(g_fade_alpha) << 24;
-    const Vertex vertices[] = {{0,0,0,1,color},{640,0,0,1,color},
-                               {0,480,0,1,color},{640,480,0,1,color}};
+    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
+    const Vertex vertices[] = {{0,0,0,1,color},{width,0,0,1,color},
+                               {0,height,0,1,color},{width,height,0,1,color}};
     IDirect3DDevice9* device = gfx_device();
     gfx_select_camera(0);
     AnmVm blend{};
@@ -743,7 +746,8 @@ void stage_background_render_anm(int layer) {
     device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
     device->GetRenderState(D3DRS_ZFUNC, &zfunc);
     device->GetRenderState(D3DRS_FOGENABLE, &fog);
-    const D3DVIEWPORT9 background_viewport{32, 16, 384, 448, 0.0f, 1.0f};
+    const float scale = gfx_render_scale();
+    const D3DVIEWPORT9 background_viewport{DWORD(32*scale),DWORD(16*scale),DWORD(384*scale),DWORD(448*scale),0,1};
     setup_camera(bg);
     device->SetDepthStencilSurface(bg.depth);
     device->SetViewport(&background_viewport);

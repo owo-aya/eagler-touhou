@@ -212,12 +212,15 @@ ThreadStatus render(void*) {
     const uint8_t* text = reinterpret_cast<const uint8_t*>(text_manager());
     const float size_x = *reinterpret_cast<const float*>(text + 0x19230);
     const float size_y = *reinterpret_cast<const float*>(text + 0x19234);
-    text_set_life(0);
-    *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(text_manager()) + 0x19248) = 2;
     if ((spell.flags & 1) && spell.counter) {
+        // 42a170 changes only style, group and alpha. Other caller state,
+        // including RGB, alignment, shadow and lifetime, is inherited.
+        const uint32_t rgb = *reinterpret_cast<const uint32_t*>(text + 0x19228) & 0x00ffffffu;
         text_set_style(2);
-        text_set_size(2.0f, 2.0f);
-        text_set_color((spell.counter->color & 0xff000000) | 0x00ffffff);
+        text_set_group(2);
+        // This queue uses doubled positions and geometry for the 1280 canvas.
+        text_set_size(size_x * 2.0f, size_y * 2.0f);
+        text_set_color((spell.counter->color & 0xff000000) | rgb);
         TextPos pos{532.0f, 70.0f, 0};
         if (spell.flags & 2) text_draw_fmt(text_manager(), &pos, "%8d", spell.bonus);
         else { pos.x = 564.0f; text_draw_fmt(text_manager(), &pos, "$"); }
@@ -230,16 +233,22 @@ ThreadStatus render(void*) {
         if (captures >= 100) text_draw_fmt(text_manager(), &pos, "MASTER");
         else if (attempts >= 100) text_draw_fmt(text_manager(), &pos, "%.2d/99+", captures);
         else text_draw_fmt(text_manager(), &pos, "%.2d/%.2d", captures, attempts);
+        text_set_style(0);
+        text_set_group(0);
+        text_set_color(0xff000000u | rgb);
+        text_set_size(size_x, size_y);
     }
     if (g_result) {
+        text_set_life(0);
+        text_set_group(2);
         const int seconds = (spell.recorded_time / 100 % 1000 + 934) % 1000;
         const int centiseconds = (spell.recorded_time % 100 + 67) % 100;
         queue_time(spell.last_frames, seconds, centiseconds, g_result->color & 0xff000000);
+        text_set_style(0);
+        text_set_color(0xffffffff);
+        text_set_size(size_x, size_y);
+        text_set_group(0);
     }
-    text_set_style(0);
-    text_set_color(0xffffffff);
-    text_set_size(size_x, size_y); // 42a170 leaves the manager's scale unchanged.
-    *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(text_manager()) + 0x19248) = 0;
     return THREAD_CONTINUE;
 }
 

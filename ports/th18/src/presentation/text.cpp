@@ -133,7 +133,7 @@ int glyph_sprite(uint32_t style, uint8_t c) {
 }  // namespace
 
 // sub_419390: 创建文字系统。原版按屏幕宽选 ascii.anm / ascii_960.anm / ascii1280.anm；
-// 端口后备缓冲固定 640x480，对应最小号 ascii.anm。
+// 与原版一样按内部绘制分辨率选字模，窗口额外放大不影响选择。
 // 两个字模 VM 内嵌在管理器里（+0x00c 与 +0x618），原版用 sub_477b00(anmRes, vm, 0) 绑定字模。
 TextManager* text_create() {
     init_sjis_fonts();
@@ -142,7 +142,9 @@ TextManager* text_create() {
     uint8_t* base = reinterpret_cast<uint8_t*>(text);
 
     storage_log("text: calloc ok");
-    AnmResource* ascii = anm_get(kTextAnmIndex, "ascii.anm");
+    const float raster_scale = gfx_render_scale();
+    AnmResource* ascii = anm_get(kTextAnmIndex, raster_scale > 1.6f ? "ascii1280.anm" :
+        raster_scale > 1.1f ? "ascii_960.anm" : "ascii.anm");
     storage_log("text: anm_get=%p", ascii);
     store<AnmResource*>(base, kAsciiAnmOffset, ascii);
 
@@ -323,7 +325,7 @@ void text_draw_number(TextManager* text, const TextPos* pos, uint32_t value) {
 // sub_41a2b0: 绘制队列里的全部文字。
 // 原版用管理器内嵌的字模 VM（+0x00c，第二张在 +0x618）当画笔：逐字符从 ascii.anm
 // 的脚本表取 UV、设置位置/缩放/颜色后立即绘制；换屏幕分辨率只需换 ascii.anm。
-// 每项的位置是屏幕坐标（1280x960 虚拟空间），行高按管理器 +0x19248 的竖向缩放。
+// 队列坐标使用1280x960虚拟空间；+0x19248选择绘制组，+0x19234为纵向缩放。
 void text_render(TextManager* text, uint32_t group) {
     if (text == nullptr) {
         return;
@@ -354,6 +356,7 @@ void text_render(TextManager* text, uint32_t group) {
         const bool ascii = item->style == 0;
         const bool small_ascii = item->style == 1;
         const bool compact_ascii = item->style == 2 || item->style == 3;
+        const bool large_ascii = item->style >= 6 && item->style <= 9;
         if (ascii) {
             scale_x *= 2.0f;
             scale_y *= 2.0f;
@@ -371,7 +374,8 @@ void text_render(TextManager* text, uint32_t group) {
             width += numeric ? (*p == ',' ? 4.0f : 12.0f) * scale_x
                              : (compact_ascii ? (*p == '.' ? 4.0f : 7.0f) :
                                 ascii ? 9.0f : small_ascii ? 6.0f : vm->sprite_w) * scale_x;
-            height = (numeric ? 16.0f : compact_ascii ? 10.0f : vm->sprite_h) * scale_y;
+            height = (numeric ? 16.0f : compact_ascii ? 10.0f :
+                vm->sprite_h * (large_ascii ? 1.0f : 1.0f / gfx_render_scale())) * scale_y;
         }
         if (item->dirty_130 == 0) x -= width * 0.5f;
         if (item->dirty_130 == 2) x -= width;
@@ -392,18 +396,24 @@ void text_render(TextManager* text, uint32_t group) {
                 continue;
             }
             anm_set_sprite(vm, res, glyph_sprite(item->style, c));
-            vm->pos_x = x + vm->sprite_w * scale_x * 0.5f;
+            vm->pos_x = x;
             // Native numeric glyphs reset Y to the item's baseline; commas
             // add 3 screen pixels, independent of glyph scale (6 in our canvas).
-            vm->pos_y = (numeric ? item->y : y) + vm->sprite_h * scale_y * 0.5f +
+            vm->pos_y = (numeric ? item->y : y) +
                 (numeric && c == ',' ? 6.0f : 0.0f);
             vm->pos_z = item->z;
-            vm->scale_x = scale_x;
-            vm->scale_y = scale_y;
+            // 41a2b0: ordinary/numeric atlases are already native-sized;
+            // styles 6..9 keep the same large glyphs in all three ANM files.
+            const float glyph_scale = large_ascii ? 1.0f : 1.0f / gfx_render_scale();
+            vm->scale_x = scale_x * glyph_scale;
+            vm->scale_y = scale_y * glyph_scale;
             vm->color = item->color;
             vm->color_alt = item->color;
-            vm->flags2 = (vm->flags2 & ~(0x7c000000u | 0x3u)) | (0x08u << 26) | 0x3u;
-            // 队列采用 1280 虚拟坐标；字模原始尺寸由投影缩为半尺寸。
+            // 41a2b0 uses left/top anchors, then 47e8f0 -> 47dce0(..., 1):
+            // screen vertices rounded to pixels and shifted by -0.5, including
+            // the shadow. Type 8 bypasses that path and blurs/offsets the glyphs.
+            vm->flags2 = (vm->flags2 & ~(0x7c000000u | 0x3c00000u | 0x3u)) | 0x1400003u;
+            // Mode 2 converts the queue's 1280 canvas to the native raster size.
             vm->flags3 = (vm->flags3 & ~(0x1c00000u | 0x180u)) | 0x800000u;
             // Reset filtering per style; a preceding shadow must not leak its
             // point filter into another font using this same embedded VM.

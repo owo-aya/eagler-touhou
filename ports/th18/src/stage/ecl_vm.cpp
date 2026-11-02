@@ -2170,6 +2170,13 @@ static int32_t enemy_exec(void* host) {
         break;
     }
     case 568:e.flags6238=(e.flags6238&~1u)|(uint32_t(arg_int(e,0))&1u);break;
+    case 567: {
+        // 435087 -> 42d610: select the top/bottom player-proximity thresholds
+        // used by the spell display (429eb0) and countdown (43bb70).
+        auto* spell = spell_manager();
+        spell->flags = (spell->flags & ~0x100u) | ((uint32_t(arg_int(e,0)) << 8) & 0x100u);
+        break;
+    }
     case 563:e.flag=(e.flag&~0x1000u)|((uint32_t(arg_int(e,0))&1u)<<12);break;
     case 564:e.collision_angle=arg_float(e,0);break;
     case 570:

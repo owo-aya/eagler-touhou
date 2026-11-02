@@ -63,7 +63,8 @@ ThreadStatus draw_transition(void* context) {
     // 406d00 clears destination alpha while preserving the existing RGB, then
     // the four sliding panels write the mask used by effect194's blend 7.
     struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const Vertex vertices[4] = {{0,0,0,1,0},{640,0,0,1,0},{0,480,0,1,0},{640,480,0,1,0}};
+    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
+    const Vertex vertices[4] = {{0,0,0,1,0},{width,0,0,1,0},{0,height,0,1,0},{width,height,0,1,0}};
     device->SetTexture(0, nullptr);
     device->SetRenderState(D3DRS_ZENABLE, FALSE);
     device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);

@@ -1,6 +1,7 @@
 #include <d3d9.h>
 
 #include "platform/gfx.h"
+#include "platform/win32_app.h"
 #include "stage/stage.h"
 #include "stage/background.h"
 
@@ -21,13 +22,18 @@ static LoadSurfaceFromSurface g_load_surface = nullptr;
 static D3DPRESENT_PARAMETERS g_present;
 static bool g_reset_pending = false;
 static D3DCOLOR g_clear_color = 0xff000000; // DAT_004cd948
+static float g_render_scale = 1.0f;
 
 static void create_scene_surface() {
+    // 4734e0/454b20: rasterize at the selected internal resolution before
+    // any larger window/borderless presentation. Pixel rounding happens here.
+    g_render_scale = platform_display_scale();
+    const UINT width = UINT(640 * g_render_scale), height = UINT(480 * g_render_scale);
     g_dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &g_backbuffer);
-    g_dev->CreateTexture(640, 480, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+    g_dev->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
                         D3DPOOL_DEFAULT, &g_scene_texture, nullptr);
     g_scene_texture->GetSurfaceLevel(0, &g_scene_surface);
-    g_dev->CreateTexture(640,480,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
+    g_dev->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
                         D3DPOOL_DEFAULT,&g_scene_sample_texture,nullptr);
     g_scene_sample_texture->GetSurfaceLevel(0,&g_scene_sample_surface);
 }
@@ -131,8 +137,8 @@ bool gfx_begin() {
 
 void gfx_select_camera(int camera, bool clipped) {
     g_camera = camera;
-    // 保留端口既有1280x960画布和world对象显式原点，不再用viewport重缩一次。
-    const D3DVIEWPORT9 viewport{0, 0, 640, 480, 0, 1};
+    // Keep the 1280x960 virtual canvas; the viewport selects native raster pixels.
+    const D3DVIEWPORT9 viewport{0, 0, DWORD(640 * g_render_scale), DWORD(480 * g_render_scale), 0, 1};
     g_dev->SetViewport(&viewport);
     D3DMATRIX view{};
     view._11 = view._22 = view._33 = view._44 = 1;
@@ -148,7 +154,10 @@ void gfx_select_camera(int camera, bool clipped) {
     g_dev->SetTransform(D3DTS_VIEW, &view);
     g_dev->SetTransform(D3DTS_PROJECTION, &projection);
     const bool game_clip = clipped || (stage::g_stage != nullptr && camera != 2);
-    const RECT clip = game_clip ? RECT{32, 16, 416, 464} : RECT{0, 0, 640, 480};
+    const RECT clip = game_clip ?
+        RECT{LONG(32 * g_render_scale), LONG(16 * g_render_scale),
+             LONG(416 * g_render_scale), LONG(464 * g_render_scale)} :
+        RECT{0, 0, LONG(640 * g_render_scale), LONG(480 * g_render_scale)};
     g_dev->SetScissorRect(&clip);
     g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, game_clip ? TRUE : FALSE);
     g_dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
@@ -172,7 +181,7 @@ void gfx_set_clear_color(D3DCOLOR color) { g_clear_color = color; }
 
 void gfx_clear() {
     g_dev->SetRenderTarget(0, g_scene_surface);
-    const D3DVIEWPORT9 viewport{0, 0, 640, 480, 0, 1};
+    const D3DVIEWPORT9 viewport{0, 0, DWORD(640 * g_render_scale), DWORD(480 * g_render_scale), 0, 1};
     g_dev->SetViewport(&viewport);
     g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
     g_dev->Clear(0, nullptr, D3DCLEAR_TARGET, g_clear_color, 1.0f, 0);
@@ -198,7 +207,8 @@ void gfx_end() {
 
 void gfx_copy_game_surface(IDirect3DSurface9* destination, const RECT& rectangle) {
     // 458480的源RECT；原调用两处右/下端都减1，D3DX过滤参数为2(POINT)。
-    const RECT source{32, 16, 415, 463};
+    const RECT source{LONG(32 * g_render_scale), LONG(16 * g_render_scale),
+                      LONG(416 * g_render_scale) - 1, LONG(464 * g_render_scale) - 1};
     g_load_surface(destination, nullptr, &rectangle, g_scene_surface, nullptr, &source, 2, 0);
 }
 
@@ -206,10 +216,12 @@ IDirect3DTexture9* gfx_sample_scene() {
     // 455610/455530 keep @R on the GPU. Copy into a second render target
     // so the distortion never reads back into a MANAGED texture each frame.
     struct Vertex {float x,y,z,rhw,u,v;};
-    const Vertex quad[]={{-0.5f,-0.5f,0,1,0,0},{639.5f,-0.5f,0,1,1,0},
-                         {-0.5f,479.5f,0,1,0,1},{639.5f,479.5f,0,1,1,1}};
+    const float right = 640 * g_render_scale - 0.5f, bottom = 480 * g_render_scale - 0.5f;
+    const Vertex quad[]={{-0.5f,-0.5f,0,1,0,0},{right,-0.5f,0,1,1,0},
+                         {-0.5f,bottom,0,1,0,1},{right,bottom,0,1,1,1}};
     g_dev->SetRenderTarget(0,g_scene_sample_surface);
-    const D3DVIEWPORT9 viewport{0,0,640,480,0,1};g_dev->SetViewport(&viewport);
+    const D3DVIEWPORT9 viewport{0,0,DWORD(640*g_render_scale),DWORD(480*g_render_scale),0,1};
+    g_dev->SetViewport(&viewport);
     g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
     g_dev->SetRenderState(D3DRS_ZENABLE,FALSE);
     g_dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
@@ -237,6 +249,8 @@ IDirect3DTexture9* gfx_sample_scene() {
 IDirect3DDevice9* gfx_device() {
     return g_dev;
 }
+
+float gfx_render_scale() { return g_render_scale; }
 
 // 声音模块（DirectSound8 需要 HWND 调 SetCooperativeLevel/SetTimer）用。
 HWND gfx_hwnd() {
