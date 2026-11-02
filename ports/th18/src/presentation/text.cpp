@@ -107,6 +107,7 @@ int glyph_sprite(uint32_t style, uint8_t c) {
             return c + 0x94;
         }
         switch (c) {
+        case '/': return 0xce;
         case ':': return 0xcf;
         case '-': return 0xd0;
         case '*': return 0xd1;
@@ -114,7 +115,7 @@ int glyph_sprite(uint32_t style, uint8_t c) {
         case '$': return 0x11f;
         case '.': return 0xd3;
         case '+': return 0xd4;
-        default: return c - 0x20;
+        default: return c + 0x94;
         }
     case 6:
         return c + 0x120;
@@ -352,6 +353,7 @@ void text_render(TextManager* text, uint32_t group) {
         // glyph and a separate 9px advance. Positions are already doubled.
         const bool ascii = item->style == 0;
         const bool small_ascii = item->style == 1;
+        const bool compact_ascii = item->style == 2 || item->style == 3;
         if (ascii) {
             scale_x *= 2.0f;
             scale_y *= 2.0f;
@@ -365,24 +367,28 @@ void text_render(TextManager* text, uint32_t group) {
             // 41a2b0 subtracts 12/4 for alignment, then advances by +12/+4.
             // The comma's -4 alignment delta is not a negative glyph width.
             // Style 1 advances by 6 * item scale; its sprite remains 8px wide.
+            // Styles 2/3 use 8x10 glyphs with a 7px advance (4px for '.').
             width += numeric ? (*p == ',' ? 4.0f : 12.0f) * scale_x
-                             : (ascii ? 9.0f : (small_ascii ? 6.0f : vm->sprite_w)) * scale_x;
-            height = (numeric ? 16.0f : vm->sprite_h) * scale_y;
+                             : (compact_ascii ? (*p == '.' ? 4.0f : 7.0f) :
+                                ascii ? 9.0f : small_ascii ? 6.0f : vm->sprite_w) * scale_x;
+            height = (numeric ? 16.0f : compact_ascii ? 10.0f : vm->sprite_h) * scale_y;
         }
         if (item->dirty_130 == 0) x -= width * 0.5f;
         if (item->dirty_130 == 2) x -= width;
         if (item->dirty_134 == 0) y -= height * 0.5f;
         if (item->dirty_134 == 2) y -= height;
         float numeric_advance = 12.0f * scale_x;
+        float compact_advance = 7.0f * scale_x;
         for (const char* p = item->text; *p != '\0'; ++p) {
             uint8_t c = static_cast<uint8_t>(*p);
-            if ((numeric || ascii) && c == ' ') {
-                x += numeric ? numeric_advance : 9.0f * scale_x;
+            if ((numeric || ascii || compact_ascii) && c == ' ') {
+                x += numeric ? numeric_advance : compact_ascii ? compact_advance : 9.0f * scale_x;
                 continue;
             }
             if (c == '\n') {
                 x = item->x;
-                y += ascii ? 7.0f * scale_y * scale_y : 32.0f * scale_y;
+                y += ascii ? 7.0f * scale_y * scale_y :
+                     compact_ascii ? 5.0f * scale_y * scale_y : 32.0f * scale_y;
                 continue;
             }
             anm_set_sprite(vm, res, glyph_sprite(item->style, c));
@@ -418,7 +424,10 @@ void text_render(TextManager* text, uint32_t group) {
             }
             anm_draw_vm(vm);
             numeric_advance = (c == ',' ? 4.0f : 12.0f) * scale_x;
-            x += numeric ? numeric_advance : (ascii ? 9.0f : (small_ascii ? 6.0f : vm->sprite_w)) * scale_x;
+            compact_advance = (c == '.' ? 4.0f : 7.0f) * scale_x;
+            x += numeric ? numeric_advance :
+                compact_ascii ? compact_advance :
+                (ascii ? 9.0f : small_ascii ? 6.0f : vm->sprite_w) * scale_x;
         }
     }
 }
@@ -617,6 +626,13 @@ void draw_sjis_texture(AnmVm* vm, uint32_t color, uint32_t outline_color,
 void text_write_texture(AnmVm* vm, uint32_t color, uint32_t outline_color,
                         int font, int x, int spacing, const char* sjis) {
     draw_sjis_texture(vm, color, outline_color, font, x * 2, spacing * 2, sjis);
+}
+
+void text_write_texture_right_aligned(AnmVm* vm, uint32_t color, uint32_t outline_color,
+                                      int font, int spacing, const char* sjis) {
+    const int x = static_cast<int>(vm->sprite_w -
+                                   (kSjisFontSize[font] * 2 - 1) * std::strlen(sjis) * 0.5f);
+    draw_sjis_texture(vm, color, outline_color, font, x, spacing * 2, sjis);
 }
 
 void text_write_texture_centered(AnmVm* vm, uint32_t color, uint32_t outline_color,

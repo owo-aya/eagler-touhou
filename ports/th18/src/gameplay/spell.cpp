@@ -57,6 +57,19 @@ AnmVm* create_vm(AnmResource* resource, int script) {
     return vm;
 }
 
+void create_display_vm(AnmVm*& slot, AnmResource* resource, int script) {
+    // 42a320 -> 405bf0: copy the pre-executed frame -1 template, tick frame 0,
+    // then leave the display in the ordinary A22 ANM queue. An earlier spell's
+    // exit animation can still be alive when the next spell replaces its handle.
+    if (slot) anm_manage_vm(slot, nullptr);
+    AnmVm* vm = anm_vm_alloc(resource);
+    anm_vm_bind_script(vm, resource, script);
+    vm->flags3 |= 0x1000;
+    anm_vm_update(vm);
+    anm_manage_vm(vm, &slot);
+    anm_queue_add(vm);
+}
+
 void game_origin(AnmVm* vm) {
     // Layer-selected origins, including gameplay layers 3..19, are applied by ANM.
     if ((vm->flags3 & 0x300000u) != 0) return;
@@ -70,9 +83,6 @@ void game_origin(AnmVm* vm) {
 
 void forget_vm(AnmVm* vm) {
     if (g_spell->background == vm) g_spell->background = nullptr;
-    if (g_spell->caption == vm) g_spell->caption = nullptr;
-    if (g_spell->name_vm == vm) g_spell->name_vm = nullptr;
-    if (g_spell->counter == vm) g_spell->counter = nullptr;
     if (g_spell->circle == vm) g_spell->circle = nullptr;
     if (g_result == vm) g_result = nullptr;
 }
@@ -199,6 +209,9 @@ void queue_time(int frames, int seconds, int centiseconds, uint32_t alpha) {
 
 ThreadStatus render(void*) {
     SpellManager& spell = *g_spell;
+    const uint8_t* text = reinterpret_cast<const uint8_t*>(text_manager());
+    const float size_x = *reinterpret_cast<const float*>(text + 0x19230);
+    const float size_y = *reinterpret_cast<const float*>(text + 0x19234);
     text_set_life(0);
     *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(text_manager()) + 0x19248) = 2;
     if ((spell.flags & 1) && spell.counter) {
@@ -225,7 +238,7 @@ ThreadStatus render(void*) {
     }
     text_set_style(0);
     text_set_color(0xffffffff);
-    text_set_size(2.0f, 2.0f);
+    text_set_size(size_x, size_y); // 42a170 leaves the manager's scale unchanged.
     *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(text_manager()) + 0x19248) = 0;
     return THREAD_CONTINUE;
 }
@@ -271,6 +284,9 @@ void spell_destroy() {
     if (g_spell == nullptr) return;
     thread_remove(g_spell->logic);
     thread_remove(g_spell->render);
+    anm_vm_free(g_spell->caption);
+    anm_vm_free(g_spell->name_vm);
+    anm_vm_free(g_spell->counter);
     for (AnmVm* vm : g_roots) anm_vm_free(vm);
     g_roots.clear();
     g_result = nullptr;
@@ -293,10 +309,10 @@ void spell_start(int id, const char* sjis_name, int time_limit, int background_i
     stage::hud_spell_start();
     spell.frame_count = 1;
     AnmResource* ascii = anm_get(2, "ascii.anm");
-    spell.caption = create_vm(ascii, 0);
-    spell.name_vm = create_vm(anm_get(0, "text.anm"), 2);
-    text_write_texture(spell.name_vm, 0xffffff, 0, 0, 0, 0, sjis_name);
-    spell.counter = create_vm(ascii, 1);
+    create_display_vm(spell.caption, ascii, 0);
+    create_display_vm(spell.name_vm, anm_get(0, "text.anm"), 2);
+    text_write_texture_right_aligned(spell.name_vm, 0xffffff, 0, 0, 0, sjis_name);
+    create_display_vm(spell.counter, ascii, 1);
     sound_play_se(0x21);
     spell.circle = create_vm(anm_get(8, "effect.anm"), 13);
     boss_position(spell.position);

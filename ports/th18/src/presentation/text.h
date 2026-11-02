@@ -28,6 +28,9 @@ struct TextManager;
 // flags3的0x4000关闭描边；centered按原SJIS字节数居中。
 void text_write_texture(AnmVm* vm, uint32_t color, uint32_t outline_color,
                         int font, int x, int spacing, const char* sjis);
+// 0x487270: right-align within the sprite using the original SJIS byte width.
+void text_write_texture_right_aligned(AnmVm* vm, uint32_t color, uint32_t outline_color,
+                                      int font, int spacing, const char* sjis);
 void text_write_texture_centered(AnmVm* vm, uint32_t color, uint32_t outline_color,
                                  int font, int spacing, const char* sjis);
 
