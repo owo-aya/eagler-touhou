@@ -322,9 +322,9 @@ void text_draw_number(TextManager* text, const TextPos* pos, uint32_t value) {
 // sub_419f30: 另一种数字格式（分组方式不同，第 3 个参数参与低位计算）。
 // 格式细节还没从反编译确认，等 HUD/卡牌面板接上时按实际显示还原。
 
-// sub_41a2b0: 绘制队列里的全部文字。
+// sub_41a180: 按 group 绘制队列；sub_41a2b0 展开各项的字符。
 // 原版用管理器内嵌的字模 VM（+0x00c，第二张在 +0x618）当画笔：逐字符从 ascii.anm
-// 的脚本表取 UV、设置位置/缩放/颜色后立即绘制；换屏幕分辨率只需换 ascii.anm。
+// 的 sprite 表取 UV、设置位置/缩放/颜色后写入公共 sprite buffer。
 // 队列坐标使用1280x960虚拟空间；+0x19248选择绘制组，+0x19234为纵向缩放。
 void text_render(TextManager* text, uint32_t group) {
     if (text == nullptr) {
@@ -338,6 +338,9 @@ void text_render(TextManager* text, uint32_t group) {
     AnmVm* vm = reinterpret_cast<AnmVm*>(base + kVmAsciiOffset);
     int32_t count = load<int32_t>(base, kCountOffset);
     TextItem* queue = reinterpret_cast<TextItem*>(base + kQueueOffset);
+    // 41a180 -> 41a2b0 -> 47dce0/47e800: keep queue order, including each
+    // glyph's shadow, in the same buffer used by ANM layers and bullets.
+    anm_begin_batch();
     for (int32_t i = 0; i < count; ++i) {
         TextItem* item = &queue[i];
         if (item->dirty_128 != group) continue;
@@ -440,6 +443,9 @@ void text_render(TextManager* text, uint32_t group) {
                 (ascii ? 9.0f : small_ascii ? 6.0f : vm->sprite_w) * scale_x;
         }
     }
+    // 41a180 calls 47e730 before restoring camera 2. Sampling/texture/blend
+    // changes already flush through append_sprite without reordering glyphs.
+    anm_end_batch();
 }
 // 入队前的属性设置：直接写 TextManager 的全局字段（原版 HUD 每帧这么写）。
 void text_set_color(uint32_t argb) {

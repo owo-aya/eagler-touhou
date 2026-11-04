@@ -122,7 +122,7 @@ void text_draw_number(TextManager* text, const TextPos* pos, uint32_t value);
 // sub_419f30: 画数字（另一种分组方式，%d/%.2d 系列）；param3 参与低位计算。
 void text_draw_number2(TextManager* text, const TextPos* pos, uint32_t value, int param3);
 
-// sub_41a2b0: 绘制队列中的全部文字（按 style 选择字模 VM/颜色/两行处理）。
+// sub_41a180: 按 group 绘制队列；41a2b0 按 style 展开字符，组末提交公共 batch。
 void text_render(TextManager* text, uint32_t group);
 void text_set_group(uint32_t group);
 
