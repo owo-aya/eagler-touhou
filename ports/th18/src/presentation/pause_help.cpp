@@ -1,4 +1,4 @@
-#include "presentation/pause_pages.h"
+#include "presentation/pause_help.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +19,7 @@ struct PauseHelp {
     int page_state = 0;
     int selection = 0;
     float time = -1.0f;
+    float origin_x = 32.0f;
 };
 
 namespace {
@@ -28,7 +29,7 @@ AnmVm* create_vm(PauseHelp* page, int script, AnmVm** slot) {
     AnmVm* vm = anm_vm_alloc(page->resource);
     anm_vm_bind_script(vm, page->resource, script);
     vm->flags3 |= 0x1000u;
-    vm->extra_x = 32.0f;
+    vm->extra_x = page->origin_x;
     anm_vm_update(vm);
     vm->node_flags = 4;
     anm_queue_add(vm);
@@ -50,7 +51,7 @@ void leave_choices(PauseHelp* page) {
 
 void open_image(PauseHelp* page) {
     page->page_state = 2;
-    page->time = 0.0f;
+    page->time = -1.0f;
     char name[16];
     std::snprintf(name, sizeof(name), "help_%02d.png", page->selection + 1);
     page->image_data = file_read(name, &page->image_size, false);
@@ -61,6 +62,12 @@ void open_image(PauseHelp* page) {
 PauseHelp* pause_help_create() {
     auto* page = new PauseHelp;
     page->resource = anm_get(0x13, "help.anm");
+    return page;
+}
+
+PauseHelp* title_help_create() {
+    PauseHelp* page = pause_help_create();
+    page->origin_x = 192.0f;
     return page;
 }
 

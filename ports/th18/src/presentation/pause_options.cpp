@@ -1,4 +1,4 @@
-#include "presentation/pause_pages.h"
+#include "presentation/pause_options.h"
 
 #include <cstdio>
 #include <cstdint>
@@ -211,19 +211,19 @@ float row_color(int item, int selected, float nudge_time, int blink) {
     return nudge > 0 ? kNudge[nudge] * 0.5f : 0;
 }
 
-void render_keys(const KeyConfigPage& page) {
+void render_keys(const KeyConfigPage& page, float origin_x, float origin_y) {
     text_set_color(0xffffffff);
     text_set_secondary_color(0xff000000);
-    draw_text(228, 100, 0, "Key Config");
+    draw_text(origin_x + 168, origin_y, 0, "Key Config");
     text_set_color(0xff808080);
-    draw_text(228, 128, 0, "KeyBoard");
+    draw_text(origin_x + 168, origin_y + 28, 0, "KeyBoard");
     for (int i = 0; i < 8; ++i) {
         const float nudge = row_color(i, page.selection, page.nudge_time, 0);
-        const float y = 178.0f + i * 28.0f + nudge;
-        draw_text(88 + nudge, y, 1, kKeyNames[i]);
+        const float y = origin_y + 78.0f + i * 28.0f + nudge;
+        draw_text(origin_x + 28 + nudge, y, 1, kKeyNames[i]);
         if (i < 6) {
             char buffer[16];
-            draw_text(348 + nudge, y, 0, key_name(page.keys[i], buffer));
+            draw_text(origin_x + 288 + nudge, y, 0, key_name(page.keys[i], buffer));
         }
     }
 }
@@ -231,6 +231,9 @@ void render_keys(const KeyConfigPage& page) {
 } // namespace
 
 struct PauseOptions {
+    float origin_x = 60;
+    float origin_y = 100;
+    bool pause_origin = true;
     int state = 0;
     int timer = 0;
     int previous_timer = -1;
@@ -330,6 +333,14 @@ PauseOptions* pause_options_create() {
     return new PauseOptions;
 }
 
+PauseOptions* title_options_create() {
+    auto* page = new PauseOptions;
+    page->origin_x = 140;
+    page->origin_y = 80;
+    page->pause_origin = false;
+    return page;
+}
+
 void pause_options_destroy(PauseOptions* page) {
     if (page->black_render != nullptr) thread_remove(page->black_render);
     storage_config_save();
@@ -346,8 +357,8 @@ bool pause_options_update(PauseOptions* pointer) {
         }
     }
     if (page.keys_active) {
-        if (update_keys(page.keys)) page.keys_active = false;
-        return false;
+        if (!update_keys(page.keys)) return false;
+        page.keys_active = false;
     }
     const FrameInput input = input_frame();
     const uint32_t movement = input.pressed | input.repeat;
@@ -381,7 +392,8 @@ bool pause_options_update(PauseOptions* pointer) {
         const bool confirm = (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) != 0;
         const int cancel_selection = page.selection;
         if (cancel && page.selection != 5) page.selection = 5;
-        if (cancel && ((input.pressed & ACTION_MENU_CANCEL) || cancel_selection == 5)) {
+        if (cancel && ((page.pause_origin && (input.pressed & ACTION_MENU_CANCEL)) ||
+                       cancel_selection == 5)) {
             sound_play_se(9);
             set_state(page, 5);
         } else if (confirm) {
@@ -433,25 +445,25 @@ void pause_options_render(PauseOptions* pointer) {
     text_set_life(0);
     text_set_size(1, 1);
     text_set_style(7);
-    if (page.keys_active) render_keys(page.keys);
+    if (page.keys_active) render_keys(page.keys, page.origin_x, page.origin_y);
     else {
         text_set_color(0xffffffff);
         text_set_secondary_color(0xff000000);
-        draw_text(228, 100, 0, "Option");
+        draw_text(page.origin_x + 168, page.origin_y, 0, "Option");
         for (int i = 0; i < 6; ++i) {
             const float nudge = row_color(i, page.selection, page.nudge_time,
                                           static_cast<int>(page.blink_time));
-            const float y = 140.0f + i * 28.0f + nudge;
-            draw_text(60 + nudge, y, 1, kOptionNames[i]);
+            const float y = page.origin_y + 40.0f + i * 28.0f + nudge;
+            draw_text(page.origin_x + nudge, y, 1, kOptionNames[i]);
             if (i == 0) {
                 const int mode = platform_display_mode();
                 const char* name = mode <= 2 ? "FullScreen" : mode <= 7 ? "Window" :
                     mode == 8 ? "BorderlessDBD" : "Borderless";
-                draw_text(300 + nudge, y, 0, name);
+                draw_text(page.origin_x + 240 + nudge, y, 0, name);
             } else if (i == 1 || i == 2) {
                 char value[16];
                 std::sprintf(value, "%d%%", storage_config().data[0x49 + i]);
-                draw_text(300 + nudge, y, 0, value);
+                draw_text(page.origin_x + 240 + nudge, y, 0, value);
             }
         }
     }

@@ -24,6 +24,8 @@
 #include "presentation/practice_menu.h"
 #include "presentation/achievement_menu.h"
 #include "presentation/ending.h"
+#include "presentation/pause_options.h"
+#include "presentation/pause_help.h"
 
 struct TitleScene {
     AnmVm* signature;
@@ -50,6 +52,13 @@ struct TitleMenu {
     MusicRoom* music_room;
     SpellPracticeMenu* spell_practice;
     AchievementMenu* achievements;
+    PauseOptions* options;
+    PauseHelp* help;
+    AnmVm* manual_heading;
+    Thread* page_logic;
+    Thread* page_render;
+    bool page_finished;
+    bool options_return;
     AnmVm* data_heading;
     AnmVm* data_choices;
     int data_selection;
@@ -200,7 +209,10 @@ void enter_main_menu(TitleMenu* menu)
         menu->first_entry = false;
         set_substate(menu, 1);
     } else {
-        anm_interrupt(menu->title, 2);
+        // 464ed0 sends label 2 when Option destroys itself, one logic frame
+        // before 465aa0 rebuilds the logo. Other pages send it here.
+        if (!menu->options_return) anm_interrupt(menu->title, 2);
+        menu->options_return = false;
         anm_vm_free(menu->logo);
         menu->logo = create_vm(menu->anm, 0x22);
         anm_interrupt(menu->logo, 2);
@@ -356,6 +368,75 @@ void finish_clear_result(TitleMenu* menu)
     bgm_play(0);
     menu->state = 1;
     set_substate(menu, 0);
+}
+
+ThreadStatus update_title_page(void* context)
+{
+    auto* menu = static_cast<TitleMenu*>(context);
+    if (menu->options != nullptr) {
+        if (pause_options_update(menu->options)) {
+            // 456fe0: Option owns its destruction; TitleInf observes the
+            // cleared global later in this same frame, at A8.
+            thread_remove(menu->page_render);
+            menu->page_render = nullptr;
+            pause_options_destroy(menu->options);
+            menu->options = nullptr;
+            menu->page_finished = true;
+            menu->page_logic = nullptr;
+            return THREAD_DONE;
+        }
+    } else {
+        menu->page_finished = pause_help_update(menu->help);
+    }
+    return THREAD_CONTINUE;
+}
+
+ThreadStatus render_title_options(void* context)
+{
+    pause_options_render(static_cast<TitleMenu*>(context)->options);
+    return THREAD_CONTINUE;
+}
+
+void update_option_or_manual(TitleMenu* menu)
+{
+    if (menu->substate == 0) {
+        menu->page_finished = false;
+        if (menu->state == 3) {
+            menu->options = title_options_create();
+            menu->page_render = thread_create(render_title_options);
+            menu->page_render->flags |= 2;
+            thread_set_ctx(menu->page_render, menu);
+            thread_set_priority(menu->page_render, 0x50);
+            thread_enqueue_render(menu->page_render);
+        } else {
+            if (menu->ambient == nullptr) create_ambient(menu);
+            menu->manual_heading = create_vm(menu->anm, 0x2e);
+            menu->help = title_help_create();
+        }
+        menu->page_logic = thread_create(update_title_page);
+        menu->page_logic->flags |= 2;
+        thread_set_ctx(menu->page_logic, menu);
+        thread_set_priority(menu->page_logic, menu->state == 3 ? 7 : 0xd);
+        thread_enqueue_logic(menu->page_logic);
+        set_substate(menu, 1);
+    } else if (menu->page_finished) {
+        if (menu->state == 3) {
+            anm_interrupt(menu->title, 2);
+            menu->options_return = true;
+        } else {
+            // 464ed0 waits for Help+124, then retires both title-owned roots.
+            finish_ambient(menu);
+            anm_set_label(menu->manual_heading, 1);
+            anm_manage_vm(menu->manual_heading, nullptr);
+            menu->manual_heading = nullptr;
+            thread_remove(menu->page_logic);
+            menu->page_logic = nullptr;
+            pause_help_destroy(menu->help);
+            menu->help = nullptr;
+        }
+        menu->state = 1;
+        set_substate(menu, 0);
+    }
 }
 
 void update_clear_result(TitleMenu* menu)
@@ -556,8 +637,7 @@ void update_main_menu(TitleMenu* menu)
                 sound_play_se(9);
             }
         }
-        if (confirm && (menu->selection <= 5 ||
-                        menu->selection == 6 || menu->selection == 9)) {
+        if (confirm) {
             sound_play_se(menu->selection == 9 ? 9 : 7);
             menu->confirm_timer = 30;
             if (menu->selection != 9) {
@@ -599,6 +679,11 @@ void update_main_menu(TitleMenu* menu)
                 menu->music_room = music_room_create(menu->ambient);
                 menu->ambient = nullptr;
                 menu->state = 14;
+            }
+            else if (menu->selection == 7 || menu->selection == 8) {
+                anm_interrupt(menu->title, 3);
+                menu->state = menu->selection == 7 ? 3 : 0x11;
+                set_substate(menu, 0);
             }
             else
                 app_context()->next_state = 0x11;
@@ -975,6 +1060,8 @@ ThreadStatus title_menu_logic_step(void* ctx)
         }
     } else if (menu->state == 1) {
         update_main_menu(menu);
+    } else if (menu->state == 3 || menu->state == 0x11) {
+        update_option_or_manual(menu);
     } else if (menu->state == 5) {
         update_rank_menu(menu);
     } else if (menu->state == 6) {
@@ -1168,6 +1255,11 @@ void title_menu_destroy(TitleMenu* menu)
     if (menu->spell_practice != nullptr) spell_practice_destroy(menu->spell_practice);
     if (menu->replay != nullptr) replay_menu_destroy(menu->replay);
     if (menu->music_room != nullptr) music_room_destroy(menu->music_room);
+    if (menu->page_logic != nullptr) thread_remove(menu->page_logic);
+    if (menu->page_render != nullptr) thread_remove(menu->page_render);
+    if (menu->options != nullptr) pause_options_destroy(menu->options);
+    if (menu->help != nullptr) pause_help_destroy(menu->help);
+    anm_vm_free(menu->manual_heading);
     if (menu->ambient != nullptr) {
         // 00464d20 sends label 1; ASCII 19 and its 18 children fade for ten
         // frames under the global ANM task after TitleInf has been destroyed.
