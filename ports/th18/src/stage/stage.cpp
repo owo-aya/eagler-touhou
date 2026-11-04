@@ -471,8 +471,9 @@ static void draw_clear_bonus() {
 
 // 475820 / 475750, effect kind 5: 200 scaled frames from clear tick 180.
 static ThreadStatus clear_fade_update(void*) {
-    g_clear_fade_alpha = g_clear_fade_time < 200.0f ?
-        static_cast<uint32_t>(g_clear_fade_time * 255.0f / 200.0f) : 255u;
+    const float duration = app_context()->demo_playback ? 60.0f : 200.0f;
+    g_clear_fade_alpha = g_clear_fade_time < duration ?
+        static_cast<uint32_t>(g_clear_fade_time * 255.0f / duration) : 255u;
     g_clear_fade_time += stage::g_speed_scale;
     return THREAD_CONTINUE;
 }
@@ -508,7 +509,7 @@ StageSession* stage_session() {
 uint32_t stage_session_flags(){return g_stage_session->flags;}
 bool stage_session_started(){return g_stage_started;}
 bool stage_session_can_pause() {
-    return (g_stage_session->task_logic->flags&2)!=0 && (g_stage_session->flags&0x10000)==0 && g_stage_session->event_timer>29;
+    return !app_context()->demo_playback && (g_stage_session->task_logic->flags&2)!=0 && (g_stage_session->flags&0x10000)==0 && g_stage_session->event_timer>29;
 }
 void stage_session_set_paused(bool paused) {
     // 458680 / 458a30 / 458bd0 settle before opening Pause or either result.
@@ -675,6 +676,23 @@ ThreadStatus session_update(void* ctx) {
     if ((s->flags & 4) != 0) {
         s->flags |= 0x80;
         return THREAD_CONTINUE;
+    }
+
+    // 443b05: physical input interrupts Demo; battle input remains replay-fed.
+    if (app_context()->demo_playback) {
+        if ((input_state().held & 0x80103u) != 0 || (s->flags & 0x70u) != 0)
+            app_context()->next_state = 4;
+        if (s->event_timer == 0xdd4) {
+            g_clear_fade_time = 0;
+            g_clear_fade_alpha = 0;
+            g_clear_fade_logic = thread_create(clear_fade_update);
+            g_clear_fade_logic->flags |= 2;
+            thread_set_priority(g_clear_fade_logic, 0x14);
+            thread_enqueue_logic(g_clear_fade_logic);
+            g_clear_fade_render = thread_create(clear_fade_render);
+            thread_set_priority(g_clear_fade_render, 0x5b);
+            thread_enqueue_render(g_clear_fade_render);
+        } else if (s->event_timer == 0xe10) app_context()->next_state = 4;
     }
 
     // 443b05..443c17: consume MSG36 after the entry/bit4 gates, before 0x70.
@@ -859,7 +877,7 @@ void stage_session_start(StageSession* s) {
     g_status.counter_00c = g_status.counter_010 = g_status.counter_014 = 0;
     replay_start_stage();stage::SpawnArgs main_args{};stage::create_enemy("main",main_args);
     // 443e60 still enters "main"; ECL -9907 routes to the chosen spell.
-    if(g_status.spell_id < 0)bgm_play(session().stage==7?15:(session().stage-1)*2+1);
+    if(g_status.spell_id < 0 && !app_context()->demo_playback)bgm_play(session().stage==7?15:(session().stage-1)*2+1);
     g_stage_started=true;
     s->task_logic->flags|=2;static_cast<Thread*>(g_player->thread_logic)->flags|=2;
     // 443e60 / 4444b2 refresh again after replay restoration and main creation.

@@ -100,6 +100,9 @@ struct TitleMenu {
 namespace {
 
 int g_practice_selection = 0;
+int g_demo_idle_frames = 0; // DAT_004cccd4; only title state 1 advances it.
+int g_demo_index = 0; // DAT_004cccd8, process lifetime, no RNG consumption.
+int g_demo_saved_difficulty = 1; // DAT_004ccdd8.
 
 constexpr const char* kMenuItems[] = {
     "Game Start", "Extra Start", "Practice", "Spell Practice", "Replay",
@@ -1124,6 +1127,32 @@ void render_stage_practice(const TitleMenu* menu)
 ThreadStatus title_menu_logic_step(void* ctx)
 {
     TitleMenu* menu = static_cast<TitleMenu*>(ctx);
+    AppContext* app = app_context();
+    // 464ed0: the idle clock includes the main menu's opening animation.
+    if (menu->state == 1) {
+        ++g_demo_idle_frames;
+        if (input_state().held != 0) g_demo_idle_frames = 0;
+        else if (g_demo_idle_frames >= 0x708) {
+            // 402060 strips the original demo/ prefix for DAT lookup.
+            static const char* demos[] = {"demo1.rpy", "demo2.rpy", "demo3.rpy", "demo4.rpy"};
+            app->demo_playback = true;
+            g_demo_saved_difficulty = g_status.difficulty;
+            replay_load(demos[g_demo_index], true);
+            g_demo_index = (g_demo_index + 1) & 3;
+            int stage = 0;
+            while (stage < 8 && !replay_has_stage(stage)) ++stage;
+            app->start_stage = app->current_stage = stage;
+            const ReplayInfo& info = replay_info();
+            g_status.current_stage = g_status.start_stage = stage;
+            g_status.player = info.player;
+            g_status.shot = info.shot;
+            g_status.difficulty = info.difficulty;
+            app->selected_spell = (info.mode_flags & 2) ? info.spell_id : -1;
+            g_status.spell_id = app->selected_spell;
+            app->next_state = 0xd;
+            g_demo_idle_frames = 0;
+        }
+    }
     // 00464ed0, +5c48/+5c4c: a newly entered ordinary title requests track 0
     // after 30 menu ticks. Returning from Rank/Player keeps the same request.
     if (menu->music_timer >= 0 && ++menu->music_timer >= 30) {
@@ -1155,7 +1184,16 @@ ThreadStatus title_menu_logic_step(void* ctx)
         text_loading_stop();
         anm_vm_free(menu->scene->signature);
         menu->scene->signature = nullptr;
-        if(app_context()->return_to_achievements) {
+        if (app->demo_playback) {
+            // 464ed0 case 0: demo returns to main, restoring the title rank.
+            app->demo_playback = false;
+            app->difficulty = g_demo_saved_difficulty;
+            g_status.difficulty = app->difficulty;
+            menu->rank_selection = menu->normal_rank_selection = app->difficulty;
+            replay_close();
+            session().mode = GameMode::Full;
+            enter_main_menu(menu);
+        } else if(app_context()->return_to_achievements) {
             app_context()->return_to_achievements=false;
             menu->selection=5;menu->data_selection=3;
             menu->title=create_vm(menu->anm,7);menu->first_entry=false;

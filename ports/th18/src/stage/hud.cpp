@@ -9,6 +9,7 @@
 #include "cards/card_passive.h"
 #include "cards/card_profile.h"
 #include "core/game_session.h"
+#include "core/app.h"
 #include "player/player.h"
 #include "platform/win32_app.h"
 #include "presentation/anm.h"
@@ -28,6 +29,7 @@ AnmVm* g_frame;
 AnmVm* g_extend;
 AnmVm* g_rank;
 AnmVm* g_character;
+AnmVm* g_demo;
 AnmVm* g_lives[7];
 AnmVm* g_bombs[7];
 AnmVm* g_timer_positions[2]; // Stage+84/+88, ASCII2/3 countdown digits.
@@ -364,10 +366,6 @@ void hud_create(int difficulty, int player) {
     g_frame = create(front, 0, false);
     g_rank = create(front, 75 + difficulty, false);
     g_character = create(front, 101 + player, false);
-    // 43ae2d: created once with the retained GUI; normal stage transfers
-    // preserve this VM and its flash script. hud_destroy releases it on exit.
-    g_boss_marker=create(front,100,false);
-    anm_manage_vm(g_boss_marker,&g_boss_marker);
     for (int i = 0; i < 7; ++i) {
         g_lives[i] = create(front, 32 + i, true);
         g_bombs[i] = create(front, 40 + i, true);
@@ -381,6 +379,15 @@ void hud_create(int difficulty, int player) {
         g_timer_positions[i]->flags2 &= ~2u;
         g_timer_positions[i]->flags3 &= ~0x300000u;
     }
+    // 43ad77: follows the countdown VMs, before the boss marker.
+    if (app_context()->demo_playback) {
+        g_demo = create(front, 0x6e, false);
+        anm_manage_vm(g_demo, &g_demo);
+    }
+    // 43ae2d: created once with the retained GUI; normal stage transfers
+    // preserve this VM and its flash script. hud_destroy releases it on exit.
+    g_boss_marker=create(front,100,false);
+    anm_manage_vm(g_boss_marker,&g_boss_marker);
     g_high_score = card_profile_high_score(player, difficulty);
     const bool playback=replay_mode()==ReplayMode::Playback;
     if(session().mode==GameMode::SpellPractice || (playback && (replay_info().mode_flags&2)))
@@ -587,6 +594,7 @@ void hud_render() {
 }
 
 void hud_destroy() {
+    anm_vm_free(g_demo);g_demo=nullptr;
     anm_vm_free(g_boss_marker);g_boss_marker=nullptr;
     anm_vm_free(g_boss_name);g_boss_name=nullptr; // 43b350 clears Stage+0xc8 on stage exit.
     anm_vm_free(g_extend);g_extend=nullptr;
