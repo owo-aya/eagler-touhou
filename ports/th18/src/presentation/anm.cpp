@@ -779,7 +779,7 @@ void anm_draw_vm(AnmVm* vm)
     const bool batched=g_sprite_batch.active && render_type<=3;
     if(!batched)flush_sprite_batch();
     const bool background_3d = render_type == 8 && vm->draw_layer == 2 && stage::g_stage != nullptr;
-    const bool primitive = render_type == 0x10 || render_type == 0x11 || render_type == 0x12 || render_type == 0x14 ||
+    const bool primitive = render_type == 0x10 || render_type == 0x11 || render_type == 0x12 || render_type == 0x13 || render_type == 0x14 ||
                            render_type == 0x15 || render_type == 0x16 || render_type == 0x1c;
     IDirect3DTexture9* texture = static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture));
     if (texture == nullptr && !primitive)
@@ -1036,14 +1036,20 @@ void anm_draw_vm(AnmVm* vm)
         dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
         dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, screen, sizeof(ScreenVertex));
     };
-    if (render_type == 0x12 || render_type == 0x11) {
+    if (render_type == 0x11 || render_type == 0x12 || render_type == 0x13) {
         const int segments = static_cast<int>(vm->frame_counter);
         float radius = vm->rot_x * vm->scale_x;
-        if (vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0)
-            radius *= static_cast<const AnmVm*>(vm->parent)->scale_x;
+        float thickness = vm->rot_y * vm->scale_y;
+        if (vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0) {
+            const auto* parent = static_cast<const AnmVm*>(vm->parent);
+            radius *= parent->scale_x;
+            thickness *= parent->scale_y;
+        }
         radius *= size_scale;
+        thickness *= size_scale;
         const bool filled = render_type == 0x11;
-        std::vector<ScreenVertex> circle(segments + (filled ? 2 : 1));
+        const bool ring = render_type == 0x13;
+        std::vector<ScreenVertex> circle(ring ? (segments + 1) * 2 : segments + (filled ? 2 : 1));
         if (filled) {
             circle[0] = {world._41 * 0.5f * raster_scale, world._42 * 0.5f * raster_scale,
                          0, 1, vm->color, 0, 0};
@@ -1051,10 +1057,21 @@ void anm_draw_vm(AnmVm* vm)
         float angle = rotation_z;
         const float angle_step = 6.283185482f / segments;
         for (int i = 0; i <= segments; ++i) {
-            circle[i + (filled ? 1 : 0)] = primitive_vertex(
-                world._41 + std::cos(angle) * radius,
-                world._42 + std::sin(angle) * radius,
-                filled ? vm->color_alt : vm->color);
+            if (ring) {
+                // 483060: independent radius/width scales, inner then outer,
+                // both using +524 directly; the final pair is generated normally.
+                circle[i * 2] = primitive_vertex(
+                    world._41 + std::cos(angle) * (radius - thickness * 0.5f),
+                    world._42 + std::sin(angle) * (radius - thickness * 0.5f), vm->color);
+                circle[i * 2 + 1] = primitive_vertex(
+                    world._41 + std::cos(angle) * (radius + thickness * 0.5f),
+                    world._42 + std::sin(angle) * (radius + thickness * 0.5f), vm->color);
+            } else {
+                circle[i + (filled ? 1 : 0)] = primitive_vertex(
+                    world._41 + std::cos(angle) * radius,
+                    world._42 + std::sin(angle) * radius,
+                    filled ? vm->color_alt : vm->color);
+            }
             angle += angle_step;
             int wraps = 0;
             while (angle > 3.1415927410125732f) {
@@ -1067,8 +1084,8 @@ void anm_draw_vm(AnmVm* vm)
             }
         }
         dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-        dev->DrawPrimitiveUP(filled ? D3DPT_TRIANGLEFAN : D3DPT_LINESTRIP,
-                             segments, circle.data(), sizeof(ScreenVertex));
+        dev->DrawPrimitiveUP(ring ? D3DPT_TRIANGLESTRIP : filled ? D3DPT_TRIANGLEFAN : D3DPT_LINESTRIP,
+                             ring ? segments * 2 : segments, circle.data(), sizeof(ScreenVertex));
         ++manager->draw_count;
         return;
     }
@@ -2691,6 +2708,18 @@ void anm_execute_script(AnmVm* vm)
             vm->rot_y = vm->sprite_h = float_argument(vm, payload, mask, 1);
             vm->script_cursor += length;
             break;
+
+        case 611: // 47b4a6 -> 481210 -> 483060：无贴图圆环，半径/线宽/分段数。
+        {
+            vm->flags2 = (vm->flags2 & 0xcfffffffu) | 0x4c000000u;
+            vm->rot_x = float_argument(vm, payload, mask, 0);
+            vm->rot_y = float_argument(vm, payload, mask, 1);
+            uint32_t segments = *reinterpret_cast<const uint32_t*>(payload + 8);
+            if (mask & 4) segments = anm_vm_get_var(vm, segments);
+            vm->frame_counter = segments;
+            vm->script_cursor += length;
+            break;
+        }
 
         case 608: // 渲染类型 0x16（原版 case 0x4b）
             vm->flags2 = (vm->flags2 & 0xdbffffffu) | 0x58000000u;

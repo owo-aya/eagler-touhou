@@ -78,7 +78,7 @@ enum AnmVmRenderType : uint32_t {
     ANM_TYPE_10 = 0x10,  // 单 quad（sub_481d90）
     ANM_TYPE_11 = 0x11,  // 曲线/线（sub_482c10）
     ANM_TYPE_12 = 0x12,  // sub_482e70
-    ANM_TYPE_13 = 0x13,  // sub_483060
+    ANM_TYPE_13 = 0x13,  // 无贴图单色圆环（611 -> sub_483060）
     ANM_TYPE_14 = 0x14,  // sub_482b40
     ANM_TYPE_15 = 0x15,  // sub_482b40
     ANM_TYPE_16 = 0x16,  // sub_482b40
@@ -118,8 +118,8 @@ struct AnmVm {
     // 本层把当前精灵的 UV 存进这段（anm_set_sprite 写入，绘制时取用）。
     float    uv[4];              // +0x060 u0,v0,u1,v1
     uint8_t  pad_070[0x04];      // +0x070
-    float    rot_x;              // +0x074
-    float    rot_y;              // +0x078
+    float    rot_x;              // +0x074 图元宽/圆半径（611）
+    float    rot_y;              // +0x078 图元高/圆环线宽（611）
     // +0x07c 原版未用；本层存当前精灵像素尺寸（绘制 quad 的半宽高）。
     float    sprite_w;           // +0x07c
     float    sprite_h;           // +0x080
@@ -144,7 +144,7 @@ struct AnmVm {
     uint8_t  pad_49c[0x04];      // +0x49c
     uint16_t sprite_id;          // +0x4a0 sprite 编号（short）
     uint16_t script_sprite_id;  // +0x4a2 op300回调映射前的精灵号
-    uint32_t frame_counter;      // +0x4a4 脚本变量 10000 的存储；绘制时按帧减一取 sprite 帧
+    uint32_t frame_counter;      // +0x4a4 脚本变量 10000；圆形图元分段数
     uint8_t  pad_4a8[0x7c];      // +0x4a8
     // 颜色：字节 B@0x524 G@0x525 R@0x526 A@0x527（sub_47c750）。
     uint32_t color;              // +0x524
