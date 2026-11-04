@@ -290,6 +290,7 @@ ThreadStatus stage_logic(void* ctx) {
     // 43bb70: Boss HUD/name precedes MSG (43c8aa), then ANM runs at A0x22.
     msg_update();
     stage.dialog_active=msg_active();
+    hud_update_boss_marker(); // 43c93b: follows MSG, before the first ANM queue.
     return THREAD_CONTINUE;
 }
 

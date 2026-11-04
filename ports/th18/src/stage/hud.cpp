@@ -43,6 +43,7 @@ AnmVm* g_boss_rings[2][7];
 AnmVm* g_boss_stars[10];
 int g_boss_spell_count;
 AnmVm* g_boss_name; // Stage+0xc8, advanced by the first ANM queue.
+AnmVm* g_boss_marker; // Stage+0x8c, front100 in the first ANM queue.
 
 AnmVm* create(AnmResource* resource, int script, bool second_queue) {
     AnmVm* vm = anm_vm_alloc(resource);
@@ -272,6 +273,54 @@ void hud_boss_segment(int boss,int index,float ratio,uint32_t color) {
 }
 void hud_boss_spells(int count) {g_boss_spell_count=count;}
 
+void hud_update_boss_marker() {
+    // 43c93b..43cc6e runs after MSG. Only boss slot 0 owns this marker;
+    // unlike the circular gauge, dialog and enemy-manager bit 0 do not hide it.
+    if(g_enemy_manager==nullptr)return;
+    const int boss_id=g_enemy_manager->boss_id[0];
+    Enemy* boss=boss_id!=0?find_enemy(boss_id):nullptr;
+    const bool visible=boss && !(boss->flag&0x21u);
+    active_card_visible(g_boss_marker,visible);
+    if(!visible)return;
+
+    // Stage+194 bits 1/2 retain the flash phase across boss/attack changes.
+    // 6228 is HP above the current interrupt boundary, not total boss HP.
+    const bool spell=(spell_manager()->flags&1u)!=0;
+    const int hp=boss->health_previous;
+    switch(g_stage->flags&6u) {
+    case 0:
+        if(hp<(spell?2000:700)) {
+            anm_set_label(g_boss_marker,7);
+            g_stage->flags=(g_stage->flags&~4u)|2u;
+        }
+        break;
+    case 2:
+        if(hp<(spell?1000:400)) {
+            anm_set_label(g_boss_marker,8);
+            g_stage->flags=(g_stage->flags&~2u)|4u;
+        }
+        break;
+    case 4:
+        if(hp<(spell?400:200)) {
+            anm_set_label(g_boss_marker,9);
+            g_stage->flags|=6u;
+        }
+        break;
+    case 6:
+        if(hp>(spell?400:200)) {
+            anm_set_label(g_boss_marker,10);
+            g_stage->flags&=~6u;
+        }
+        break;
+    }
+    g_boss_marker->extra_x=(boss->x+32.0f+192.0f)*2.0f;
+    g_boss_marker->extra_y=960.0f;
+    const float distance=std::fabs(boss->x-g_player->x);
+    uint32_t alpha=distance<64.0f?static_cast<uint32_t>(distance*191.0f*0.015625f)+64u:255u;
+    if(boss->x<-192.0f || boss->x>192.0f)alpha=0;
+    g_boss_marker->color=(g_boss_marker->color&0x00ffffffu)|(alpha<<24);
+}
+
 void hud_boss_name() {
     // 4422c0: descriptor 4c9410 + stage*0xd4, +0x58 (boss) / +0x80 (midboss).
     // ECL524 -> 439e80 produces DAT_004ccce4 (g_status.unk_008).
@@ -315,6 +364,10 @@ void hud_create(int difficulty, int player) {
     g_frame = create(front, 0, false);
     g_rank = create(front, 75 + difficulty, false);
     g_character = create(front, 101 + player, false);
+    // 43ae2d: created once with the retained GUI; normal stage transfers
+    // preserve this VM and its flash script. hud_destroy releases it on exit.
+    g_boss_marker=create(front,100,false);
+    anm_manage_vm(g_boss_marker,&g_boss_marker);
     for (int i = 0; i < 7; ++i) {
         g_lives[i] = create(front, 32 + i, true);
         g_bombs[i] = create(front, 40 + i, true);
@@ -534,6 +587,7 @@ void hud_render() {
 }
 
 void hud_destroy() {
+    anm_vm_free(g_boss_marker);g_boss_marker=nullptr;
     anm_vm_free(g_boss_name);g_boss_name=nullptr; // 43b350 clears Stage+0xc8 on stage exit.
     anm_vm_free(g_extend);g_extend=nullptr;
     for(auto& ring:g_boss_rings)for(auto*& vm:ring){anm_vm_free(vm);vm=nullptr;}
