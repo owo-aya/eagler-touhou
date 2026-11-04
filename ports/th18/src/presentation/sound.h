@@ -26,7 +26,7 @@
 // 见 resources/bgm_file.h）。SE 编号为原版 0..83，映射表在 sound.cpp。
 
 // CSound::Init（sub_476410）。窗口句柄取 platform/gfx.h 的 gfx_hwnd()。
-// 原版同时建 250ms 定时器推进声音线程；端口用独立线程轮询播放位置。
+// 原版八块 DirectSound 通知缓冲；填充线程随曲目建立，停止时先等待退出。
 void sound_init();
 // CSound::Shutdown（sub_476320）。
 void sound_shutdown();
