@@ -938,7 +938,7 @@ void project_vertex(const GfxAnmCamera& camera, const float* position, float* ou
     transform_vertex(&camera.projection._11,view,clip);
     output[0]=camera.viewport.X+(1+clip[0]/clip[3])*camera.viewport.Width*0.5f;
     output[1]=camera.viewport.Y+(1-clip[1]/clip[3])*camera.viewport.Height*0.5f;
-    output[2]=clip[2]/clip[3];
+    output[2]=camera.viewport.MinZ+(clip[2]/clip[3])*(camera.viewport.MaxZ-camera.viewport.MinZ);
 }
 
 uint32_t sprite_tint(uint32_t color) {
@@ -985,7 +985,7 @@ uint32_t fog_sprite_color(const GfxAnmCamera& camera,uint32_t color,float amount
     return output|(uint32_t(uint8_t(static_cast<int>((color>>24)*alpha)))<<24);
 }
 
-// 47f090: project the raw position and camera +30 reference, then rotate a billboard.
+// 47f090: both D3DXVec3Project calls share the translation-only world matrix.
 bool billboard_sprite(AnmVm* vm,const GfxAnmCamera& camera) {
     const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
     const float position[3]={vm->extra_x+vm->pos_x+offset[0],vm->extra_y+vm->pos_y+offset[1],
@@ -993,7 +993,11 @@ bool billboard_sprite(AnmVm* vm,const GfxAnmCamera& camera) {
     float projected[3],reference[3];
     project_vertex(camera,position,projected);
     if(projected[2]<0 || projected[2]>1)return false;
-    project_vertex(camera,camera.reference,reference);
+    // Local zero and camera +30 become position and position + reference in world space.
+    const float reference_position[3]={position[0]+camera.reference[0],
+                                       position[1]+camera.reference[1],
+                                       position[2]+camera.reference[2]};
+    project_vertex(camera,reference_position,reference);
     const float dx=reference[0]-projected[0],dy=reference[1]-projected[1],dz=reference[2]-projected[2];
     const float distance=static_cast<float>(std::sqrt(static_cast<double>(dx*dx+dy*dy+dz*dz)))*0.5f;
     const float width=vm->sprite_w*distance*vm->scale_x*vm->scale_extra_x;
