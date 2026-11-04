@@ -224,6 +224,7 @@ int platform_run(HINSTANCE hinst) {
     platform_set_display_mode(display_mode);
     storage_log("init: gfx ok");
     input_reset();
+    input_devices_init(hinst,hwnd);
     thread_manager_init();
     app_context_init();
     stage_dispatchers_init();
@@ -271,6 +272,7 @@ int platform_run(HINSTANCE hinst) {
                 text_destroy(text_manager());
                 game_data_shutdown();
                 dat_close();
+                input_devices_shutdown();
                 gfx_shutdown();
                 timeEndPeriod(1);
                 return (int)msg.wParam;
@@ -313,6 +315,7 @@ int platform_run(HINSTANCE hinst) {
                 text_destroy(text_manager());
                 game_data_shutdown();
                 dat_close();
+                input_devices_shutdown();
                 gfx_shutdown();
                 timeEndPeriod(1);
                 return rc == 0 ? 0 : 1;

@@ -6,6 +6,7 @@
 #include "core/input.h"
 #include "core/thread.h"
 #include "platform/gfx.h"
+#include "platform/input.h"
 #include "platform/win32_app.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
@@ -14,16 +15,13 @@
 
 namespace {
 
-// 004b42c0: the keyboard buttons accepted by 004019f0 / 00447700.
-// The five trailing zero bytes pad the original table; VK 0 is not a button.
-constexpr uint8_t kKeys[] = {
-    1,2,4,5,6,8,9,16,17,18,27,32,33,34,35,36,45,46,
-    48,49,50,51,52,53,54,55,56,57,
-    65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,
-    186,187,188,189,190,191,192,219,220,221,222,223,226
-};
 constexpr int kMappingIndices[] = {0,1,2,8,9,3};
-constexpr uint16_t kDefaultKeys[] = {'Z','X',VK_SHIFT,'C','D',VK_ESCAPE};
+constexpr uint16_t kDefaultKeys[3][6] = {
+    {0,1,5,2,3,10}, {0,1,2,3,4,5}, {'Z','X',VK_SHIFT,'C','D',VK_ESCAPE}};
+constexpr int kBankOffsets[] = {0x18,4,0x2c};
+constexpr char const* kDeviceNames[] = {"XInput","DirectInput","KeyBoard"};
+constexpr char const* kXInputNames[] = {"A","B","X","Y","LB","RB","LT","RT",
+    "L_THUMB","R_THUMB","START","BACK"};
 constexpr char const* kOptionNames[] = {"Screen","BGM Vol","SE Vol","Key Config","Default","Quit"};
 constexpr char const* kKeyNames[] = {"Shot","Bomb","Slow","Item","Change","Pause","Default","Quit"};
 // 0041b1c0 reads the first float of each pair at 004b6208.
@@ -35,7 +33,7 @@ struct KeyConfigPage {
     float time = 0;
     int selection = 0;
     float nudge_time = 0;
-    uint16_t keys[6]{};
+    uint16_t keys[3][6]{};
 };
 
 const char* key_name(uint16_t key, char* buffer) {
@@ -126,11 +124,15 @@ void key_state(KeyConfigPage& page, int state) {
 bool update_keys(KeyConfigPage& page) {
     const FrameInput input = input_frame();
     const uint32_t movement = input.pressed | input.repeat;
-    auto* mappings = reinterpret_cast<uint16_t*>(storage_config().data + 0x2c);
+    const int device = input_device_kind();
+    auto* mappings = reinterpret_cast<uint16_t*>(storage_config().data + kBankOffsets[device]);
     switch (page.state) {
     case 0:
         page.selection = 0;
-        for (int i = 0; i < 6; ++i) page.keys[i] = mappings[kMappingIndices[i]];
+        for (int bank = 0; bank < 3; ++bank) {
+            const auto* source = reinterpret_cast<const uint16_t*>(storage_config().data + kBankOffsets[bank]);
+            for (int i = 0; i < 6; ++i) page.keys[bank][i] = source[kMappingIndices[i]];
+        }
         key_state(page, 1);
         [[fallthrough]];
     case 1:
@@ -144,29 +146,26 @@ bool update_keys(KeyConfigPage& page) {
             sound_play_se(10);
             page.nudge_time = 8;
         }
-        // 004019f0 clears the raw keyboard buffer before sampling it.
-        BYTE keyboard[256]{};
-        GetKeyboardState(keyboard);
-        for (uint8_t key : kKeys) {
-            if ((keyboard[key] & 0x80) == 0) continue;
-            if (page.selection < 6 && page.keys[page.selection] != key) {
-                // 00447be0 swaps an occupied button with the selected action's old one.
-                const uint16_t previous = page.keys[page.selection];
+        const int button = input_sample_config_button();
+        if (button >= 0 && page.selection < 6) {
+            auto* keys = page.keys[input_device_kind()];
+            if (keys[page.selection] != button) {
+                // 00447be0 swaps occupied bindings within the captured device bank.
+                const uint16_t previous = keys[page.selection];
                 for (int i = 0; i < 6; ++i)
-                    if (i != page.selection && page.keys[i] == key) page.keys[i] = previous;
-                page.keys[page.selection] = key;
+                    if (i != page.selection && keys[i] == button) keys[i] = previous;
+                keys[page.selection] = static_cast<uint16_t>(button);
                 sound_play_se(7);
                 page.nudge_time = 8;
             }
-            break;
         }
         const bool confirm = (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) != 0;
         const bool quit = page.selection == 7 && (input.pressed & 0xd0a) != 0;
         if (confirm && page.selection == 6) {
-            for (int i = 0; i < 6; ++i) page.keys[i] = kDefaultKeys[i];
+            for (int i = 0; i < 6; ++i) page.keys[device][i] = kDefaultKeys[device][i];
             sound_play_se(7);
         } else if (quit || (confirm && page.selection == 7)) {
-            for (int i = 0; i < 6; ++i) mappings[kMappingIndices[i]] = page.keys[i];
+            for (int i = 0; i < 6; ++i) mappings[kMappingIndices[i]] = page.keys[device][i];
             sound_play_se(9);
             key_state(page, 4);
         }
@@ -216,14 +215,22 @@ void render_keys(const KeyConfigPage& page, float origin_x, float origin_y) {
     text_set_secondary_color(0xff000000);
     draw_text(origin_x + 168, origin_y, 0, "Key Config");
     text_set_color(0xff808080);
-    draw_text(origin_x + 168, origin_y + 28, 0, "KeyBoard");
+    const int device = input_device_kind();
+    draw_text(origin_x + 168, origin_y + 28, 0, kDeviceNames[device]);
     for (int i = 0; i < 8; ++i) {
         const float nudge = row_color(i, page.selection, page.nudge_time, 0);
         const float y = origin_y + 78.0f + i * 28.0f + nudge;
         draw_text(origin_x + 28 + nudge, y, 1, kKeyNames[i]);
         if (i < 6) {
             char buffer[16];
-            draw_text(origin_x + 288 + nudge, y, 0, key_name(page.keys[i], buffer));
+            const uint16_t key = page.keys[device][i];
+            const char* name;
+            if (device == 0 && key < 12) name = kXInputNames[key];
+            else if (device == 1) {
+                std::sprintf(buffer,"*%d",static_cast<int16_t>(key));
+                name = buffer;
+            } else name = key_name(key,buffer);
+            draw_text(origin_x + 288 + nudge, y, 0, name);
         }
     }
 }

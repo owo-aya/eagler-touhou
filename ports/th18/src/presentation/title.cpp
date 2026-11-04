@@ -13,6 +13,7 @@
 #include "replay/replay_menu.h"
 #include "gameplay/score_data.h"
 #include "player/player.h"
+#include "platform/input.h"
 #include "cards/card_profile.h"
 #include "cards/card_manager.h"
 #include "cards/card_select.h"
@@ -1220,6 +1221,7 @@ TitleMenu* title_menu_create()
     menu->scene = static_cast<TitleScene*>(app_context()->title_obj);
     menu->anm = anm_get(0x10, "title.anm");
     menu->anm_v = anm_get(0x11, "title_v.anm");
+    input_devices_refresh(); // 464c06: refresh after loading both title resources.
     menu->rank_selection = 1;
     menu->normal_rank_selection = 1;
     menu->first_entry = true;
@@ -1267,5 +1269,6 @@ void title_menu_destroy(TitleMenu* menu)
     }
     if (menu->cards != nullptr)
         card_select_destroy(menu->cards);
+    input_devices_refresh(); // 464e7c: title destruction refreshes discovery again.
     delete menu;
 }
