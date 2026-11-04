@@ -34,6 +34,18 @@ struct AnmScriptEntry {
     uint32_t segment_index;   // 所属段（贴图从 AnmResource::segment_textures 取）
 };
 
+// 486bc0: sprites occupy consecutive slots in segment/file order; file IDs are unused.
+struct AnmSpriteEntry {
+    uint32_t resource_index;
+    uint32_t segment_index;
+    uint32_t texture_key;
+    float x0, y0, x1, y1;
+    float texture_height, texture_width;
+    float u0, v0, u1, v1;
+    float height, width;
+    float texture_scale_x, texture_scale_y;
+};
+
 // 一个 ANM 资源（原版 0x13c 字节）。管理器在全局对象的 +0x312072c + idx*4 处存指针。
 struct AnmResource {
     uint32_t index;              // +0x000 资源编号（加载时传入）
@@ -44,11 +56,12 @@ struct AnmResource {
     uint32_t segment_count;      // +0x110
     uint32_t sprite_count;       // +0x114
     uint32_t script_count;       // +0x118
-    AnmScriptEntry* scripts;     // +0x11c 脚本表（原版 0x44 字节/项；本层已解析）
+    AnmSpriteEntry* sprites;     // +0x11c 原版 0x44 字节/项，共享直接索引表
     void** segment_textures;     // +0x120 每段一张 IDirect3DTexture9*（本层）
     AnmSegment* segments;        // +0x124 段信息（原版 0x18 字节/段；本层用 AnmSegment）
     volatile int32_t upload_state; // +0x128 0 = 空闲；加载线程与等待线程通过它同步
-    uint8_t  pad_12c[8];         // +0x12c
+    AnmScriptEntry* scripts;     // +0x12c 本层已解析的脚本表
+    uint8_t  pad_130[4];         // +0x130
     uint32_t ref_count;          // +0x134
     uint8_t  pad_138[4];         // +0x138
 };

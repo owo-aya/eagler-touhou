@@ -359,6 +359,75 @@ void setup_projection(IDirect3DDevice9* dev)
     set_matrix(dev, D3DTS_VIEW, view);
 }
 
+void fill_transparent_rgb(IDirect3DTexture9* texture)
+{
+    IDirect3DSurface9* surface;
+    texture->GetSurfaceLevel(0, &surface);
+    D3DSURFACE_DESC description;
+    surface->GetDesc(&description);
+    D3DLOCKED_RECT locked;
+    surface->LockRect(&locked, nullptr, 0);
+    // 4858e0: only alpha-bearing neighbours contribute, in-place, left/right/up/down.
+    if (description.Format == D3DFMT_A8R8G8B8 || description.Format == D3DFMT_UNKNOWN)
+    for (UINT y = 0; y < description.Height; ++y) {
+        auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch);
+        for (UINT x = 0; x < description.Width; ++x) {
+            if (row[x] >> 24) continue;
+            uint32_t red = 0, green = 0, blue = 0, count = 0;
+            const auto accumulate = [&](uint32_t color) {
+                if (color >> 24) {
+                    red += (color >> 16) & 255;
+                    green += (color >> 8) & 255;
+                    blue += color & 255;
+                    ++count;
+                }
+            };
+            if (x != 0) accumulate(row[x - 1]);
+            if (x + 1 < description.Width) accumulate(row[x + 1]);
+            if (y != 0) accumulate(*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(row + x) - locked.Pitch));
+            if (y + 1 < description.Height) accumulate(*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(row + x) + locked.Pitch));
+            if (count > 1) { red /= count; green /= count; blue /= count; }
+            row[x] = (red << 16) | (green << 8) | blue;
+        }
+    }
+    if (description.Format == D3DFMT_A1R5G5B5 || description.Format == D3DFMT_A4R4G4B4 ||
+        description.Format == D3DFMT_A8R3G3B2) {
+        const uint32_t alpha_mask = description.Format == D3DFMT_A1R5G5B5 ? 0x8000 :
+            description.Format == D3DFMT_A4R4G4B4 ? 0xf000 : 0xff00;
+        const int red_shift = description.Format == D3DFMT_A1R5G5B5 ? 10 :
+            description.Format == D3DFMT_A4R4G4B4 ? 8 : 5;
+        const int green_shift = description.Format == D3DFMT_A1R5G5B5 ? 5 :
+            description.Format == D3DFMT_A4R4G4B4 ? 4 : 2;
+        const uint32_t channel_mask = description.Format == D3DFMT_A1R5G5B5 ? 31 :
+            description.Format == D3DFMT_A4R4G4B4 ? 15 : 7;
+        const uint32_t blue_mask = description.Format == D3DFMT_A8R3G3B2 ? 3 : channel_mask;
+        for (UINT y = 0; y < description.Height; ++y) {
+            auto* row = reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch);
+            for (UINT x = 0; x < description.Width; ++x) {
+                if (row[x] & alpha_mask) continue;
+                uint32_t red = 0, green = 0, blue = 0, count = 0;
+                const auto accumulate = [&](uint16_t color) {
+                    if (color & alpha_mask) {
+                        red += (color >> red_shift) & channel_mask;
+                        green += (color >> green_shift) & channel_mask;
+                        blue += color & blue_mask;
+                        ++count;
+                    }
+                };
+                if (x != 0) accumulate(row[x - 1]);
+                if (x + 1 < description.Width) accumulate(row[x + 1]);
+                if (y != 0) accumulate(*reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(row + x) - locked.Pitch));
+                if (y + 1 < description.Height) accumulate(*reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(row + x) + locked.Pitch));
+                if (count > 1) { red /= count; green /= count; blue /= count; }
+                row[x] = static_cast<uint16_t>((row[x] & alpha_mask) |
+                    (red << red_shift) | (green << green_shift) | blue);
+            }
+        }
+    }
+    surface->UnlockRect();
+    surface->Release();
+}
+
 // sub_486bc0：单段贴图上传。原版走 D3DXCreateTexture + D3DXLoadSurfaceFromMemory，
 // 字节流布局相同（thtx 头 +0x10 起像素数据，行跨度 = w * bpp）。
 void upload_segment(AnmResource* res, uint32_t index)
@@ -366,6 +435,54 @@ void upload_segment(AnmResource* res, uint32_t index)
     const AnmSegment& segment = res->segments[index];
     const AnmHeader* header = segment.header;
     const TextureFormat& format = kFormats[header->format];
+
+    if (header->has_data == 0 && segment.name[0] != '@') {
+        using CreateTextureImage = HRESULT(WINAPI*)(IDirect3DDevice9*, const void*, UINT,
+            UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, DWORD, DWORD, D3DCOLOR,
+            void*, PALETTEENTRY*, IDirect3DTexture9**);
+        using LoadSurface = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*,
+            const RECT*, IDirect3DSurface9*, const PALETTEENTRY*, const RECT*, DWORD, D3DCOLOR);
+        const HMODULE library = GetModuleHandleA("d3dx9_43.dll");
+        const auto create = reinterpret_cast<CreateTextureImage>(GetProcAddress(
+            library, "D3DXCreateTextureFromFileInMemoryEx"));
+        const auto copy = reinterpret_cast<LoadSurface>(GetProcAddress(
+            library, "D3DXLoadSurfaceFromSurface"));
+        size_t size;
+        void* data = file_read(segment.name, &size, true);
+        IDirect3DTexture9* source;
+        create(gfx_device(), data, static_cast<UINT>(size), 0, 0, 0, 0, format.d3d,
+            D3DPOOL_MANAGED, 1, 0xffffffffu, 0, nullptr, nullptr, &source);
+        std::free(data);
+        fill_transparent_rgb(source);
+        D3DSURFACE_DESC description;
+        source->GetLevelDesc(0, &description);
+        UINT width = header->width, height = header->height;
+        const bool low_res = header->low_res_scale != 0 && gfx_render_scale() < 2.0f;
+        if (low_res) {
+            width = static_cast<UINT>(width * gfx_render_scale() * 0.5f);
+            height = static_cast<UINT>(height * gfx_render_scale() * 0.5f);
+        }
+        IDirect3DTexture9* texture = source;
+        if (description.Width != header->width || description.Height != header->height || low_res) {
+            gfx_device()->CreateTexture(width, height, 0, 0, format.d3d,
+                D3DPOOL_MANAGED, &texture, nullptr);
+            IDirect3DSurface9* input;
+            IDirect3DSurface9* output;
+            source->GetSurfaceLevel(0, &input);
+            texture->GetSurfaceLevel(0, &output);
+            const LONG x = static_cast<int16_t>(header->x), y = static_cast<int16_t>(header->y);
+            const RECT source_rect{x, y,
+                std::min<LONG>(description.Width, x + header->width),
+                std::min<LONG>(description.Height, y + header->height)};
+            copy(output, nullptr, nullptr, input, nullptr, &source_rect, low_res ? 0x30004 : 1, 0);
+            input->Release();
+            output->Release();
+            source->Release();
+        }
+        fill_transparent_rgb(texture);
+        res->segment_textures[index] = texture;
+        return;
+    }
 
     IDirect3DTexture9* texture = nullptr;
     gfx_device()->CreateTexture(header->width, header->height, 1, 0, format.d3d,
@@ -390,6 +507,41 @@ void upload_segment(AnmResource* res, uint32_t index)
     }
     texture->UnlockRect(0);
     res->segment_textures[index] = texture;
+}
+
+void build_segment_sprites(AnmResource* res, uint32_t index)
+{
+    const AnmSegment& segment = res->segments[index];
+    D3DSURFACE_DESC description;
+    static_cast<IDirect3DTexture9*>(res->segment_textures[index])->GetLevelDesc(0, &description);
+    uint32_t first = 0;
+    for (uint32_t i = 0; i < index; ++i)
+        first += res->segments[i].header->sprites;
+    const float texture_width = static_cast<float>(description.Width);
+    const float texture_height = static_cast<float>(description.Height);
+    const float scale_x = texture_width / segment.header->width;
+    const float scale_y = texture_height / segment.header->height;
+    for (uint32_t i = 0; i < segment.header->sprites; ++i) {
+        const AnmSpriteDef& def = *segment.sprite(i);
+        AnmSpriteEntry& sprite = res->sprites[first + i];
+        sprite.resource_index = res->index;
+        sprite.segment_index = index;
+        sprite.texture_key = (res->index << 8) | index;
+        sprite.x0 = def.x * scale_x;
+        sprite.y0 = def.y * scale_y;
+        sprite.x1 = (def.x + def.w) * scale_x;
+        sprite.y1 = (def.y + def.h) * scale_y;
+        sprite.texture_height = texture_height;
+        sprite.texture_width = texture_width;
+        sprite.u0 = sprite.x0 / texture_width;
+        sprite.v0 = sprite.y0 / texture_height;
+        sprite.u1 = sprite.x1 / texture_width;
+        sprite.v1 = sprite.y1 / texture_height;
+        sprite.width = (sprite.x1 - sprite.x0) / scale_x;
+        sprite.height = (sprite.y1 - sprite.y0) / scale_y;
+        sprite.texture_scale_x = scale_x;
+        sprite.texture_scale_y = scale_y;
+    }
 }
 
 // 指令流表和 sprite 表是两张独立的表。op300 可以引用任意段里的 sprite，
@@ -520,6 +672,7 @@ void anm_load_file(AnmResource* res, const char* name)
     res->script_count = scripts;
 
     res->segment_textures = static_cast<void**>(calloc(res->segment_count, sizeof(void*)));
+    res->sprites = static_cast<AnmSpriteEntry*>(malloc(sprites * sizeof(AnmSpriteEntry)));
     res->scripts = static_cast<AnmScriptEntry*>(calloc(scripts, sizeof(AnmScriptEntry)));
     build_scripts(res);
 
@@ -550,9 +703,11 @@ void anm_upload_step(AnmManager* manager, AnmResource* res)
     for (uint32_t i = 0; i < res->segment_count; ++i)
     {
         // '@'是原格式声明的空白动态贴图；text59的暂停底图使用其中segment1。
-        if (res->segment_textures[i] == nullptr &&
-            (res->segments[i].thtx != nullptr || res->segments[i].name[0] == '@'))
+        if (res->segment_textures[i] == nullptr)
+        {
             upload_segment(res, i);
+            build_segment_sprites(res, i);
+        }
     }
     res->upload_state = 0;
 }
@@ -567,34 +722,8 @@ void anm_load_image(AnmResource* res, uint32_t segment_index, const void* data, 
     IDirect3DSurface9* surface;
     texture->GetSurfaceLevel(0, &surface);
     load(surface, nullptr, nullptr, data, static_cast<UINT>(size), nullptr, 1, 0, nullptr);
-    D3DSURFACE_DESC description;
-    surface->GetDesc(&description);
-    D3DLOCKED_RECT locked;
-    surface->LockRect(&locked, nullptr, 0);
-    // Help的动态segment是A8R8G8B8；4858e0只从四邻有alpha的像素取RGB，保留alpha0。
-    for (UINT y = 0; y < description.Height; ++y) {
-        auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch);
-        for (UINT x = 0; x < description.Width; ++x) {
-            if (row[x] >> 24) continue;
-            uint32_t red = 0, green = 0, blue = 0, count = 0;
-            const auto accumulate = [&](uint32_t color) {
-                if (color >> 24) {
-                    red += (color >> 16) & 255;
-                    green += (color >> 8) & 255;
-                    blue += color & 255;
-                    ++count;
-                }
-            };
-            if (x != 0) accumulate(row[x - 1]);
-            if (x + 1 < description.Width) accumulate(row[x + 1]);
-            if (y != 0) accumulate(*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(row + x) - locked.Pitch));
-            if (y + 1 < description.Height) accumulate(*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(row + x) + locked.Pitch));
-            if (count > 1) { red /= count; green /= count; blue /= count; }
-            row[x] = (red << 16) | (green << 8) | blue;
-        }
-    }
-    surface->UnlockRect();
     surface->Release();
+    fill_transparent_rgb(texture);
 }
 
 // sub_488350：把 VM 插入绘制队列（尾插），返回句柄。
@@ -1336,64 +1465,51 @@ uint32_t* anm_vm_var_ptr(AnmVm* vm, uint32_t* id, uint8_t mask)
     }
 }
 
-// sub_477b00：设置 sprite（op 300）。按 sprite id 在资源脚本表里找表项，
+// sub_477b00：设置 sprite（op 300）。直接读取资源的预整理 sprite 表，
 // 把 UV/尺寸写进 VM。注意它不切换当前指令流（流由 VM 自己的脚本决定）。
 // 原版参数 <0 时改用文字系统的字模 ANM（ascii.anm）取 sprite 0x120。
 void anm_set_sprite(AnmVm* vm, AnmResource* res, int sprite)
 {
-    if (res == nullptr)
+    if (res == nullptr || res->file_data == nullptr)
         return;
-    for (uint32_t segment_index = 0; segment_index < res->segment_count; ++segment_index)
-    {
-        const AnmSegment& segment = res->segments[segment_index];
-        for (uint32_t i = 0; i < segment.header->sprites; ++i)
-        {
-            const AnmSpriteDef& def = *segment.sprite(i);
-            if (def.id != static_cast<uint32_t>(sprite))
-                continue;
-            vm->uv[0] = def.x / segment.header->width;
-            vm->uv[1] = def.y / segment.header->height;
-            vm->uv[2] = (def.x + def.w) / segment.header->width;
-            vm->uv[3] = (def.y + def.h) / segment.header->height;
-            vm->sprite_w = def.w;
-            vm->sprite_h = def.h;
-            vm->texture = res->segment_textures[segment_index];
-            vm->sprite_index = sprite;
-            vm->sprite_id = static_cast<uint16_t>(sprite);
-            vm->flags2 |= 1u;
-            return;
-        }
-    }
+    const AnmSpriteEntry& entry = res->sprites[sprite];
+    vm->uv[0] = entry.u0;
+    vm->uv[1] = entry.v0;
+    vm->uv[2] = entry.u1;
+    vm->uv[3] = entry.v1;
+    vm->sprite_w = vm->rot_x = entry.width;
+    vm->sprite_h = vm->rot_y = entry.height;
+    std::memset(vm->matrix_src, 0, sizeof(vm->matrix_src));
+    vm->matrix_src[0] = entry.width * 0.5f;
+    vm->matrix_src[5] = entry.height * 0.5f;
+    vm->matrix_src[10] = vm->matrix_src[15] = 1.0f;
+    std::memcpy(vm->matrix_world, vm->matrix_src, sizeof(vm->matrix_world));
+    vm->texture = res->segment_textures[entry.segment_index];
+    vm->sprite_index = sprite;
+    vm->sprite_id = static_cast<uint16_t>(sprite);
+    vm->flags2 |= 1u;
 }
 
 void anm_copy_game_region(AnmVm* target)
 {
     AnmResource* resource = anm_manager()->resources[target->anm_table_index];
-    for (uint32_t n = 0; n < resource->segment_count; ++n) {
-        const AnmSegment& segment = resource->segments[n];
-        for (uint32_t i = 0; i < segment.header->sprites; ++i) {
-            const AnmSpriteDef& sprite = *segment.sprite(i);
-            if (sprite.id != target->sprite_id) continue;
-            const RECT destination{static_cast<LONG>(sprite.x), static_cast<LONG>(sprite.y),
-                static_cast<LONG>(sprite.x + sprite.w - 1),
-                static_cast<LONG>(sprite.y + sprite.h - 1)};
-            auto* texture = static_cast<IDirect3DTexture9*>(resource->segment_textures[n]);
-            IDirect3DSurface9* surface;
-            texture->GetSurfaceLevel(0, &surface);
-            gfx_copy_game_surface(surface, destination);
-            // 487580：复制颜色后将目标区域alpha全部置为255。
-            D3DLOCKED_RECT locked;
-            surface->LockRect(&locked, &destination, 0);
-            for (LONG y = 0; y < destination.bottom - destination.top; ++y) {
-                auto* row = static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch;
-                for (LONG x = 0; x < destination.right - destination.left; ++x)
-                    row[x * 4 + 3] = 255;
-            }
-            surface->UnlockRect();
-            surface->Release();
-            return;
-        }
+    const AnmSpriteEntry& sprite = resource->sprites[target->sprite_id];
+    const RECT destination{static_cast<LONG>(sprite.x0), static_cast<LONG>(sprite.y0),
+        static_cast<LONG>(sprite.x1 - 1), static_cast<LONG>(sprite.y1 - 1)};
+    auto* texture = static_cast<IDirect3DTexture9*>(resource->segment_textures[sprite.segment_index]);
+    IDirect3DSurface9* surface;
+    texture->GetSurfaceLevel(0, &surface);
+    gfx_copy_game_surface(surface, destination);
+    // 487580: copied pixels become opaque without changing the shared sprite geometry.
+    D3DLOCKED_RECT locked;
+    surface->LockRect(&locked, &destination, 0);
+    for (LONG y = 0; y < destination.bottom - destination.top; ++y) {
+        auto* row = static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch;
+        for (LONG x = 0; x < destination.right - destination.left; ++x)
+            row[x * 4 + 3] = 255;
     }
+    surface->UnlockRect();
+    surface->Release();
 }
 
 // sub_488be0：设置要等待的 label（脚本流里的 type 5 指令）。
@@ -2900,6 +3016,7 @@ void anm_release_resource(int index)
         if (resource->segment_textures[i])
             static_cast<IDirect3DTexture9*>(resource->segment_textures[i])->Release();
     std::free(resource->segment_textures);
+    std::free(resource->sprites);
     std::free(resource->scripts);
     std::free(resource->segments);
     std::free(resource->vms);
