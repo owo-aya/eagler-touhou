@@ -381,6 +381,14 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
     switch (menu->step) {
     case MenuStep::Opening:
         if (menu->timer >= 10) {
+            // 458e40 sequences 2..5 share this result-entry write. Pause and
+            // ReplayEnd use separate sequences; Spell Practice records only
+            // its successful spell result in 444650.
+            if ((menu->reason == IngameMenuReason::GameOver ||
+                 menu->reason == IngameMenuReason::PracticeClear) &&
+                session().mode == GameMode::Practice && replay_mode() != ReplayMode::Playback)
+                score_record_practice(session().player,
+                    static_cast<int>(session().difficulty), session().stage, g_status.score, false);
             // 00458e40 sequence 2: ranking is entered after the opening's ten
             // frames. Pause and practice results never insert this table.
             if (menu->reason == IngameMenuReason::GameOver &&

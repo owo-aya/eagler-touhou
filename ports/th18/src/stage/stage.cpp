@@ -550,7 +550,9 @@ void stage_finish() {
             if (spell_practice)
                 score_record_spell_practice(session().player, g_status.spell_id, g_status.score);
             else
-                score_record_practice(session().player, difficulty, stage, g_status.score, true);
+                // 444650 marks the clear now; 458e40 records the best score
+                // after the result menu's opening, for both clear and failure.
+                score_data().character[session().player][0x12ef4 + (difficulty * 9 + stage) * 8] = 1;
             laser::open_practice_clear();
         }
         return;
