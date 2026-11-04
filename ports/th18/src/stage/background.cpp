@@ -830,14 +830,20 @@ ThreadStatus update_fade(void*) {
 }
 
 ThreadStatus draw_fade(void*) {
-    // 4758b0 -> 4754e0: the stage transition's original black screen object.
+    // 4758b0 -> 4754e0 keeps the camera/target left by the STD passes.
+    // Camera3's +104/+108 raster origin is zero, distinct from its shake;
+    // map the native RHW rectangle through the inherited camera's crop.
     struct Vertex { float x, y, z, rhw; uint32_t color; };
     const uint32_t color = static_cast<uint32_t>(g_fade_alpha) << 24;
-    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
-    const Vertex vertices[] = {{0,0,0,1,color},{width,0,0,1,color},
-                               {0,height,0,1,color},{width,height,0,1,color}};
+    const GfxAnmCamera& camera = gfx_anm_camera();
+    const float x = camera.scene_x;
+    const float y = camera.scene_y;
+    const float width = 640*gfx_render_scale()*camera.scene_scale;
+    const float height = 480*gfx_render_scale()*camera.scene_scale;
+    const Vertex vertices[] = {{x,y,0,1,color},{x+width,y,0,1,color},
+                               {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
     IDirect3DDevice9* device = gfx_device();
-    gfx_select_camera(0);
+    anm_end_batch();
     AnmVm blend{};
     anm_apply_blend(&blend);
     device->SetTexture(0, nullptr);
@@ -850,7 +856,6 @@ ThreadStatus draw_fade(void*) {
     device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
-    gfx_select_camera(2);
     return THREAD_CONTINUE;
 }
 }
@@ -901,7 +906,8 @@ void stage_background_begin_transition() {
     thread_set_priority(g_fade_logic, 0x14);
     thread_enqueue_logic(g_fade_logic);
     g_fade_render = thread_create(draw_fade);
-    thread_set_priority(g_fade_render, 0x10);
+    // 444069 pushes decimal 10, before the existing B0x0a screen-camera pass.
+    thread_set_priority(g_fade_render, 0x0a);
     thread_enqueue_render(g_fade_render);
 }
 
