@@ -45,6 +45,7 @@ struct Background {
     BackgroundOverlay overlays[8];
     int cursor = 0;
     int time = 0;
+    float script_time = 0;
     Vec3 eye{0.0f, 0.0f, -600.0f};
     Vec3 look{0.0f, 300.0f, 600.0f};
     Vec3 up{0.0f, 1.0f, 0.0f};
@@ -59,13 +60,22 @@ struct Background {
     float fov_interp[12]{};
     // 0041b7a0 / 0041efa0: start, end, B, G, R, A.
     float fog[6]{};
+    uint32_t fog_color = 0;
+    uint32_t fog_source_color = 0;
+    uint32_t fog_target_color = 0;
+    uint32_t fog_accumulation_color = 0;
     float fog_source[6]{};
     float fog_target[6]{};
     int fog_duration = 0;
     int fog_time = 0;
+    float fog_fraction = 0;
+    float fog_accumulation[6]{};
     int fog_mode = 0;
     int motion = 0;
     int motion_time = 0;
+    float motion_fraction = 0;
+    int motion_end_time = 0;
+    float motion_end_fraction = 0;
     D3DMATRIX view{};
     D3DMATRIX projection{};
     Vec3 right{};
@@ -111,11 +121,25 @@ void evaluate_vector(float* block, Vec3& output) {
 }
 
 void start_fog(Background& bg, const uint32_t color, float start, float end) {
+    bg.fog_color = color;
     bg.fog[0] = start;
     bg.fog[1] = end;
     for (int i = 0; i < 4; ++i)
         bg.fog[i + 2] = static_cast<float>((color >> (i * 8)) & 255);
 }
+
+// 405990: fractional time drives interpolation; integer time gates events.
+void advance_clock(int& frame, float& time) {
+    if (stage::g_speed_scale > .99f && stage::g_speed_scale < 1.01f) {
+        ++frame;
+        time += 1.0f;
+    } else {
+        time += stage::g_speed_scale;
+        frame = static_cast<int>(time);
+    }
+}
+
+void update_motion(Background& bg);
 
 void run_script(Background& bg) {
     bool advance = true;
@@ -132,6 +156,7 @@ void run_script(Background& bg) {
         case 1:
             bg.cursor = i[0];
             bg.time = i[1];
+            bg.script_time = static_cast<float>(i[1]);
             continue;
         case 2:
             // 41d260: only direct camera moves publish a displacement; the
@@ -147,6 +172,8 @@ void run_script(Background& bg) {
         case 8: start_fog(bg, static_cast<uint32_t>(i[0]), f[1], f[2]); break;
         case 9:
             std::memcpy(bg.fog_source, bg.fog, sizeof(bg.fog));
+            bg.fog_source_color = bg.fog_color;
+            bg.fog_target_color = static_cast<uint32_t>(i[2]);
             bg.fog_target[0] = f[3];
             bg.fog_target[1] = f[4];
             for (int channel = 0; channel < 4; ++channel)
@@ -154,11 +181,18 @@ void run_script(Background& bg) {
             bg.fog_duration = i[0];
             bg.fog_mode = i[1];
             bg.fog_time = 0;
+            bg.fog_fraction = 0;
             break;
         case 12:
-            bg.motion = i[0];
-            bg.motion_time = i[0] == 2 ? 512 : 0;
-            if (i[0] == 0) bg.eye_offset = {};
+            bg.motion = static_cast<uint8_t>(i[0]);
+            if (bg.motion == 6) {
+                bg.motion_end_time = 0;
+                bg.motion_end_fraction = 0;
+            } else {
+                bg.motion_time = bg.motion == 2 ? 512 : 0;
+                bg.motion_fraction = static_cast<float>(bg.motion_time);
+            }
+            if (bg.motion == 0) bg.eye_offset = {};
             break;
         // 41d930 writes the app's scene clear color, not the STD fog color.
         case 13: gfx_set_clear_color(static_cast<uint32_t>(i[0])); break;
@@ -200,48 +234,155 @@ void run_script(Background& bg) {
         bg.cursor += instruction->size;
     }
 finished:
-    if (advance) ++bg.time;
+    if (advance) advance_clock(bg.time, bg.script_time);
     evaluate_vector(bg.eye_interp, bg.eye);
     evaluate_vector(bg.look_interp, bg.look);
     evaluate_vector(bg.up_interp, bg.up);
     if (reinterpret_cast<int32_t*>(bg.fov_interp)[10] != 0)
         bg.fov = interp_eval1(reinterpret_cast<uint8_t*>(bg.fov_interp));
+    // 41d260 calls 41efa0 only for a nonzero duration: opcode9 duration0
+    // leaves current fog unchanged. Positive durations tick and return their
+    // endpoint on completion; negative durations evaluate without ticking.
     if (bg.fog_duration != 0) {
-        ++bg.fog_time;
-        const float ratio = easing_ratio(bg.fog_mode, static_cast<float>(bg.fog_time), static_cast<float>(bg.fog_duration));
-        for (int channel = 0; channel < 6; ++channel)
-            bg.fog[channel] = bg.fog_source[channel] + (bg.fog_target[channel] - bg.fog_source[channel]) * ratio;
-        if (bg.fog_time >= bg.fog_duration) {
-            std::memcpy(bg.fog, bg.fog_target, sizeof(bg.fog));
-            bg.fog_duration = 0;
+        if (bg.fog_duration > 0) {
+            advance_clock(bg.fog_time, bg.fog_fraction);
+            if (bg.fog_time >= bg.fog_duration) {
+                bg.fog_time = bg.fog_duration;
+                bg.fog_fraction = static_cast<float>(bg.fog_duration);
+                bg.fog_duration = 0;
+            }
         }
+        if (bg.fog_duration == 0) {
+            std::memcpy(bg.fog, bg.fog_mode == 7 || bg.fog_mode == 17 ? bg.fog_source : bg.fog_target,
+                        sizeof(bg.fog));
+        } else if (bg.fog_mode == 7 || bg.fog_mode == 17) {
+            for (int channel = 0; channel < 6; ++channel) {
+                const float source = bg.fog_source[channel];
+                bg.fog_source[channel] += bg.fog_mode == 7 ? bg.fog_target[channel] : bg.fog_accumulation[channel];
+                if (bg.fog_mode == 17) bg.fog_accumulation[channel] = source + bg.fog_target[channel];
+                bg.fog[channel] = bg.fog_source[channel];
+            }
+        } else {
+            const float t = bg.fog_fraction / static_cast<float>(bg.fog_duration);
+            const float ratio = bg.fog_mode == 8 ? t * t * (3.0f - (t + t)) :
+                easing_ratio(bg.fog_mode, bg.fog_fraction, static_cast<float>(bg.fog_duration));
+            for (int channel = 0; channel < 6; ++channel)
+                bg.fog[channel] = bg.fog_mode == 8 ?
+                    bg.fog_source[channel] * ((t - 1.0f) * (t - 1.0f) * ((t + t) + 1.0f)) + bg.fog_target[channel] * ratio :
+                    bg.fog_source[channel] + (bg.fog_target[channel] - bg.fog_source[channel]) * ratio;
+        }
+        uint32_t color = 0;
+        const float t = bg.fog_duration != 0 ? bg.fog_fraction / static_cast<float>(bg.fog_duration) : 0.0f;
+        const float ratio = bg.fog_mode == 8 ? t * t * (3.0f - (t + t)) :
+            easing_ratio(bg.fog_mode, bg.fog_fraction, static_cast<float>(bg.fog_duration));
+        for (int shift = 0; shift < 32; shift += 8) {
+            const int source = (bg.fog_source_color >> shift) & 255;
+            const int target = (bg.fog_target_color >> shift) & 255;
+            int value;
+            if (bg.fog_duration == 0) value = bg.fog_mode == 7 || bg.fog_mode == 17 ? source : target;
+            else if (bg.fog_mode == 7) value = source + target;
+            else if (bg.fog_mode == 17) value = source + ((bg.fog_accumulation_color >> shift) & 255);
+            else if (bg.fog_mode == 8) value = static_cast<int>(source * ((t - 1.0f) * (t - 1.0f) * ((t + t) + 1.0f))) + static_cast<int>(target * ratio);
+            else value = source + static_cast<int>((target - source) * ratio);
+            color |= static_cast<uint32_t>(value & 255) << shift;
+        }
+        if (bg.fog_duration != 0 && (bg.fog_mode == 7 || bg.fog_mode == 17)) {
+            if (bg.fog_mode == 17) {
+                bg.fog_accumulation_color = 0;
+                for (int shift = 0; shift < 32; shift += 8)
+                    bg.fog_accumulation_color |= (((bg.fog_source_color >> shift & 255) +
+                        (bg.fog_target_color >> shift & 255)) & 255) << shift;
+            }
+            bg.fog_source_color = color;
+        }
+        bg.fog_color = color;
     }
+    update_motion(bg);
+}
+
+// 4028f0 shares one counter across both loops and tests its pre-increment
+// value against 0x21 after each adjustment (at most 34 in the first loop).
+float motion_angle(float angle) {
+    int count = 0;
+    while (angle > kTau * 0.5f) {
+        angle -= kTau;
+        if (count++ >= 33) break;
+    }
+    while (angle < -kTau * 0.5f) {
+        angle += kTau;
+        if (count++ >= 33) break;
+    }
+    return angle;
+}
+
+float motion_sine(float angle) {
+    return static_cast<float>(std::sin(static_cast<double>(angle)));
 }
 
 void update_motion(Background& bg) {
-    const float t = static_cast<float>(bg.motion_time);
-    const float angle = static_cast<float>(bg.motion_time & 1023) * kTau / 1024.0f;
+    const float t = bg.motion_fraction;
+    const float angle = motion_angle(static_cast<float>(bg.motion_time % 1024) * kTau / 1024.0f);
+    int limit;
+    int restart = 0;
     switch (bg.motion) {
     case 1: {
-        const float ramp = std::min(t / 512.0f, 1.0f);
-        const float s = std::sin(angle);
+        const float ramp = bg.motion_time < 512 ? t / 512.0f : 1.0f;
+        const float phase = motion_angle(t * kTau / 1024.0f);
+        const float s = motion_sine(phase);
         bg.eye_offset.x = -10.0f * s * ramp;
-        bg.eye_offset.z = -10.0f * std::sin(angle * 2.0f) * ramp;
-        bg.look.x = -s * 0.01f * ramp;
+        bg.eye_offset.z = -10.0f * motion_sine(motion_angle(phase * 2.0f)) * ramp;
+        bg.up.x = -s * 0.01f * ramp;
         bg.look_offset.x = -bg.eye_offset.x * 0.5f;
         bg.look_offset.z = -bg.eye_offset.z * 0.5f;
+        limit = 2048; restart = 1024;
+        break;
+    }
+    case 2: case 4: {
+        const float phase = motion_angle(t * kTau / 3072.0f);
+        bg.up.x = -motion_sine(phase);
+        bg.up.z = static_cast<float>(std::cos(static_cast<double>(phase))) * (bg.motion == 4 ? -1.0f : 1.0f);
+        limit = 3072;
         break;
     }
     case 3:
-        bg.eye_offset = {std::sin(angle) * std::min(t * 80.0f / 1024.0f, 80.0f), 0.0f, 0.0f};
+        bg.eye_offset = {motion_sine(angle) * (bg.motion_time < 1024 ? t * 80.0f / 1024.0f : 80.0f), 0.0f, 0.0f};
         bg.look_offset.x = -bg.eye_offset.x / 10.0f;
+        limit = 2048; restart = 1024;
         break;
     case 5:
-        bg.eye_offset.z = std::sin(angle) * -50.0f * std::min(t / 512.0f, 1.0f);
+        bg.eye_offset.z = motion_sine(angle) * -50.0f * (bg.motion_time < 512 ? t / 512.0f : 1.0f);
+        limit = 2048; restart = 1024;
+        break;
+    case 6:
+        bg.eye_offset = {motion_sine(angle) * (bg.motion_end_time < 512 ? (1.0f - bg.motion_end_fraction / 512.0f) * 80.0f : 0.0f), 0.0f, 0.0f};
+        bg.look_offset.x = -bg.eye_offset.x / 10.0f;
+        advance_clock(bg.motion_end_time, bg.motion_end_fraction);
+        limit = 2048; restart = 1024;
+        break;
+    case 9: {
+        const float phase = t * kTau / 2048.0f - kTau * 0.5f;
+        const float s = motion_sine(phase);
+        bg.eye_offset.x = s * 70.0f;
+        bg.eye_offset.z = motion_sine(motion_angle(phase * 2.0f)) * 200.0f;
+        bg.up.x = -s * 0.1f;
+        limit = 2048;
         break;
     }
-    if (bg.motion != 0 && ++bg.motion_time >= 2048)
-        bg.motion_time = 1024;
+    case 10: case 11: {
+        const float phase = t * kTau / (bg.motion == 10 ? 1024.0f : 512.0f) - kTau * 0.5f;
+        const float s = motion_sine(phase);
+        bg.eye_offset.x = s * (bg.motion == 10 ? -50.0f : -15.0f);
+        bg.up.x = -s * (bg.motion == 10 ? 0.1f : 0.01f);
+        limit = bg.motion == 10 ? 1024 : 512;
+        break;
+    }
+    default: return;
+    }
+    advance_clock(bg.motion_time, bg.motion_fraction);
+    if (bg.motion_time >= limit) {
+        bg.motion_time = restart;
+        bg.motion_fraction = static_cast<float>(restart);
+    }
 }
 
 D3DMATRIX identity() {
@@ -464,7 +605,7 @@ static void update_background(Background& bg) {
             for (BackgroundQuad& quad : object.quads) anm_vm_update(quad.vm);
         run_script(bg);
     }
-    // 41c0a0 publishes the camera before overlay updates and camera motion.
+    // 41c0a0 publishes script motion before overlay updates.
     const Vec3 eye = add(bg.eye, bg.eye_offset);
     const float values[] = {eye.x, eye.y, eye.z,
                             bg.direction.x, bg.direction.y, bg.direction.z};
@@ -472,7 +613,6 @@ static void update_background(Background& bg) {
     g_camera_delta = bg.eye_delta;
     for (BackgroundOverlay& overlay : bg.overlays)
         if (overlay.vm != nullptr) anm_vm_update(overlay.vm);
-    update_motion(bg);
 }
 
 float stage_background_anm_value(int variable) {
@@ -494,6 +634,7 @@ void stage_background_interrupt(int label) {
         if (instruction->type == 16 && *reinterpret_cast<const int32_t*>(instruction + 1) == label) {
             bg.cursor = cursor;
             bg.time = instruction->time;
+            bg.script_time = static_cast<float>(bg.time);
             return;
         }
         cursor += instruction->size;
@@ -528,9 +669,7 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     const D3DVIEWPORT9 viewport{DWORD(32*scale),DWORD(16*scale),DWORD(384*scale),DWORD(448*scale),0,1};
     device->SetViewport(&viewport);
     const D3DMATRIX world = identity();
-    uint32_t fog_color = 0;
-    for (int channel = 0; channel < 4; ++channel)
-        fog_color |= static_cast<uint32_t>(bg.fog[channel + 2]) << (channel * 8);
+    const uint32_t fog_color = bg.fog_color;
     // 41c461 clears the STD viewport with Background+0x390: the current fog
     // color. Fully fogged geometry must meet the same color outside its bounds.
     if (first_layer == 0)
