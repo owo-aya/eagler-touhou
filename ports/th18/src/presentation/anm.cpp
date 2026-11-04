@@ -2559,6 +2559,31 @@ void anm_execute_script(AnmVm* vm)
             vm->script_cursor += length;
             break;
 
+        case 427: // 478580 class 0x2c/0x2d: interpolate scroll velocity, not offset.
+        case 428:
+        {
+            // Resolve the target before the duration, as in the native dispatch.
+            const float target = float_argument(vm, payload, mask, 2);
+            int32_t duration = *reinterpret_cast<const int32_t*>(payload);
+            if (mask & 1) duration = anm_vm_get_var(vm, duration);
+            uint8_t* base = reinterpret_cast<uint8_t*>(vm) +
+                            (instr->type == 427 ? 0x34c : 0x37c);
+            auto* f = reinterpret_cast<float*>(base);
+            auto* i = reinterpret_cast<int32_t*>(base);
+            i[10] = duration; // 41f600
+            f[2] = f[3] = 0; // 429a70 / 429a60: Hermite tangents
+            i[11] = *reinterpret_cast<const int32_t*>(payload + 4); // raw mode
+            f[0] = instr->type == 427 ? vm->uv_velocity_u : vm->uv_velocity_v;
+            f[1] = target;
+            // 41f5d0 resets the clock, preserving current value and timer flags.
+            if (!(i[9] & 1)) { i[8] = 0; i[9] |= 1; }
+            i[5] = -1;
+            i[6] = 0;
+            f[7] = 0;
+            vm->script_cursor += length;
+            break;
+        }
+
         case 431: // flags3 bit0x400
             vm->flags3 = (vm->flags3 & ~0x400u) |
                          ((static_cast<uint32_t>(payload[0]) << 10) & 0x400u);
@@ -2943,6 +2968,13 @@ static void update_vm_self(AnmVm* vm)
         color_interp_apply(raw + 0xe8, &vm->color);
     if (*reinterpret_cast<int32_t*>(raw + 0x314) != 0)
         color_interp_apply(raw + 0x2c4, &vm->color_alt);
+    // 47c750 updates velocities after 47bce0 has integrated this frame's UVs.
+    // A zero duration leaves the old speed intact; negative durations keep
+    // evaluating without advancing the clock, like native 41f640.
+    if (*reinterpret_cast<int32_t*>(raw + 0x374) != 0)
+        vm->uv_velocity_u = interp_eval1(raw + 0x34c);
+    if (*reinterpret_cast<int32_t*>(raw + 0x3a4) != 0)
+        vm->uv_velocity_v = interp_eval1(raw + 0x37c);
     const float cos_z = std::cos(vm->rot_z);
     const float sin_z = std::sin(vm->rot_z);
     const float sx = vm->scale_x;
