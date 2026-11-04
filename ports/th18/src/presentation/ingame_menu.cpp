@@ -183,8 +183,6 @@ void show_main(IngameMenu* menu) {
 }
 
 void begin_close(IngameMenu* menu, IngameMenuAction action) {
-    if (menu->root != nullptr) anm_set_label(menu->root, 1);
-    if (menu->background != nullptr) anm_set_label(menu->background, 1);
     menu->closing_action = action;
     set_step(menu, MenuStep::Closing);
 }
@@ -193,6 +191,20 @@ void begin_confirmation(IngameMenu* menu, bool save) {
     menu->confirming_save = save;
     menu->confirmation = 1;
     set_step(menu, MenuStep::Confirm);
+}
+
+void begin_restart(IngameMenu* menu) {
+    if (menu->reason == IngameMenuReason::Pause && replay_mode() == ReplayMode::Record) {
+        begin_confirmation(menu, false);
+    } else {
+        // Direct retry removes the captured background immediately; the menu
+        // root remains until sequence 18 finishes twelve frames later.
+        if (menu->background != nullptr) {
+            anm_vm_free(menu->background);
+            menu->background = nullptr;
+        }
+        begin_close(menu, IngameMenuAction::RestartRun);
+    }
 }
 
 void begin_ranking(IngameMenu* menu) {
@@ -339,8 +351,12 @@ void ingame_menu_open(IngameMenu* menu, IngameMenuReason reason,
     menu->enabled[4] = reason == IngameMenuReason::Pause ?
         replay_mode() != ReplayMode::Playback :
         reason == IngameMenuReason::GameOver && session().mode == GameMode::Full;
-    menu->selection = reason == IngameMenuReason::PracticeClear ? 6 :
-        reason == IngameMenuReason::ReplayEnd ? 1 : menu->enabled[0] ? 0 : 1;
+    // 459b70: a clear (3f0 bit 2) selects 0 and skips disabled 0 to 1.
+    // A failed practice instead explicitly selects 6; Full keeps Continue/Title.
+    menu->selection = reason == IngameMenuReason::PracticeClear ||
+        reason == IngameMenuReason::ReplayEnd ? 1 :
+        reason == IngameMenuReason::GameOver && session().mode != GameMode::Full ? 6 :
+        menu->enabled[0] ? 0 : 1;
     if (reason == IngameMenuReason::Pause || reason == IngameMenuReason::ReplayEnd) {
         menu->root = create_vm(menu->front,
             reason == IngameMenuReason::ReplayEnd ? 0x96 :
@@ -382,23 +398,26 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
         break;
     case MenuStep::Main: {
         const uint32_t movement = input.pressed | input.repeat;
-        int direction = 0;
-        if (movement & ACTION_UP) direction = -1;
-        if (movement & ACTION_DOWN) direction = 1;
-        if (direction != 0) {
-            do { menu->selection = (menu->selection + direction + 7) % 7; }
+        const int old_selection = menu->selection;
+        if (movement & ACTION_UP) {
+            do { menu->selection = (menu->selection + 6) % 7; }
             while (!menu->enabled[menu->selection]);
+        }
+        if (movement & ACTION_DOWN) {
+            do { menu->selection = (menu->selection + 1) % 7; }
+            while (!menu->enabled[menu->selection]);
+        }
+        if (old_selection != menu->selection) {
             anm_set_label(menu->root, menu->selection + 7);
             sound_play_se(10);
         }
-        if ((input.pressed & ACTION_MENU_CANCEL) && menu->reason == IngameMenuReason::Pause) {
-            sound_play_se(7);
-            begin_close(menu, IngameMenuAction::Resume);
-        } else if (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) {
+        if (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) {
             sound_play_se(7);
             choice_label(menu, menu->selection, 6);
             switch (menu->selection) {
             case 0:
+                if (menu->root != nullptr) anm_set_label(menu->root, 1);
+                if (menu->background != nullptr) anm_set_label(menu->background, 1);
                 begin_close(menu, menu->reason == IngameMenuReason::Pause ?
                             IngameMenuAction::Resume : IngameMenuAction::Continue);
                 break;
@@ -417,11 +436,40 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
                 set_step(menu, MenuStep::PageOpening);
                 break;
             case 6:
-                if (menu->reason == IngameMenuReason::Pause && replay_mode() == ReplayMode::Record)
-                    begin_confirmation(menu, false);
-                else begin_close(menu, IngameMenuAction::RestartRun);
+                sound_play_se(7); // Native choice dispatch also enters the retry shortcut.
+                begin_restart(menu);
                 break;
             }
+            if (menu->selection == 6) break;
+        }
+        // R/End (bit 21) shares choice 6's retry path. The native bit-16
+        // shortcut selects Title; ReplayEnd ignores retry and Escape.
+        if (menu->reason != IngameMenuReason::ReplayEnd) {
+            if (input.pressed & 0x200000u) {
+                sound_play_se(7);
+                menu->selection = 6;
+                choice_label(menu, 6, 6);
+                begin_restart(menu);
+                break;
+            }
+            if (input.pressed & ACTION_MENU_CANCEL) {
+                // Escape selects 0 directly, rather than navigating past its
+                // disabled entry. Only Pause and GameOver assign an action.
+                menu->selection = 0;
+                if (menu->root != nullptr) anm_set_label(menu->root, 1);
+                if (menu->background != nullptr) anm_set_label(menu->background, 1);
+                begin_close(menu, menu->reason == IngameMenuReason::Pause ?
+                    IngameMenuAction::Resume : menu->reason == IngameMenuReason::GameOver ?
+                    IngameMenuAction::Continue : IngameMenuAction::None);
+                break;
+            }
+        }
+        if (input.pressed & 0x10000u) {
+            sound_play_se(7);
+            AnmVm* choice = anm_find_child(menu->root, 0x78);
+            if (choice != nullptr) anm_set_label(choice, 6);
+            menu->selection = 1;
+            begin_close(menu, IngameMenuAction::ReturnTitle);
         }
         break;
     }
@@ -429,8 +477,10 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
         if (menu->timer == 20) anm_set_label(menu->root, 14);
         if (menu->timer == 30) anm_set_label(menu->root, menu->confirmation + 15);
         if (menu->timer >= 30) {
-            if ((input.pressed | input.repeat) & (ACTION_UP | ACTION_DOWN)) {
-                menu->confirmation ^= 1;
+            const int old_confirmation = menu->confirmation;
+            if ((input.pressed | input.repeat) & ACTION_UP) menu->confirmation ^= 1;
+            if ((input.pressed | input.repeat) & ACTION_DOWN) menu->confirmation ^= 1;
+            if (old_confirmation != menu->confirmation) {
                 anm_set_label(menu->root, menu->confirmation + 15);
                 sound_play_se(10);
             }
@@ -441,27 +491,34 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
                 sound_play_se(menu->confirmed ? 7 : 9);
                 set_step(menu, menu->confirmed && menu->confirming_save ?
                          MenuStep::SaveOpening : MenuStep::ConfirmClosing);
-            } else if (input.pressed & ACTION_MENU_CANCEL) {
-                sound_play_se(7);
-                begin_close(menu, IngameMenuAction::Resume);
-            } else if (input.pressed & ACTION_BOMB) {
+            }
+            if (input.pressed & (ACTION_BOMB | ACTION_MENU_CANCEL)) {
                 sound_play_se(9);
                 if (menu->confirmation == 0) {
                     menu->confirmation = 1;
                     anm_set_label(menu->root, 16);
                 } else {
+                    AnmVm* choice = anm_find_child(menu->root, 0x93);
+                    if (choice != nullptr) anm_set_label(choice, 6);
                     menu->confirmed = false;
                     set_step(menu, MenuStep::ConfirmClosing);
+                }
+                if (input.pressed & ACTION_MENU_CANCEL) {
+                    menu->selection = 0;
+                    if (menu->root != nullptr) anm_set_label(menu->root, 1);
+                    if (menu->background != nullptr) anm_set_label(menu->background, 1);
+                    begin_close(menu, IngameMenuAction::Resume);
                 }
             }
         }
         break;
     case MenuStep::ConfirmClosing:
         if (menu->timer >= 20) {
-            if (menu->confirmed)
+            if (menu->confirmed) {
+                if (menu->root != nullptr) anm_set_label(menu->root, 1);
                 begin_close(menu, menu->selection == 6 ? IngameMenuAction::RestartRun :
                             IngameMenuAction::ReturnTitle);
-            else show_main(menu);
+            } else show_main(menu);
         }
         break;
     case MenuStep::SaveOpening:

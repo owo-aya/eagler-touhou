@@ -17,6 +17,9 @@ static const KeyMap kFixedKeys[] = {
     {VK_LEFT, ACTION_LEFT},
     {VK_RIGHT, ACTION_RIGHT},
     {VK_RETURN, ACTION_MENU_OK},
+    // 401c50: R and End both produce the menu retry bit.
+    {'R', 0x200000u},
+    {VK_END, 0x200000u},
 };
 
 uint32_t input_sample_device() {
