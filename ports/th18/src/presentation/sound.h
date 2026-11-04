@@ -59,9 +59,10 @@ int bgm_current_track();
 double bgm_position();
 void bgm_play_at(int track, double seconds);
 // sub_454720 / kind 5：seconds 已由 MSG 按速度换算；原版先截断秒数再乘 60。
-// 事件触发时调一次，由 sound_update 每逻辑帧推进；结束仅停止，保留缓冲。
+// 事件触发时调一次，由 sound_update 每逻辑帧推进（BGM 暂停也继续计时）；结束仅停止，保留缓冲。
 void bgm_fade(float seconds);
-// BGM 音量：0..100（原版 CSound+0x5730，初始 100）。内部转成 DirectSound 的百分之一分贝。
+// BGM 音量：0..100（原版 CSound+0x5730，初始 100）。平方曲线转 DirectSound 百分之一分贝。
+// 实时变更立即应用正常音量；下一逻辑帧仍按现有淡出计时更新。
 void bgm_set_volume(int volume);
 // sub_476d20：预载路径只在 cfg[0x45] != 0 时播放；流式路径不查此模式。
 // 配置调用方传 !(cfg[0x50] & 0x10) || cfg[0x45] != 0；影响下一次 bgm_play。

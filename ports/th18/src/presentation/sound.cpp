@@ -7,8 +7,8 @@
 #define DIRECTSOUND_VERSION 0x0800
 #include <dsound.h>
 
-#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "platform/gfx.h"
@@ -310,15 +310,13 @@ void open_dat() {
                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 }
 
-// 把 DirectSound 音量单位（百分之一分贝）从 0..100 的百分比算出来。
-LONG volume_db(int volume) {
-    if (volume <= 0) {
-        return DSBVOLUME_MIN;
-    }
-    if (volume >= 100) {
-        return DSBVOLUME_MAX;
-    }
-    return static_cast<LONG>(2000.0 * std::log10(volume / 100.0));
+// sub_48a5a0：配置百分比与过程衰减分别参与计算；正常播放传 0。
+// 原版逐步使用单精度，乘积向零截断之后才减 5000；只有配置恰为 0 特判。
+LONG volume_db(int attenuation) {
+    if (g_bgm.volume == 0) return DSBVOLUME_MIN;
+    const float amount = 1.0f - static_cast<float>(g_bgm.volume) / 100.0f;
+    const float scale = 1.0f - amount * amount;
+    return static_cast<LONG>(scale * static_cast<float>(attenuation + 5000)) - 5000;
 }
 
 // sub_4546a0 / sub_4895a0: 建整曲缓冲并开始播放。
@@ -355,7 +353,7 @@ void start_track(int track, double seconds) {
     g_bgm.buffer->Unlock(dst, dst_bytes, nullptr, 0);
     std::free(pcm);
 
-    g_bgm.buffer->SetVolume(volume_db(g_bgm.volume));
+    g_bgm.buffer->SetVolume(volume_db(0));
     // 48af10：按采样帧截断到字节位置，再减一个block；新曲seconds=0归零。
     int position = static_cast<int>(entry.wave_format.samples_per_sec * seconds) *
                    entry.wave_format.block_align - entry.wave_format.block_align;
@@ -468,18 +466,14 @@ void sound_stop_se(int id) {
 
 void sound_update() {
     // sub_453460：先消费 kind 5，再在同一逻辑帧递减，SE 开关不影响 BGM。
-    if (g_bgm.fading && InterlockedCompareExchange(&g_bgm.paused, 0, 0) == 0) {
+    if (g_bgm.fading) {
         --g_bgm.fade_remaining;
         if (g_bgm.fade_remaining < 1) {
             g_bgm.fading = false;
             g_bgm.buffer->Stop();
         } else {
             const int step = g_bgm.fade_remaining * 5000 / g_bgm.fade_total - 5000;
-            // sub_48a5a0：淡出阶段使用原版平方音量曲线。
-            const float amount = 1.0f - g_bgm.volume / 100.0f;
-            const LONG volume = g_bgm.volume == 0 ? DSBVOLUME_MIN :
-                static_cast<LONG>((1.0f - amount * amount) * (step + 5000)) - 5000;
-            g_bgm.buffer->SetVolume(volume);
+            g_bgm.buffer->SetVolume(volume_db(step));
         }
     }
     if (!g_se_enabled) return;
@@ -605,9 +599,10 @@ void bgm_fade(float seconds) {
 
 // CSound+0x5730 音量。
 void bgm_set_volume(int volume) {
-    g_bgm.volume = volume < 0 ? 0 : (volume > 100 ? 100 : volume);
+    g_bgm.volume = volume;
     if (g_bgm.buffer != nullptr) {
-        g_bgm.buffer->SetVolume(volume_db(g_bgm.volume));
+        // 476d20 kind 8：立即恢复正常音量，不清除正在进行的淡出计时。
+        g_bgm.buffer->SetVolume(volume_db(0));
     }
 }
 
