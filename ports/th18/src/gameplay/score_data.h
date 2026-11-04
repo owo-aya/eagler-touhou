@@ -29,6 +29,8 @@ int score_insert_ranking(int player, int difficulty, uint32_t score_div10,
 void score_record_clear(int player, int difficulty, bool continued);
 void score_record_practice(int player, int difficulty, int stage,
                            uint32_t score_div10, bool cleared);
+// 443dc0: accumulated QPC seconds * 100, truncated at each settlement.
+// CR +0x64c8 is per-character; ST +0x48 is the total (CR[4] is not updated).
 void score_add_play_time(int player, uint64_t centiseconds);
 
 // FUN_0042a320 starts one spell attempt, FUN_0042a780 counts a capture. Both

@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <windows.h>
 
 #include "core/app.h"
 #include "storage/storage.h"
@@ -339,6 +340,28 @@ static Thread* g_clear_fade_logic;
 static Thread* g_clear_fade_render;
 static float g_clear_fade_time;
 static uint32_t g_clear_fade_alpha;
+static LARGE_INTEGER g_play_time_frequency;
+static LARGE_INTEGER g_play_time_origin;
+static double g_play_time_started; // Original GameStatus +0x120 (004ccde0).
+
+static double play_time_seconds() {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return double(now.QuadPart - g_play_time_origin.QuadPart) /
+        double(g_play_time_frequency.QuadPart);
+}
+
+// 443dc0: only the live session's explicit settlement sites count time.
+// Menu time is excluded by replacing the start clock when play resumes.
+static void record_play_time() {
+    if (g_stage_session->param != 0 || app_context()->next_state == uint32_t(-1) ||
+        app_context()->next_state == 3)
+        return;
+    const double elapsed = play_time_seconds() - g_play_time_started;
+    if (elapsed >= 0.0)
+        score_add_play_time(session().player, static_cast<uint64_t>(elapsed * 100.0));
+    g_play_time_started = play_time_seconds();
+}
 
 struct ScreenShake {
     ScreenShake* next;
@@ -488,6 +511,10 @@ bool stage_session_can_pause() {
     return (g_stage_session->task_logic->flags&2)!=0 && (g_stage_session->flags&0x10000)==0 && g_stage_session->event_timer>29;
 }
 void stage_session_set_paused(bool paused) {
+    // 458680 / 458a30 / 458bd0 settle before opening Pause or either result.
+    // 45a0c1 / 45a157 reset after the closing sequence on Resume/Continue.
+    if (paused) record_play_time();
+    else if (g_stage_session->param == 0) g_play_time_started = play_time_seconds();
     if(paused)g_stage_session->flags|=0x10;else g_stage_session->flags&=~0x10u;
     if(stage::active_shop)shop_set_paused(stage::active_shop,paused);
 }
@@ -573,6 +600,7 @@ void stage_finish() {
         app_context()->next_state=4;
         return;
     }
+    record_play_time(); // 4448ec / 444cc4: final normal/Extra clear only.
     s->flags |= 0x4000;
     s->retry_counter = 0;
     if (playback) return;
@@ -732,6 +760,8 @@ static ThreadStatus battle_input_dispatch(void*) {
     return THREAD_CONTINUE;
 }
 void stage_dispatchers_init() {
+    QueryPerformanceFrequency(&g_play_time_frequency);
+    QueryPerformanceCounter(&g_play_time_origin);
     g_session_dispatcher=thread_create(session_dispatch);thread_set_priority(g_session_dispatcher,0x10);thread_enqueue_logic(g_session_dispatcher);
     g_input_dispatcher=thread_create(battle_input_dispatch);thread_set_priority(g_input_dispatcher,0x11);thread_enqueue_logic(g_input_dispatcher);
 }
@@ -815,6 +845,9 @@ void stage_session_load(StageSession* s) {
     // than constructing new options before the 462d20 card boundary.
     player_refresh_power_options();
     g_stage_transfer=false;g_stage_loaded=true;s->flags&=~4u;
+    // 44327e: every successful live load, including cross-stage/retry, starts
+    // a fresh interval. 4432c0 saves accumulated time without settling it.
+    if (s->param == 0) g_play_time_started = play_time_seconds();
 }
 void stage_session_start(StageSession* s) {
     // 444198 / 4443fa: clear the transfer flag before Player/card callbacks
