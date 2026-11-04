@@ -64,7 +64,7 @@ Extra* extras(Laser& l) {
     return l.curve.extras;
 }
 int transform_se(const Laser& l){return l.kind==Type::Line?l.line.transform_se:l.kind==Type::Infinite?l.infinite.transform_se:l.curve.transform_se;}
-void transform_sound(const Laser& l){const int se=transform_se(l);if(se>=0)sound_play_se_at(se,l.x);}
+void transform_sound(const Laser& l){const int se=transform_se(l);if(se>=0)sound_play_se(se);}
 void fire_extra(Laser& l,const Extra& x,const Extra& next);
 
 void line_extras(Laser& l) {
@@ -121,7 +121,7 @@ void line_extras(Laser& l) {
                 else {l.speed+=x.f[0]*stage::g_speed_scale;l.vx+=l.accel_x*stage::g_speed_scale;l.vy+=l.accel_y*stage::g_speed_scale;if(l.vx!=0||l.vy!=0)l.angle=std::atan2(l.vy,l.vx);time+=stage::g_speed_scale;}
             } else if(flag==0x10 && x.i[2]==0) {
                 if(time<x.i[0]) {const float v=l.speed*(1-time/x.i[0]);l.vx=std::cos(l.angle)*v;l.vy=std::sin(l.angle)*v;time+=stage::g_speed_scale;}
-                else {l.angle=wrap(l.angle+l.turn_angle);l.speed=l.turn_speed;l.vx=std::cos(l.angle)*l.speed;l.vy=std::sin(l.angle)*l.speed;time=0;end=++l.turn_count>=x.i[1];transform_sound(l);}
+                else {transform_sound(l);l.angle=wrap(l.angle+l.turn_angle);l.speed=l.turn_speed;l.vx=std::cos(l.angle)*l.speed;l.vy=std::sin(l.angle)*l.speed;time=0;end=++l.turn_count>=x.i[1];}
             } else if(flag==0x40) {
                 const float c=std::cos(l.angle),s=std::sin(l.angle),tx=l.x+c*l.length,ty=l.y+s*l.length;
                 const bool edges[]={ty<0 && (x.i[1]&1),ty>448 && (x.i[1]&2),tx<-192 && (x.i[1]&4),tx>192 && (x.i[1]&8)};
@@ -131,9 +131,8 @@ void line_extras(Laser& l) {
                     else{const float xx=edge==2?-192.0f:192.0f;a.pos[0]=xx;a.pos[1]=l.y+s*(xx-l.x)/c;a.angle=wrap(-l.angle-pi);}
                     if((x.i[1]&0x10)==0)create_laser(0,&a);end=true;
                 }
-                if(end)transform_sound(l);
             } else if(flag==0x80000000u) {if(int(time)<1)end=true;else time-=stage::g_speed_scale;}
-            if(end){l.effects&=~flag;completed=true;}
+            if(end){l.effects&=~flag;if(flag==0x40)transform_sound(l);completed=true;}
         }
         if(had_effects && l.immune!=0)--l.immune;
     }while(completed);
@@ -361,7 +360,7 @@ void curve_extras(Laser& l) {
             else if(flag==0x80000000u){if(int(t)<1)end=true;else t-=stage::g_speed_scale;}
             else if(flag==0x10 && x.i[2]==0) {
                 if(t<x.i[0]){const float speed=l.speed*(1-t/x.i[0]);l.vx=std::cos(l.angle)*speed;l.vy=std::sin(l.angle)*speed;t+=stage::g_speed_scale;}
-                else{l.angle=wrap(l.angle+l.turn_angle);l.speed=l.turn_speed;l.vx=std::cos(l.angle)*l.speed;l.vy=std::sin(l.angle)*l.speed;t=0;end=++l.turn_count>=x.i[1];transform_sound(l);}
+                else{transform_sound(l);l.angle=wrap(l.angle+l.turn_angle);l.speed=l.turn_speed;l.vx=std::cos(l.angle)*l.speed;l.vy=std::sin(l.angle)*l.speed;t=0;end=++l.turn_count>=x.i[1];}
             }
             if(end){l.effects&=~flag;completed=true;}
         }
@@ -387,7 +386,7 @@ void init_curve(Laser& l) {
         l.path.start=0;l.path.end=999999;l.path.type=0;l.path.direction[0]=std::cos(l.angle);l.path.direction[1]=std::sin(l.angle);
         l.path.pos[0]=l.x;l.path.pos[1]=l.y;l.path.pos[2]=l.z;l.path.angle=wrap(l.angle);l.path.speed=l.speed;
     }
-    curve_geometry(l);if(a.se>=0)sound_play_se_at(a.se,l.x);
+    curve_geometry(l);if(a.se>=0)sound_play_se_at(a.se,0);
 }
 int cancel_curve(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect) {
     if(respect && l.immune!=0)return 0;
@@ -525,7 +524,7 @@ void create_laser(int32_t type,const void* args) {
         anm_vm_update(l->tip);
         if(l->type<0x12||l->type==0x26)l->tip->flags2=(l->tip->flags2&0xfffffe3fu)|0x20;
         l->tip->flags3=(l->tip->flags3&~0x200000u)|0x100000;
-        if(a.se>=0)sound_play_se_at(a.se,l->x);
+        if(a.se>=0)sound_play_se_at(a.se,0);
     } else if(l->kind==Type::Infinite) {
         l->infinite=*static_cast<const InfiniteArgs*>(args);auto& a=l->infinite;
         l->type=a.type;l->color=a.color;l->cursor=a.cursor;l->angle=a.angle;l->length=a.start_length;l->width=2;l->speed=a.growth;l->state=3;l->label=a.label;
@@ -536,7 +535,7 @@ void create_laser(int32_t type,const void* args) {
         l->start=new_vm(l,l->color+56,0);anm_vm_update(l->start);anm_interrupt(l->start,2);
         l->start->flags2=(l->start->flags2&0x87fffe3fu)|0x4000020;
         l->start->flags3=(l->start->flags3&~0x200000u)|0x100000;
-        if(a.se>=0)sound_play_se_at(a.se,a.origin[0]);
+        if(a.se>=0)sound_play_se_at(a.se,0);
     } else if(l->kind==Type::Curve) {
         l->curve=*static_cast<const CurveArgs*>(args);init_curve(*l);
     }

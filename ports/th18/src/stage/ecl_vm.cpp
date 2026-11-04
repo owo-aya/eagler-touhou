@@ -59,7 +59,7 @@ struct EnemyBullet {
     int delay;
     float turn_speed,turn_angle;int turn_count,transform_se;
     float saved_speed,saved_angle,saved_x,saved_y;
-    int bounce_count;
+    int bounce_count,wrap_count;
     int label;
     bool triggered;
     float size_scale=1.0f,move_speed;
@@ -1159,7 +1159,7 @@ static void bullet_extra_start(EnemyBullet& b) {
         int bit=0;while((x.type&(1u<<bit))==0)++bit;
         ++b.cursor;b.effects[bit]=x;b.timers[bit]=0;
         if((x.type==4 || x.type==8 || x.type==0x200000) && b.cursor>1 && b.transform_se>=0)
-            sound_play_se_at(b.transform_se,b.x);
+            sound_play_se(b.transform_se);
         switch(x.type) {
         case 0x10: {
             b.effect_flags|=0x10;b.turn_count=0;b.turn_speed=x.f[1]<=-999990?b.speed:x.f[1];
@@ -1196,6 +1196,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             break;
         }
         case 0x40:b.effect_flags|=0x40;b.bounce_count=0;break;
+        case 0x1000:b.effect_flags|=0x1000;b.wrap_count=0;break;
         case 0x80000:
             b.effect_flags|=x.type;
             b.accel[bit][0]=std::cos(x.f[0])*x.f[1];b.accel[bit][1]=std::sin(x.f[0])*x.f[1];break;
@@ -1318,7 +1319,7 @@ static void bullet_extra_update(EnemyBullet& b) {
                     const float speed=b.speed*(1-time/float(x.i[0]));b.vx=std::cos(b.angle)*speed;b.vy=std::sin(b.angle)*speed;
                     time+=g_speed_scale;
                 } else {
-                    if(b.transform_se>=0)sound_play_se_at(b.transform_se,b.x);
+                    if(b.transform_se>=0)sound_play_se(b.transform_se);
                     ++b.turn_count;
                     switch(x.i[2]) {
                     case 0:case 5:b.angle+=b.turn_angle;break;
@@ -1450,7 +1451,7 @@ static void bullet_extra_update(EnemyBullet& b) {
                 }
                 if(x.f[0]>-990)b.speed=x.f[0];
                 b.vx=std::cos(b.angle)*b.speed;b.vy=std::sin(b.angle)*b.speed;
-                if(bounced){++b.bounce_count;if(b.transform_se>=0)sound_play_se_at(b.transform_se,b.x);}
+                if(bounced){++b.bounce_count;if(b.transform_se>=0)sound_play_se(b.transform_se);}
                 end=b.bounce_count>=x.i[0];break;
             }
             }
@@ -1531,6 +1532,22 @@ static void bullets_update() {
             if(!b.suspended) {
                 b.x+=b.vx*g_speed_scale;b.y+=b.vy*g_speed_scale;
                 if(!b.removed)bullet_player_collision(b,false);
+            }
+        }
+        // 424641..42479b: ET1000 wraps one selected side after collision,
+        // using the unscaled template dimensions, then counts and sounds once.
+        if((b.effect_flags&0x1000) &&
+           (b.x+b.vm->sprite_w*0.5f<=-192 || b.x-b.vm->sprite_w*0.5f>=192 ||
+            b.y+b.vm->sprite_h*0.5f<=0 || b.y-b.vm->sprite_h*0.5f>=448)) {
+            const BulletExtra& x=b.effects[12];bool wrapped=false;
+            if((x.i[1]&1) && b.y<0){b.y+=b.vm->sprite_h+448;wrapped=true;}
+            else if((x.i[1]&2) && b.y>448){b.y-=b.vm->sprite_h+448;wrapped=true;}
+            else if((x.i[1]&4) && b.x<-192){b.x+=b.vm->sprite_w+384;wrapped=true;}
+            else if((x.i[1]&8) && b.x>192){b.x-=b.vm->sprite_w+384;wrapped=true;}
+            if(wrapped) {
+                ++b.wrap_count;
+                if(b.transform_se>=0)sound_play_se(b.transform_se);
+                if(b.wrap_count>=x.i[0])b.effect_flags^=0x1000;
             }
         }
         const float half_width=b.vm->sprite_w*b.size_scale*0.5f,half_height=b.vm->sprite_h*b.size_scale*0.5f;
