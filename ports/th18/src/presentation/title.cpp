@@ -63,6 +63,14 @@ struct TitleMenu {
     AnmVm* data_heading;
     AnmVm* data_choices;
     int data_selection;
+    int data_page;
+    int data_player;
+    int data_difficulty;
+    int data_spell_page;
+    AnmVm* data_player_vm;
+    AnmVm* data_difficulty_vm;
+    AnmVm* data_controls[7];
+    AnmVm* data_rows[10];
     AnmVm* practice_heading;
     int practice_selection;
     AnmVm* result_heading;
@@ -295,13 +303,155 @@ void enter_spell_practice(TitleMenu* menu, bool returning_from_game)
     menu->state = 18;
 }
 
-// 4686e0: Player Data is the parent selector of the achievement page.
+void enter_player_data(TitleMenu* menu);
+
+void create_data_vm(AnmVm*& slot,AnmResource* resource,int script)
+{
+    slot=create_vm(resource,script);anm_manage_vm(slot,&slot);
+}
+
+// 4694a0: normal-play spell records, filtered by rank and paged ten at a time.
+void refresh_data_spells(TitleMenu* menu)
+{
+    int skipped=0, row=0;
+    for(int spell=0;spell<97 && row<10;++spell) {
+        const int difficulty=spell<84?spell%4:4;
+        if(difficulty!=menu->data_difficulty)continue;
+        if(skipped++<menu->data_spell_page*10)continue;
+        const uint8_t* all=score_data().character[4]+0x8d0+spell*0xdc;
+        const uint8_t* record=score_data().character[menu->data_player]+0x8d0+spell*0xdc;
+        const int captures=*reinterpret_cast<const int32_t*>(record+0xc0);
+        const int attempts=*reinterpret_cast<const int32_t*>(record+0xc8);
+        char number[7], name[193], line[256];
+        // The original uses fullwidth digits, suppressing leading zeroes with ideographic spaces.
+        for(int digit=0;digit<3;++digit) {
+            const int divisor=digit==0?100:digit==1?10:1;
+            const int value=(spell+1)/divisor%10;
+            number[digit*2]=(digit<2 && (spell+1)<divisor)?'\x81':'\x82';
+            number[digit*2+1]=(digit<2 && (spell+1)<divisor)?'\x40':static_cast<char>(0x4f+value);
+        }
+        number[6]=0;
+        const bool seen=*reinterpret_cast<const int32_t*>(all+0xc8)!=0;
+        if(seen) {
+            std::strcpy(name,reinterpret_cast<const char*>(all));
+            size_t length=std::strlen(name);
+            while(length<42) { name[length++]='\x81';name[length++]='\x40'; }
+            name[length]=0;
+        } else {
+            for(int i=0;i<21;++i){name[i*2]='\x81';name[i*2+1]='\x48';}name[42]=0;
+        }
+        std::snprintf(line,sizeof(line),"No.%s %s %4d/%4d",number,name,captures,attempts);
+        text_write_texture(menu->data_rows[row++],seen?(captures?0xffff80:0xefefef):0x808080,0,0,0,0,line);
+    }
+    while(row<10)text_write_texture(menu->data_rows[row++],0xffffffff,0,0,0,0," ");
+}
+
+void enter_data_records(TitleMenu* menu)
+{
+    // 468b10 shares character/rank filters between the score and spell pages.
+    menu->data_page=menu->data_selection;
+    menu->data_player=0;menu->data_difficulty=1;menu->data_spell_page=0;
+    create_data_vm(menu->data_player_vm,menu->anm,0x3d);
+    create_data_vm(menu->data_difficulty_vm,menu->anm,0x42);
+    constexpr int scripts[]={0x49,0x4a,0x4b,0x4c,0x46,0x47,0x48};
+    for(int i=0;i<7;++i)create_data_vm(menu->data_controls[i],menu->anm,scripts[i]);
+    if(menu->data_page==1) {
+        AnmResource* text=anm_get(0,"text.anm");
+        for(int i=0;i<10;++i) {
+            create_data_vm(menu->data_rows[i],text,10+i);
+            menu->data_rows[i]->flags3|=0x1000u;
+        }
+        refresh_data_spells(menu);
+    }
+    create_data_vm(menu->data_heading,menu->anm,0x29);
+    menu->state=11;set_substate(menu,1);
+}
+
+void close_data_vm(AnmVm*& vm)
+{
+    if(vm!=nullptr){anm_set_label(vm,1);anm_manage_vm(vm,nullptr);vm=nullptr;}
+}
+
+void update_data_records(TitleMenu* menu)
+{
+    if(menu->substate==0){enter_data_records(menu);return;}
+    if(menu->substate==1) {if(menu->timer>6)set_substate(menu,2);return;}
+    if(menu->substate==3) {
+        if(menu->timer>5){close_data_vm(menu->data_heading);menu->state=10;set_substate(menu,0);}
+        return;
+    }
+    const FrameInput input=input_frame();const uint32_t movement=input.pressed|input.repeat;
+    const int old_rank=menu->data_difficulty,old_player=menu->data_player;
+    if(movement&ACTION_UP){menu->data_difficulty=(menu->data_difficulty+4)%5;anm_interrupt(menu->data_controls[2],2);}
+    if(movement&ACTION_DOWN){menu->data_difficulty=(menu->data_difficulty+1)%5;anm_interrupt(menu->data_controls[3],2);}
+    if(old_rank!=menu->data_difficulty) {
+        sound_play_se(10);close_data_vm(menu->data_difficulty_vm);
+        create_data_vm(menu->data_difficulty_vm,menu->anm,0x41+menu->data_difficulty);
+        menu->data_spell_page=0;
+        if(menu->data_page==1)refresh_data_spells(menu);
+    }
+    if(movement&ACTION_LEFT){menu->data_player=(menu->data_player+3)%4;anm_interrupt(menu->data_controls[0],2);}
+    if(movement&ACTION_RIGHT){menu->data_player=(menu->data_player+1)%4;anm_interrupt(menu->data_controls[1],2);}
+    if(old_player!=menu->data_player) {
+        sound_play_se(10);close_data_vm(menu->data_player_vm);
+        create_data_vm(menu->data_player_vm,menu->anm,0x3d+menu->data_player);
+        if(menu->data_page==1)refresh_data_spells(menu);
+    }
+    if(menu->data_page==1 && (input.pressed&(ACTION_SHOT|ACTION_MENU_OK))) {
+        const int pages=menu->data_difficulty==4?2:3;
+        menu->data_spell_page=(menu->data_spell_page+1)%pages;
+        refresh_data_spells(menu);sound_play_se(7);
+    }
+    if(input.pressed&(ACTION_BOMB|ACTION_MENU_CANCEL)) {
+        sound_play_se(9);set_substate(menu,3);
+        close_data_vm(menu->data_player_vm);close_data_vm(menu->data_difficulty_vm);
+        for(AnmVm*& vm:menu->data_controls)close_data_vm(vm);
+        for(AnmVm*& vm:menu->data_rows)close_data_vm(vm);
+    }
+}
+
+// 4698c0: rankings and the character's play count, elapsed time and rank clears.
+void render_data_records(const TitleMenu* menu)
+{
+    if(menu->substate!=2)return;
+    text_set_group(0);text_set_life(0);text_set_style(0);text_set_alignment(1,1);text_set_size(1,1);
+    const uint8_t* character=score_data().character[menu->data_player];
+    if(menu->data_page==0) {
+        text_set_shadow(true);
+        for(int rank=0;rank<10;++rank) {
+            const uint8_t* record=character+0x10+menu->data_difficulty*0x140+rank*0x20;
+            const auto timestamp=*reinterpret_cast<const int64_t*>(record+0x10);
+            TextPos pos{96.0f,320.0f+36.0f*rank,0};text_set_color(0xffffffffu-rank*16u);
+            if(timestamp==0) {
+                text_draw_fmt(text_manager(),&pos,"%2d  %s  %9ld%d  ----/--/-- --:--  Stage -  ---%%",rank+1,
+                    reinterpret_cast<const char*>(record+6),*reinterpret_cast<const uint32_t*>(record),record[5]);
+            } else {
+                // Native display uses the low signed 32-bit Unix time with gmtime32.
+                const std::time_t time=static_cast<int32_t>(timestamp);const std::tm* utc=std::gmtime(&time);
+                char stage[16];if(record[4]==8)std::strcpy(stage,"All    ");
+                else if(record[4]==7)std::strcpy(stage,"Extra  ");else std::sprintf(stage,"Stage %d",record[4]);
+                text_draw_fmt(text_manager(),&pos,"%2d  %s  %9ld%d  %.4d/%.2d/%.2d %.2d:%.2d  %s  %2.1f%%",rank+1,
+                    reinterpret_cast<const char*>(record+6),*reinterpret_cast<const uint32_t*>(record),record[5],
+                    utc->tm_year+1900,utc->tm_mon+1,utc->tm_mday,utc->tm_hour,utc->tm_min,stage,
+                    *reinterpret_cast<const float*>(record+0x18));
+            }
+        }
+    }
+    text_set_color(0xffffffff);
+    TextPos pos{656,756,0};text_draw_fmt(text_manager(),&pos,"    %5d",*reinterpret_cast<const int32_t*>(character+0x64c4));
+    const uint64_t seconds=*reinterpret_cast<const uint64_t*>(character+0x64c8)/100;
+    pos.y=792;text_draw_fmt(text_manager(),&pos,"%3llu:%.2llu:%.2llu",seconds/3600,seconds/60%60,seconds%60);
+    pos.y=828;text_draw_fmt(text_manager(),&pos,"    %5d",*reinterpret_cast<const int32_t*>(character+0x64d0+menu->data_difficulty*4));
+    text_set_shadow(false);
+}
+
+// 4686e0: Player Data's four-item parent selector.
 void enter_player_data(TitleMenu* menu)
 {
     if(menu->ambient==nullptr)create_ambient(menu);
-    anm_vm_free(menu->data_heading);anm_vm_free(menu->data_choices);
-    menu->data_heading=create_vm(menu->anm,0x2f);
-    menu->data_choices=create_vm(menu->anm,0x6d);
+    close_data_vm(menu->data_heading);close_data_vm(menu->data_choices);
+    create_data_vm(menu->data_heading,menu->anm,0x2f);
+    create_data_vm(menu->data_choices,menu->anm,0x6d);
     anm_interrupt(menu->data_choices,3);
     anm_set_label(menu->data_choices,menu->data_selection+7);
     menu->state=10;set_substate(menu,1);
@@ -309,6 +459,7 @@ void enter_player_data(TitleMenu* menu)
 
 void update_player_data(TitleMenu* menu)
 {
+    if(menu->substate==0){enter_player_data(menu);return;}
     if(menu->substate==1) {
         if(menu->timer>6)set_substate(menu,2);
     } else if(menu->substate==2) {
@@ -322,14 +473,16 @@ void update_player_data(TitleMenu* menu)
         }
         if(input.pressed&(ACTION_BOMB|ACTION_MENU_CANCEL)) {
             sound_play_se(9);anm_set_label(menu->data_choices,1);set_substate(menu,4);
-        } else if(menu->data_selection==3 && (input.pressed&(ACTION_SHOT|ACTION_MENU_OK))) {
-            sound_play_se(7);anm_interrupt(menu->data_choices,6);
-            set_child_label(menu->data_choices,app_context()->difficulty<4?0x34:0x35,2);
+        } else if(input.pressed&(ACTION_SHOT|ACTION_MENU_OK)) {
+            sound_play_se(7);anm_set_label(menu->data_choices,6);
+            set_child_label(menu->data_choices,app_context()->difficulty<4?menu->data_selection+0x31:0x35,2);
             set_substate(menu,3);
         }
     } else if(menu->substate==3 && menu->timer>13) {
-        anm_set_label(menu->data_heading,1);
-        menu->achievements=achievement_menu_create(false);menu->state=23;
+        close_data_vm(menu->data_heading);
+        if(menu->data_selection==3) {menu->achievements=achievement_menu_create(false);menu->state=23;}
+        else if(menu->data_selection<2){menu->state=11;set_substate(menu,0);}
+        else {menu->state=24;set_substate(menu,0);}
     } else if(menu->substate==4 && menu->timer>5) {
         anm_set_label(menu->data_heading,1);
         finish_ambient(menu);
@@ -673,7 +826,7 @@ void update_main_menu(TitleMenu* menu)
             }
             else if(menu->selection==5) {
                 anm_interrupt(menu->title,3);menu->data_selection=0;
-                enter_player_data(menu);
+                menu->state=10;set_substate(menu,0);
             }
             else if (menu->selection == 6) {
                 anm_interrupt(menu->title, 3);
@@ -988,8 +1141,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
     update_vm(menu->result_player);
     update_vm(menu->result_rank);
     update_vm(menu->practice_heading);
-    update_vm(menu->data_heading);
-    update_vm(menu->data_choices);
+    // Player Data VMs follow their native A22 queue, after TitleInf A8.
     // 464ed0 freezes menu input until the overlaid ending sets flags+1c bit8.
     if(ending_active()) {
         if(ending_finished()) {
@@ -1005,7 +1157,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
         menu->scene->signature = nullptr;
         if(app_context()->return_to_achievements) {
             app_context()->return_to_achievements=false;
-            menu->selection=5;menu->data_selection=2;
+            menu->selection=5;menu->data_selection=3;
             menu->title=create_vm(menu->anm,7);menu->first_entry=false;
             anm_interrupt(menu->title,3);
             create_ambient(menu);
@@ -1071,10 +1223,18 @@ ThreadStatus title_menu_logic_step(void* ctx)
         update_stage_practice(menu);
     } else if(menu->state==10) {
         update_player_data(menu);
+    } else if(menu->state==11) {
+        update_data_records(menu);
+    } else if(menu->state==24) {
+        if(menu->substate==0) {
+            menu->cards=card_select_create_catalog();set_substate(menu,1);
+        } else if(card_select_catalog_finished(menu->cards)) {
+            card_select_destroy(menu->cards);menu->cards=nullptr;menu->state=10;set_substate(menu,0);
+        }
     } else if(menu->state==23) {
         if(achievement_menu_update(menu->achievements)) {
             achievement_menu_destroy(menu->achievements);menu->achievements=nullptr;
-            enter_player_data(menu);
+            menu->state=10;set_substate(menu,0);
         }
     } else if (menu->state == 18) {
         if (spell_practice_update(menu->spell_practice)) {
@@ -1110,6 +1270,7 @@ ThreadStatus title_menu_render_step(void* ctx)
     TitleMenu* menu = static_cast<TitleMenu*>(ctx);
     if(ending_active())return THREAD_CONTINUE;
     if(menu->achievements)achievement_menu_render(menu->achievements);
+    if(menu->state==11)render_data_records(menu);
     if (menu->state == 8) render_stage_practice(menu);
     if (menu->spell_practice != nullptr) spell_practice_render(menu->spell_practice);
     if (menu->cards != nullptr)
@@ -1253,6 +1414,9 @@ void title_menu_destroy(TitleMenu* menu)
     anm_vm_free(menu->result_rank);
     anm_vm_free(menu->practice_heading);
     anm_vm_free(menu->data_heading);anm_vm_free(menu->data_choices);
+    anm_vm_free(menu->data_player_vm);anm_vm_free(menu->data_difficulty_vm);
+    for(AnmVm* vm:menu->data_controls)anm_vm_free(vm);
+    for(AnmVm* vm:menu->data_rows)anm_vm_free(vm);
     if(menu->achievements)achievement_menu_destroy(menu->achievements);
     if (menu->spell_practice != nullptr) spell_practice_destroy(menu->spell_practice);
     if (menu->replay != nullptr) replay_menu_destroy(menu->replay);

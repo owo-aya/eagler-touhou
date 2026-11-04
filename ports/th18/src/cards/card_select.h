@@ -10,3 +10,7 @@ void card_select_focus(CardSelect* selector, bool focused);
 void card_select_stage_select(CardSelect* selector);
 void card_select_open(CardSelect* selector);
 bool card_select_closed(const CardSelect* selector);
+
+// FUN_00413810 mode1, TitleInf state24: read-only inventory and full card album.
+CardSelect* card_select_create_catalog();
+bool card_select_catalog_finished(const CardSelect* selector);
