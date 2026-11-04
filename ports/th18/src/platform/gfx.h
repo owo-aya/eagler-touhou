@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <d3d9.h>
 #include <windows.h>
 
@@ -22,6 +23,24 @@ HWND gfx_hwnd();
 // 当前1280虚拟画布的原相机pass；clipped对应camera2的+124裁剪viewport。
 void gfx_select_camera(int camera, bool clipped = false);
 int gfx_current_camera();
+// Original camera +e0 projection viewport and +10c CPU rejection viewport.
+// They remain distinct from camera2's +124 clipped raster pass.
+struct GfxAnmCamera {
+    D3DVIEWPORT9 viewport;
+    D3DVIEWPORT9 main_viewport;
+    D3DMATRIX view, projection;
+    float eye[3], reference[3];
+    float fog_start, fog_end, fog_rgb[3];
+    uint32_t fog_color;
+    bool background;
+    bool offscreen;
+    float shake_x, shake_y, scene_scale, scene_x, scene_y;
+};
+const GfxAnmCamera& gfx_anm_camera();
+const GfxAnmCamera& gfx_screen_anm_camera(int camera);
+void gfx_publish_background_camera(const GfxAnmCamera& camera);
+// 453380 ready / 455ec0: first acquisition and repeated preparation differ.
+void gfx_prepare_game_surfaces();
 // 原相机 +0xfc/+0x100，以640x480画布像素为单位。
 void gfx_set_camera_shake(int camera, float x, float y);
 void gfx_get_camera_shake(int camera, float& x, float& y);

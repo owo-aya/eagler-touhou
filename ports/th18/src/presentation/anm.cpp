@@ -106,8 +106,12 @@ float g_screen_w = 1280.0f;
 float g_screen_h = 960.0f;
 
 struct ScreenVertex {float x,y,z,rhw;uint32_t color;float u,v;};
+// 570520: persistent scratch, including rejected quads. 47feb0 does not replace XYZ.
+ScreenVertex g_screen_sprite[4] = {{0,0,0,1,0,0,0},{0,0,0,1,0,1,0},
+                                  {0,0,0,1,0,0,1},{0,0,0,1,0,1,1}};
 struct SpriteBatch {
     bool active=false;
+    bool depth=false;
     const void* texture=nullptr;
     uint32_t blend=0,sampling=0;
     std::vector<ScreenVertex> vertices;
@@ -119,7 +123,8 @@ void flush_sprite_batch() {
     auto* dev=gfx_device();
     dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
     dev->SetRenderState(D3DRS_LIGHTING,FALSE);
-    dev->SetRenderState(D3DRS_ZENABLE,FALSE);
+    dev->SetRenderState(D3DRS_ZENABLE,batch.depth?TRUE:FALSE);
+    dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
     dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
     AnmVm state{};state.flags2=batch.blend<<5;
     anm_apply_blend(&state);
@@ -142,13 +147,13 @@ void flush_sprite_batch() {
     batch.vertices.clear();
 }
 
-void append_sprite(AnmVm* vm,const ScreenVertex* vertices) {
+void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
     auto& batch=g_sprite_batch;
     const uint32_t blend=(vm->flags2>>5)&15,sampling=vm->flags3&0x200fu;
     // 47dce0/47e800: texture/state boundaries flush, never sort translucent sprites.
-    if(batch.texture!=vm->texture || batch.blend!=blend || batch.sampling!=sampling ||
+    if(batch.texture!=vm->texture || batch.blend!=blend || batch.sampling!=sampling || batch.depth!=depth ||
        (batch.vertices.size()+6)*sizeof(ScreenVertex)>=0x700000)flush_sprite_batch();
-    batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;
+    batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;batch.depth=depth;
     for(int index:{0,1,2,1,2,3})batch.vertices.push_back(vertices[index]);
 }
 
@@ -894,6 +899,290 @@ void anm_apply_blend(AnmVm* vm)
 
 }
 
+namespace {
+// 4063d0/4065a0 in original native pixels, before any offscreen crop/composite.
+void native_sprite_position(const AnmVm* vm,float* position) {
+    const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
+    position[0]=vm->pos_x+vm->extra_x+offset[0];
+    position[1]=vm->pos_y+vm->extra_y+offset[1];
+    position[2]=vm->pos_z+vm->extra_z+offset[2];
+    const uint32_t mode=(vm->flags3>>22)&7;
+    const float scale=(mode==1 || mode==3)?gfx_render_scale():
+                      (mode==2 || mode==4)?gfx_render_scale()*0.5f:1;
+    for(int i=0;i<3;++i)position[i]*=scale;
+    if(vm->root && (vm->flags3&0x40000u)==0) {
+        if(vm->flags3&0x2000000u) {
+            const float c=std::cos(vm->root->rot_z),s=std::sin(vm->root->rot_z);
+            const float x=position[0],y=position[1];
+            position[0]=x*c-y*s;position[1]=y*c+x*s;
+        }
+        float root[3];native_sprite_position(vm->root,root);
+        for(int i=0;i<3;++i)position[i]+=root[i];
+    } else if(vm->flags3&0x300000u) {
+        position[0]+=320*gfx_render_scale();
+        position[1]+=(vm->flags3&0x300000u)==0x100000u?
+            (480*gfx_render_scale()-448)*0.5f:16*gfx_render_scale();
+    }
+}
+
+void transform_vertex(const float* matrix, const float* input, float* output) {
+    for (int col=0;col<4;++col)
+        output[col]=input[0]*matrix[col]+input[1]*matrix[4+col]+
+                    input[2]*matrix[8+col]+input[3]*matrix[12+col];
+}
+
+void project_vertex(const GfxAnmCamera& camera, const float* position, float* output) {
+    const float input[4]={position[0],position[1],position[2],1};
+    float view[4],clip[4];
+    transform_vertex(&camera.view._11,input,view);
+    transform_vertex(&camera.projection._11,view,clip);
+    output[0]=camera.viewport.X+(1+clip[0]/clip[3])*camera.viewport.Width*0.5f;
+    output[1]=camera.viewport.Y+(1-clip[1]/clip[3])*camera.viewport.Height*0.5f;
+    output[2]=clip[2]/clip[3];
+}
+
+uint32_t sprite_tint(uint32_t color) {
+    const auto* manager=anm_manager();
+    const unsigned tint[4]={manager->color_b,manager->color_g,manager->color_r,manager->color_a};
+    uint32_t output=0;
+    for(int i=0;i<4;++i)output|=std::min(255u,((color>>(i*8))&255)*tint[i]>>7)<<(i*8);
+    return output;
+}
+
+void sprite_colors(AnmVm* vm) {
+    const uint32_t mode=(vm->flags2>>17)&7;
+    if(mode==2 || mode==3) {
+        const uint32_t primary=sprite_tint(vm->color),secondary=sprite_tint(vm->color_alt);
+        g_screen_sprite[0].color=primary;g_screen_sprite[3].color=secondary;
+        g_screen_sprite[1].color=mode==2?secondary:primary;
+        g_screen_sprite[2].color=mode==2?primary:secondary;
+    } else if(mode==0 || mode==1 || mode==4) {
+        uint32_t color=mode==1?vm->color_alt:vm->color;
+        if(mode==4) {
+            color=0;
+            for(int shift=0;shift<32;shift+=8)
+                color|=(((vm->color>>shift)&255)*((vm->color_alt>>shift)&255)/255)<<shift;
+        }
+        if((vm->flags3&0x8000000u) && vm->parent) {
+            const uint32_t parent=static_cast<AnmVm*>(vm->parent)->inherited_color;
+            uint32_t inherited=0;
+            for(int shift=0;shift<32;shift+=8)
+                inherited|=std::min(255u,((color>>shift)&255)*((parent>>shift)&255)>>7)<<shift;
+            color=inherited;
+        }
+        vm->inherited_color=color;
+        for(auto& vertex:g_screen_sprite)vertex.color=sprite_tint(color);
+    }
+}
+
+uint32_t fog_sprite_color(const GfxAnmCamera& camera,uint32_t color,float amount,bool cubic) {
+    uint32_t output=0;
+    for(int i=0;i<3;++i) {
+        const int channel=(color>>(8*i))&255;
+        output|=uint32_t(uint8_t(channel-static_cast<int>((channel-camera.fog_rgb[i])*amount)))<<(8*i);
+    }
+    const float alpha=1-(cubic?amount*amount*amount:amount);
+    return output|(uint32_t(uint8_t(static_cast<int>((color>>24)*alpha)))<<24);
+}
+
+// 47f090: project the raw position and camera +30 reference, then rotate a billboard.
+bool billboard_sprite(AnmVm* vm,const GfxAnmCamera& camera) {
+    const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
+    const float position[3]={vm->extra_x+vm->pos_x+offset[0],vm->extra_y+vm->pos_y+offset[1],
+                             vm->extra_z+vm->pos_z+offset[2]};
+    float projected[3],reference[3];
+    project_vertex(camera,position,projected);
+    if(projected[2]<0 || projected[2]>1)return false;
+    project_vertex(camera,camera.reference,reference);
+    const float dx=reference[0]-projected[0],dy=reference[1]-projected[1],dz=reference[2]-projected[2];
+    const float distance=static_cast<float>(std::sqrt(static_cast<double>(dx*dx+dy*dy+dz*dz)))*0.5f;
+    const float width=vm->sprite_w*distance*vm->scale_x*vm->scale_extra_x;
+    const float height=vm->sprite_h*distance*vm->scale_y*vm->scale_extra_y;
+    const int ax=(vm->flags2>>22)&3,ay=(vm->flags2>>24)&3;
+    const float angle=total_rotation(vm)[2],c=std::cos(angle),s=std::sin(angle);
+    const float left=ax==1?0:ax==2?-width:ax==0?-width*0.5f:s;
+    const float right=ax==1?width:ax==2?0:ax==0?width*0.5f:s;
+    const float top=ay==1?0:ay==2?-height:ay==0?-height*0.5f:s;
+    const float bottom=ay==1?height:ay==2?0:ay==0?height*0.5f:s;
+    const float x[4]={left,right,left,right},y[4]={top,top,bottom,bottom};
+    for(int i=0;i<4;++i) {
+        g_screen_sprite[i].x=x[i]*c-y[i]*s+projected[0];
+        g_screen_sprite[i].y=x[i]*s+y[i]*c+projected[1];
+        g_screen_sprite[i].z=projected[2];
+    }
+    return true;
+}
+
+// 47feb0 updates the world matrix, not 570520's screen positions.
+void sprite_world_matrix(AnmVm* vm,float* matrix) {
+    if((vm->flags2&0x10000u)==0) {
+        std::memcpy(vm->matrix_world,vm->matrix_src,sizeof(vm->matrix_world));
+        vm->matrix_world[0]*=vm->scale_extra_x*vm->scale_x;
+        vm->matrix_world[5]*=vm->scale_extra_y*vm->scale_y;
+        vm->flags2&=~8u;
+        const float* angles=total_rotation(vm);
+        for(int axis=0;axis<3;++axis)if(angles[axis]!=0) {
+            float rotation[16]={},result[16];
+            rotation[0]=rotation[5]=rotation[10]=rotation[15]=1;
+            const int a=(axis+1)%3,b=(axis+2)%3;
+            rotation[a*4+a]=rotation[b*4+b]=std::cos(angles[axis]);
+            rotation[a*4+b]=std::sin(angles[axis]);rotation[b*4+a]=-rotation[a*4+b];
+            for(int row=0;row<4;++row)for(int col=0;col<4;++col) {
+                result[row*4+col]=0;
+                for(int k=0;k<4;++k)result[row*4+col]+=vm->matrix_world[row*4+k]*rotation[k*4+col];
+            }
+            std::memcpy(vm->matrix_world,result,sizeof(result));
+        }
+        vm->flags2&=~4u;
+    }
+    std::memcpy(matrix,vm->matrix_world,sizeof(vm->matrix_world));
+    const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
+    matrix[12]+=vm->extra_x+vm->pos_x+offset[0];
+    matrix[13]+=vm->extra_y+vm->pos_y+offset[1];
+    matrix[14]=vm->extra_z+vm->pos_z+offset[2];
+    if((vm->flags3&0x300000u) && !vm->parent) {
+        matrix[12]+=320*gfx_render_scale();
+        matrix[13]+=(480*gfx_render_scale()-448)*0.5f;
+    }
+    if(vm->parent && (vm->flags3&0x40000u)==0) {
+        const auto* parent=static_cast<const AnmVm*>(vm->parent);
+        const float* po=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(parent)+0x4e4);
+        matrix[12]+=parent->extra_x+parent->pos_x+po[0];
+        matrix[13]+=parent->extra_y+parent->pos_y+po[1];
+        matrix[14]+=parent->extra_z+parent->pos_z+po[2];
+    }
+}
+
+void draw_screen_sprite(AnmVm* vm,uint32_t type) {
+    if((vm->color>>24)==0 && (vm->color_alt>>24)==0)return;
+    const GfxAnmCamera& camera=gfx_anm_camera();
+    const float scale=gfx_render_scale();
+    const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
+    if(type<=3) {
+        float position[3];native_sprite_position(vm,position);
+        const uint32_t mode=(vm->flags3>>22)&7;
+        float xs=vm->scale_x*vm->scale_extra_x,ys=vm->scale_y*vm->scale_extra_y;
+        if(vm->parent && (vm->flags3&0x40000u)==0) {
+            const auto* parent=static_cast<const AnmVm*>(vm->parent);
+            xs*=parent->scale_x*parent->scale_extra_x;ys*=parent->scale_y*parent->scale_extra_y;
+        }
+        if(vm->sprite_callback==1) {const float size=stage::bullet_scale_for_vm(vm);xs*=size;ys*=size;}
+        const float size=mode==2?scale*0.5f:mode==1?scale:1;
+        xs*=size;ys*=size;
+        const int ax=(vm->flags2>>22)&3,ay=(vm->flags2>>24)&3;
+        const float left=(ax==1?0:ax==2?-vm->sprite_w:-vm->sprite_w*0.5f)-vm->origin_x;
+        const float top=(ay==1?0:ay==2?-vm->sprite_h:-vm->sprite_h*0.5f)-vm->origin_y;
+        const float x[4]={left,left+vm->sprite_w,left,left+vm->sprite_w};
+        const float y[4]={top,top,top+vm->sprite_h,top+vm->sprite_h};
+        const float angle=(type==1 || type==3)?total_rotation(vm)[2]:0;
+        const float c=std::cos(angle),s=std::sin(angle);
+        for(int i=0;i<4;++i) {
+            g_screen_sprite[i].x=x[i]*xs*c-y[i]*ys*s+position[0];
+            g_screen_sprite[i].y=x[i]*xs*s+y[i]*ys*c+position[1];
+            g_screen_sprite[i].z=vm->extra_z+vm->pos_z+offset[2];
+        }
+    } else if(type==4 || type==6) {
+        if(!billboard_sprite(vm,camera))return;
+    }
+    if(type==6) {
+        float p[3]={vm->extra_x+vm->pos_x+offset[0]-camera.eye[0],
+                    vm->extra_y+vm->pos_y+offset[1]-camera.eye[1],
+                    vm->extra_z+vm->pos_z+offset[2]-camera.eye[2]};
+        if((vm->flags3&0x300000u) && !vm->parent) {
+            p[0]+=320*scale;p[1]+=(480*scale-448)*0.5f;
+        }
+        const float distance=static_cast<float>(std::sqrt(static_cast<double>(p[0]*p[0]+p[1]*p[1]+p[2]*p[2])));
+        const uint32_t mode=(vm->flags2>>17)&7;
+        if(mode<=4) {
+            uint32_t primary=mode==1?vm->color_alt:vm->color,secondary=vm->color_alt;
+            if(mode==4) {
+                primary=0;
+                for(int shift=0;shift<32;shift+=8)
+                    primary|=(((vm->color>>shift)&255)*((vm->color_alt>>shift)&255)/255)<<shift;
+            }
+            primary=sprite_tint(primary);secondary=sprite_tint(secondary);
+            if(distance>camera.fog_start) {
+                const float amount=(camera.fog_start-distance)/(camera.fog_start-camera.fog_end);
+                if(amount>=1)return;
+                primary=fog_sprite_color(camera,primary,amount,mode!=2 && mode!=3);
+                secondary=fog_sprite_color(camera,secondary,amount,false);
+            }
+            if(mode<=1 && (vm->flags3&0x40000000u)) {
+                if(distance<=vm->near_alpha_end)return;
+                if(distance<vm->near_alpha_start) {
+                    const float alpha=1-(vm->near_alpha_start-distance)/(vm->near_alpha_start-vm->near_alpha_end);
+                    primary=(primary&0xffffffu)|(uint32_t(static_cast<int>((primary>>24)*alpha))<<24);
+                }
+            }
+            for(auto& vertex:g_screen_sprite)vertex.color=primary;
+            if(mode==2 || mode==3) {
+                g_screen_sprite[3].color=secondary;
+                g_screen_sprite[1].color=mode==2?secondary:primary;
+                g_screen_sprite[2].color=mode==2?primary:secondary;
+            }
+        }
+    } else if(type==5 || type==7) {
+        float matrix[16];sprite_world_matrix(vm,matrix);
+        if(type==7) {
+            // 485110's nine VBO positions leave this final manager +3120e1c quad.
+            const float corners[4][4]={{-256,-256,0,1},{0,-256,0,1},{-256,0,0,1},{0,0,0,1}};
+            const uint32_t color=(vm->flags2&0xe0000u)?vm->color_alt:vm->color;
+            for(int i=0;i<4;++i) {
+                float p[4];transform_vertex(matrix,corners[i],p);
+                const float x=p[0]-camera.eye[0],y=p[1]-camera.eye[1],z=p[2]-camera.eye[2];
+                const float distance=static_cast<float>(std::sqrt(static_cast<double>(x*x+y*y+z*z)));
+                uint32_t output=color;
+                if(distance>camera.fog_start) {
+                    const float amount=(camera.fog_start-distance)/(camera.fog_start-camera.fog_end);
+                    output=amount>=1?(camera.fog_color&0xffffffu)|(color&0xff000000u):
+                        (fog_sprite_color(camera,color,amount,false)&0xffffffu)|(color&0xff000000u);
+                }
+                g_screen_sprite[i].color=output;
+            }
+        }
+    }
+    for(auto& vertex:g_screen_sprite) {vertex.x+=camera.shake_x;vertex.y+=camera.shake_y;}
+    if(type==0) {
+        g_screen_sprite[0].x=std::nearbyint(g_screen_sprite[0].x)-0.5f;
+        g_screen_sprite[1].x=std::nearbyint(g_screen_sprite[1].x)-0.5f;
+        g_screen_sprite[0].y=std::nearbyint(g_screen_sprite[0].y)-0.5f;
+        g_screen_sprite[2].y=std::nearbyint(g_screen_sprite[2].y)-0.5f;
+        g_screen_sprite[1].y=g_screen_sprite[0].y;g_screen_sprite[2].x=g_screen_sprite[0].x;
+        g_screen_sprite[3].x=g_screen_sprite[1].x;g_screen_sprite[3].y=g_screen_sprite[2].y;
+    }
+    for(int i=0;i<4;++i) {
+        vm->screen_corners[i][0]=g_screen_sprite[i].x;vm->screen_corners[i][1]=g_screen_sprite[i].y;
+        vm->screen_corners[i][2]=g_screen_sprite[i].z;
+    }
+    const float u0=vm->uv[0]+vm->uv_offset_u,v0=vm->uv[1]+vm->uv_offset_v;
+    const float u1=vm->uv[0]+(vm->uv[2]-vm->uv[0])*vm->uv_scale_u+vm->uv_offset_u;
+    const float v1=vm->uv[1]+(vm->uv[3]-vm->uv[1])*vm->uv_scale_v+vm->uv_offset_v;
+    g_screen_sprite[0].u=g_screen_sprite[2].u=u0;g_screen_sprite[1].u=g_screen_sprite[3].u=u1;
+    g_screen_sprite[0].v=g_screen_sprite[1].v=v0;g_screen_sprite[2].v=g_screen_sprite[3].v=v1;
+    // 47dce0: strict comparisons in left/top/right/bottom order, after XYZ writes.
+    const auto& viewport=camera.main_viewport;
+    const float max_x=std::max(std::max(std::max(g_screen_sprite[0].x,g_screen_sprite[1].x),g_screen_sprite[2].x),g_screen_sprite[3].x);
+    const float max_y=std::max(std::max(std::max(g_screen_sprite[0].y,g_screen_sprite[1].y),g_screen_sprite[2].y),g_screen_sprite[3].y);
+    const float min_x=std::min(std::min(std::min(g_screen_sprite[0].x,g_screen_sprite[1].x),g_screen_sprite[2].x),g_screen_sprite[3].x);
+    const float min_y=std::min(std::min(std::min(g_screen_sprite[0].y,g_screen_sprite[1].y),g_screen_sprite[2].y),g_screen_sprite[3].y);
+    const bool rejected=max_x<viewport.X || max_y<viewport.Y ||
+        viewport.X+viewport.Width<min_x || viewport.Y+viewport.Height<min_y;
+    if(!rejected) {
+        if(type!=6 && type!=7)sprite_colors(vm);
+        ScreenVertex submitted[4];
+        std::memcpy(submitted,g_screen_sprite,sizeof(submitted));
+        for(auto& vertex:submitted) {
+            vertex.x=vertex.x*camera.scene_scale+camera.scene_x;
+            vertex.y=vertex.y*camera.scene_scale+camera.scene_y;
+        }
+        append_sprite(vm,submitted,camera.background);
+        if(!g_sprite_batch.active)flush_sprite_batch();
+        ++anm_manager()->draw_count;
+    }
+    if(type==5 || type==7)for(auto& vertex:g_screen_sprite)vertex.rhw=1;
+}
+} // namespace
+
 void anm_draw_vm(AnmVm* vm)
 {
     if ((vm->flags2 & 3) != 3)
@@ -905,6 +1194,7 @@ void anm_draw_vm(AnmVm* vm)
     if(vm->callback_index==7){flush_sprite_batch();extra_maple_draw(vm);return;}
     AnmManager* manager = anm_manager();
     const uint32_t render_type = (vm->flags2 >> 26) & 31;
+    if(render_type<=7) {draw_screen_sprite(vm,render_type);return;}
     const bool batched=g_sprite_batch.active && render_type<=3;
     if(!batched)flush_sprite_batch();
     const bool background_3d = render_type == 8 && vm->draw_layer == 2 && stage::g_stage != nullptr;
@@ -1117,26 +1407,6 @@ void anm_draw_vm(AnmVm* vm)
         if (address_v < 3) dev->SetSamplerState(0, D3DSAMP_ADDRESSV, address[address_v]);
 
         dev->SetFVF(kFvfSprite);
-    }
-    if (render_type<=3) {
-        // 47dce0 consumes screen vertices, independently of the STD 3D matrices.
-        // Type 0 rounds to the D3D9 pixel grid; type 2 deliberately does not.
-        ScreenVertex screen[4];
-        float shake_x,shake_y;gfx_get_camera_shake(gfx_current_camera(),shake_x,shake_y);
-        for(int i=0;i<4;++i) {
-            const auto& v=vertices[i];
-            float x=((v.x*world._11+v.y*world._21+world._41)*0.5f+shake_x)*gfx_render_scale();
-            float y=((v.x*world._12+v.y*world._22+world._42)*0.5f+shake_y)*gfx_render_scale();
-            if(render_type==0){x=std::nearbyint(x)-0.5f;y=std::nearbyint(y)-0.5f;}
-            screen[i]={x,y,vm->pos_z+vm->extra_z+offset[2],1,v.color,v.u,v.v};
-        }
-        if(batched)append_sprite(vm,screen);
-        else {
-            dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-            dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,screen,sizeof(ScreenVertex));
-        }
-        ++manager->draw_count;
-        return;
     }
     // 481210's untextured primitives also bypass world/view/projection.
     // Emitters use manager +d8/+dc (camera integer screen offsets), not

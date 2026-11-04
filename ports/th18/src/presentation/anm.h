@@ -158,7 +158,9 @@ struct AnmVm {
     uint16_t sprite_id;          // +0x4a0 sprite 编号（short）
     uint16_t script_sprite_id;  // +0x4a2 op300回调映射前的精灵号
     uint32_t frame_counter;      // +0x4a4 脚本变量 10000；圆形图元分段数
-    uint8_t  pad_4a8[0x7c];      // +0x4a8
+    uint8_t  pad_4a8[0x48];      // +0x4a8
+    float    screen_corners[4][3]; // +0x4f0 47dce0 writes before viewport rejection
+    uint8_t  pad_520[4];         // +0x520
     // 颜色：字节 B@0x524 G@0x525 R@0x526 A@0x527（sub_47c750）。
     uint32_t color;              // +0x524
     uint32_t color_alt;          // +0x528 第二套颜色（混合用），字节序同上

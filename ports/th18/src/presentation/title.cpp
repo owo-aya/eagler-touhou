@@ -14,6 +14,7 @@
 #include "gameplay/score_data.h"
 #include "player/player.h"
 #include "platform/input.h"
+#include "platform/gfx.h"
 #include "cards/card_profile.h"
 #include "cards/card_manager.h"
 #include "cards/card_select.h"
@@ -190,6 +191,7 @@ ThreadStatus title_logic_step(void* ctx)
 {
     TitleScene* scene = static_cast<TitleScene*>(ctx);
     if (scene->ready) {
+        gfx_prepare_game_surfaces(); // 45338d: resource-ready preparation before state 4.
         scene->ready = false;
         app_context()->next_state = 4;
     }

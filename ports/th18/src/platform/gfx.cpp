@@ -1,4 +1,5 @@
 #include <d3d9.h>
+#include <cmath>
 
 #include "platform/gfx.h"
 #include "platform/win32_app.h"
@@ -10,6 +11,10 @@ static IDirect3DDevice9* g_dev = nullptr;
 static HWND g_hwnd = nullptr;
 static int g_camera = 2;
 static float g_camera_shake[4][2];
+static GfxAnmCamera g_anm_cameras[4];
+static bool g_game_surfaces_requested;
+static bool g_game_surfaces_prepared;
+static void update_anm_camera(int index);
 static IDirect3DTexture9* g_scene_texture = nullptr;
 static IDirect3DSurface9* g_scene_surface = nullptr;
 static IDirect3DTexture9* g_scene_sample_texture = nullptr;
@@ -36,9 +41,13 @@ static void create_scene_surface() {
     g_dev->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
                         D3DPOOL_DEFAULT,&g_scene_sample_texture,nullptr);
     g_scene_sample_texture->GetSurfaceLevel(0,&g_scene_sample_surface);
+    for(int i=0;i<4;++i)update_anm_camera(i);
+    if(g_game_surfaces_requested)gfx_prepare_game_surfaces();
 }
 
 static void release_scene_surface() {
+    // 456180 / Reset release the native +1ac surface before preparation.
+    g_game_surfaces_prepared=false;
     g_dev->SetTexture(0,nullptr);
     g_scene_sample_surface->Release();g_scene_sample_surface=nullptr;
     g_scene_sample_texture->Release();g_scene_sample_texture=nullptr;
@@ -167,9 +176,71 @@ void gfx_select_camera(int camera, bool clipped) {
 
 int gfx_current_camera() { return g_camera; }
 
+static void update_anm_camera(int index) {
+    GfxAnmCamera camera{};
+    const float scale = g_render_scale;
+    if (index == 2)
+        camera.viewport = {0,0,DWORD(640*scale),DWORD(480*scale),0,1};
+    else if (index == 3)
+        camera.viewport = {DWORD((640*scale-408)*0.5f),DWORD((480*scale-472)*0.5f),408,472,0,1};
+    else
+        camera.viewport = {DWORD((index == 1 ? 128 : 32)*scale),DWORD(16*scale),
+                           DWORD(384*scale),DWORD(448*scale),0,1};
+    camera.main_viewport = camera.viewport;
+    camera.scene_scale=1;
+    camera.scene_x=index==1?-96*scale:0;
+    if(index==3) {
+        camera.offscreen=true;
+        // text.anm 69..71 scale the centred 408x472 crop; 93..95 select
+        // the final 384x448 playfield, shifted from X=320 to Scene X=224.
+        camera.scene_scale=scale;
+        camera.scene_x=224*scale-320*scale*scale;
+        camera.scene_y=16*scale-(480*scale-448)*0.5f*scale;
+    }
+    const float cotangent = 1.0f/std::tan(0.5235987901687622f*0.5f);
+    camera.view._11 = camera.view._44 = 1;
+    camera.view._22 = camera.view._33 = -1;
+    camera.view._41 = -(camera.viewport.X+camera.viewport.Width*0.5f);
+    camera.view._42 = camera.viewport.Y+camera.viewport.Height*0.5f;
+    camera.view._43 = camera.viewport.Height*0.5f*cotangent;
+    camera.projection._11 = cotangent*camera.viewport.Height/camera.viewport.Width;
+    camera.projection._22 = cotangent;
+    camera.projection._33 = 10000.0f/9999.0f;
+    camera.projection._34 = 1;
+    camera.projection._43 = -camera.projection._33;
+    camera.shake_x = g_camera_shake[index][0]*scale;
+    camera.shake_y = g_camera_shake[index][1]*scale;
+    g_anm_cameras[index]=camera;
+}
+
+const GfxAnmCamera& gfx_anm_camera() {
+    const auto* background=stage_background_anm_camera();
+    return background?*background:g_anm_cameras[g_camera];
+}
+
+const GfxAnmCamera& gfx_screen_anm_camera(int camera) {return g_anm_cameras[camera];}
+void gfx_publish_background_camera(const GfxAnmCamera& camera) {
+    g_anm_cameras[3]=camera;
+    g_anm_cameras[3].background=false;
+}
+
+void gfx_prepare_game_surfaces() {
+    g_game_surfaces_requested=true;
+    // 455ec0: an existing +1ac copies camera0 to camera3; first acquisition
+    // leaves 454b20's fixed offscreen camera intact.
+    if(g_game_surfaces_prepared) {
+        g_anm_cameras[3]=g_anm_cameras[0];
+        g_camera_shake[3][0]=g_camera_shake[0][0];
+        g_camera_shake[3][1]=g_camera_shake[0][1];
+    }
+    g_game_surfaces_prepared=true;
+}
+
 void gfx_set_camera_shake(int camera, float x, float y) {
     g_camera_shake[camera][0] = x;
     g_camera_shake[camera][1] = y;
+    g_anm_cameras[camera].shake_x=x*g_render_scale;
+    g_anm_cameras[camera].shake_y=y*g_render_scale;
 }
 
 void gfx_get_camera_shake(int camera, float& x, float& y) {

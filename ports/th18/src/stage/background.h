@@ -1,6 +1,7 @@
 #pragma once
 struct AnmResource;
 struct AnmVm;
+struct GfxAnmCamera;
 
 // Original STD object/instance/camera runtime (0041b850, 0041d260, 0041cee0).
 void stage_background_create(const char* std_name);
@@ -10,6 +11,7 @@ void stage_background_render();
 void stage_background_render_upper();
 // B0x05/layer0 and B0x09/layer2 keep the STD view/projection.
 void stage_background_render_anm(int layer);
+const GfxAnmCamera* stage_background_anm_camera();
 // 477ea0 / 478580 read the camera published by the STD A0x12 update.
 float stage_background_anm_value(int variable);
 void stage_background_apply_camera_delta(AnmVm* vm);

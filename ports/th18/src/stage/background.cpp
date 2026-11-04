@@ -78,6 +78,7 @@ struct Background {
     float motion_end_fraction = 0;
     D3DMATRIX view{};
     D3DMATRIX projection{};
+    GfxAnmCamera anm_camera{};
     Vec3 right{};
     Vec3 view_up{};
 };
@@ -85,6 +86,7 @@ struct Background {
 Background* g_background = nullptr;
 Background* g_previous;
 Background* g_render_background;
+bool g_anm_background_camera;
 float g_camera_values[6]{};
 Vec3 g_camera_delta{};
 Thread* g_retained_render;
@@ -416,6 +418,30 @@ void setup_camera(Background& bg) {
     gfx_get_camera_shake(3, shake_x, shake_y);
     projection._31 = 2.0f * shake_x / 384.0f;
     projection._32 = -2.0f * shake_y / 448.0f;
+    // 41f950 publishes these once for the pass; sprites only read the camera.
+    GfxAnmCamera& camera=bg.anm_camera;
+    const float scale=gfx_render_scale();
+    camera.background=true;
+    // The stored native viewport survives until the STD is recreated; the
+    // compositor's output size follows the current native resolution.
+    camera.scene_scale=camera.offscreen?scale:1;
+    camera.scene_x=camera.offscreen?224*scale-320*scale*scale:0;
+    camera.scene_y=camera.offscreen?16*scale-(480*scale-448)*0.5f*scale:0;
+    camera.view=bg.view;
+    camera.projection={};
+    const float cotangent=1.0f/std::tan(bg.fov*0.5f);
+    camera.projection._11=cotangent*camera.viewport.Height/camera.viewport.Width;
+    camera.projection._22=cotangent;
+    camera.projection._33=8000.0f/7970.0f;
+    camera.projection._34=1;
+    camera.projection._43=-30*camera.projection._33;
+    camera.eye[0]=bg.eye.x;camera.eye[1]=bg.eye.y;camera.eye[2]=bg.eye.z;
+    camera.reference[0]=bg.right.x;camera.reference[1]=bg.right.y;camera.reference[2]=bg.right.z;
+    camera.fog_start=bg.fog[0];camera.fog_end=bg.fog[1];
+    for(int i=0;i<3;++i)camera.fog_rgb[i]=bg.fog[i+2];
+    camera.fog_color=bg.fog_color;
+    camera.shake_x=shake_x*scale;camera.shake_y=shake_y*scale;
+    gfx_publish_background_camera(camera);
 }
 
 struct Vertex { float x, y, z; uint32_t color; float u, v; };
@@ -464,8 +490,24 @@ uint32_t billboard_color(const Background& bg, const AnmVm* vm, uint32_t color, 
 
 void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
     AnmVm* vm = quad.vm;
-    if ((vm->flags2 & 3) != 3 || (vm->flags3 & 0x180) != 0) return;
     const uint32_t type = (vm->flags2 >> 26) & 31;
+    if(type<=7) {
+        // 41cee0 writes the instance position/explicit dimensions before 481210.
+        if(type>=4) {
+            vm->extra_x=quad.definition->x+instance.x;
+            vm->extra_y=quad.definition->y+instance.y;
+            vm->extra_z=quad.definition->z+instance.z;
+            if(quad.definition->width!=0) {vm->scale_x=quad.definition->width/vm->sprite_w;vm->flags2|=8;}
+            if(quad.definition->height!=0) {vm->scale_y=quad.definition->height/vm->sprite_h;vm->flags2|=8;}
+        }
+        g_anm_background_camera=true;
+        gfx_device()->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+        anm_draw_vm(vm);
+        g_anm_background_camera=false;
+        gfx_device()->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+        return;
+    }
+    if ((vm->flags2 & 3) != 3 || (vm->flags3 & 0x180) != 0) return;
     const bool billboard = type == 4 || type == 6;
     const StdQuad& definition = *quad.definition;
     const Vec3 position{definition.x + instance.x + vm->pos_x,
@@ -547,6 +589,8 @@ void create_depth(Background& bg) {
 void stage_background_create(const char* std_name) {
     g_background = new Background;
     Background& bg = *g_background;
+    // 41b850 copies the current camera3, including its native viewports.
+    bg.anm_camera=gfx_screen_anm_camera(3);
     bg.direction = normalized(add(bg.look, bg.look_offset));
     size_t size;
     bg.data = static_cast<uint8_t*>(dat_read(std_name, &size));
@@ -619,6 +663,10 @@ float stage_background_anm_value(int variable) {
     return g_camera_values[variable - 10016];
 }
 
+const GfxAnmCamera* stage_background_anm_camera() {
+    return g_anm_background_camera?&g_render_background->anm_camera:nullptr;
+}
+
 void stage_background_apply_camera_delta(AnmVm* vm) {
     // 47b733: ANM 306 adds the STD's direct-move delta to the VM base position.
     vm->extra_x += g_camera_delta.x;
@@ -664,6 +712,7 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     device->GetRenderState(D3DRS_ZWRITEENABLE, &previous_zwrite);
     device->GetRenderState(D3DRS_ZFUNC, &previous_zfunc);
     device->GetRenderState(D3DRS_FOGENABLE, &previous_fog);
+    gfx_select_camera(3);
     device->SetDepthStencilSurface(bg.depth);
     const float scale = gfx_render_scale();
     const D3DVIEWPORT9 viewport{DWORD(32*scale),DWORD(16*scale),DWORD(384*scale),DWORD(448*scale),0,1};
@@ -894,7 +943,10 @@ void stage_background_render_anm(int layer) {
     device->SetTransform(D3DTS_PROJECTION, &bg.projection);
     device->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
     device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    g_anm_background_camera=true;
     anm_draw_layer(layer);
+    g_anm_background_camera=false;
     device->SetRenderState(D3DRS_ZENABLE, z);
     device->SetRenderState(D3DRS_ZWRITEENABLE, zwrite);
     device->SetRenderState(D3DRS_ZFUNC, zfunc);
