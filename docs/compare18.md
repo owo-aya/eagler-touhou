@@ -2,7 +2,9 @@
 
 ## 当前状态
 
-ReimuL 定性回放已实际读入并打完第一关 Boss，双方在商店结果恢复前的分数、金币、火力、残机／碎片、Bomb／碎片及持卡一致，表现 RNG 不同。最后成对边界为 tick 10418；随后候选跨关绘制访问异常退出，未完成第二关及全录像。系统错误偏移 `0x52c4e` 经链接符号定位为 `background.cpp::setup_camera()`：跨关保留旧背景后，`stage_background_render_anm()` 仍引用已置空的当前背景。此处游戏跨关问题本轮只定位，未改游戏代码。
+更新于 **2026-11-04**。工具已接通构建与主循环，并实际用于 ReimuL 同输入运行和首差定位。最近连续回放在 `f4eecc8` 上完成第二关，推进到第四关中段；第三关恢复前的 RNG/分数分歧仍未解决，表现 RNG 另待核清。首差帧、调用链和修复入口统一见[总交接的 G01/G02](2026-10-29-未解决机制补充与修复交接.md)。
+
+原一进二背景访问异常已由 `f231290` 修复并复跑确认；录像菜单时序、二关子机失活及旧第 7582 帧额外中弹也已消除。最新游戏源码为 `18fd0a6`，新增两次 HUD/渲染修复尚未复跑。运行工作保持暂停，完整录像及真实购买跨关尚未完成。
 
 从普通交互桌面运行。屏保桌面下曾出现 `CreateDevice=0x8876086c`；恢复 Default 输入桌面后双方均正常启动。使用 `build/native/compare18.exe`，旧 `toolchains/re/compare18.exe` 继承 Low 完整性标签，不能写现有比较用户目录。入口不修改 ACL、UAC 或完整性标签。曾一次在原版成绩载入 `463A30` 异常退出，后续未复现，原因仍未确定。
 
@@ -78,15 +80,15 @@ at 80 00000001
 at 81 00000000
 ```
 
-固定场景文件为 `ports/th18/portable/compare18-reimu-normal.input`：灵梦、Normal、bank 0 的 Kozuchi（42），同上述三次单帧确认，tick 140 起按住射击，tick 577、1867 单帧 Bomb 救回决死，tick 800 起左右往返。两份比较成绩文件的 bank 0 均为 `[42]`。可用 `compare.cmd --compare-load ports/th18/portable/compare18-reimu-normal.input` 继续定位。当前本地 `build/native/replay/th18_01.rpy` 为灵梦／Normal／第一关、3880 帧，没有完整跨关录像；Boss、购买和第二关操作仍需沿固定场景补齐。
+最初固定场景文件为 `ports/th18/portable/compare18-reimu-normal.input`：灵梦、Normal、bank 0 的 Kozuchi（42），同上述三次单帧确认，tick 140 起按住射击，tick 577、1867 单帧 Bomb 救回决死，tick 800 起左右往返。该输入要求两份比较用户数据的 bank 0 为 `[42]`；后续 ReimuL 采用另一份录像与菜单输入，不能混用初始条件。真实购买及携带结果进入第二关仍需补齐。
 
-本地 `reps/ReimuL.rpy` 为灵梦／Lunatic／六关 All，机签 FCN_NN，共 101600 帧。源录像只读、不提交；本轮使用两个比较目录中原本空闲的 `replay/th18_01.rpy` 副本。菜单输入保存在 `ports/th18/portable/compare18-reimul.input`，从标题六次上移选择 Replay，再选择第一槽、第一关：
+本地 `reps/ReimuL.rpy` 为无卡灵梦／Lunatic／六关 All，机签 FCN_NN，共 101600 帧。源录像只读、不提交；已进行的回放使用两个比较目录的 `replay/th18_01.rpy` 副本。菜单输入保存在 `ports/th18/portable/compare18-reimul.input`，从标题六次上移选择 Replay，再选择第一槽、第一关：
 
 ```powershell
 & ports/th18/build/native/compare18.exe --batch --observe --limit 20000 --compare-load ports/th18/portable/compare18-reimul.input
 ```
 
-首个原始差异在 tick 90 的录像菜单 `title.substate`，未阻止双方进入回放。首关商店结果恢复前实际为金币 249／残机 2，录像内记录的结果为金币 169／残机 3；回放恢复会覆盖这些字段，故穿过商店不等于验证了真实购买计算。不要据恢复后的相等声称整局一致。
+早期 tick 90 的录像菜单时序差异已修复。此前首关商店结果恢复前双方实际均为金币 249／残机 2，录像记录为金币 169／残机 3；这说明回放会覆盖实际结果。比较购买与结算必须看恢复前观察点，不能据恢复后的相等关闭差异。
 
 `--original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR` 可指定路径；`--compare-seed N` 可指定初始种子；`--help` 不启动游戏。
 
@@ -115,4 +117,4 @@ at 81 00000000
 
 原版物理输入 `4ca210`，战斗输入 `4ca428`（pressed `4ca434`），RNG `4cf288/4cf280`，状态块 `4cccdc`，玩家指针 `4cf410`，标题指针 `4cf43c`，会话 `4cf2e4`，录像 `4cf418`，卡管理器 `4cf298`。录像帧读取管理器 `+20c`；卡链表从管理器 `+1c` 取节点，节点 `+0` 是卡对象、`+4` 是下一节点。XY、卡牌浮点计时器保留 IEEE 32 位模式，无浮点容差。
 
-首差若为 `alignment.tick/phase`，先处理帧／观察点对应关系；其余字段仍需核实采集含义后再判断游戏机制。首关异步加载及两个开场恢复前调用点已实际经过；商店恢复前观察点仍待沿固定场景确认。
+首差若为 `alignment.tick/phase`，先处理帧／观察点对应关系；其余字段先核实采集含义再判断游戏机制。首关异步加载、开场恢复前及商店结果恢复前观察点均已实际经过；真实购物路径的核对仍待完成。
