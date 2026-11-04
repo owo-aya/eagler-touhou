@@ -138,6 +138,7 @@ int32_t thread_run_logic() {
         case THREAD_STOP_NEG:
             return -1;
         case THREAD_RESCAN:
+            executed = 0;
             t = g_tm.logic_head;
             continue;
         case THREAD_SPECIAL:

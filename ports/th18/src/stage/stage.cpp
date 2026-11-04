@@ -854,6 +854,9 @@ void stage_session_start(StageSession* s) {
     // and the 462ea0 replay restoration boundary.
     s->flags&=~0x800u;
     player_stage_start();
+    // 4441e5..444203 / 44442f..44444d: both entry branches reset these
+    // clocks before 462ea0 restores the replay's recorded starting status.
+    g_status.counter_00c = g_status.counter_010 = g_status.counter_014 = 0;
     replay_start_stage();stage::SpawnArgs main_args{};stage::create_enemy("main",main_args);
     // 443e60 still enters "main"; ECL -9907 routes to the chosen spell.
     if(g_status.spell_id < 0)bgm_play(session().stage==7?15:(session().stage-1)*2+1);

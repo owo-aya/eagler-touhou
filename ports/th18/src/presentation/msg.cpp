@@ -11,6 +11,7 @@
 #include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
+#include "player/player.h"
 #include "presentation/text.h"
 #include "resources/msg_file.h"
 #include "stage/ecl_format.h"
@@ -487,6 +488,7 @@ void msg_update()
         case MSG_BOSS_MUSIC:
             bgm_play(session().stage == 7 ? 16 : session().stage * 2);
             create_effect(g_logo, 2);
+            g_status.counter_014 = 0; // 440b59: replay fast-forward BGM seek clock.
             break;
         case MSG_BOSS_NAME: {
             const Character& character = kCharacters[session().stage - 1][integer(instruction)];

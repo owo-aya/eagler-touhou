@@ -361,8 +361,7 @@ static uint32_t app_state_machine(AppContext* app) {
 // 这里只保留每帧必须的部分：状态机推进（声音淡入淡出/场景槽/输入采样分别随
 // presentation/sound、stage 场景栈、platform 输入模块接入）。
 ThreadStatus app_context_step(void* ctx) {
-    // 00453460 starts with 00476d20, consuming the previous frame's SE requests.
-    sound_update();
+    // The platform A1 wrapper samples sound and input before this state step.
     AppContext* app = static_cast<AppContext*>(ctx);
     if (app->update_mode == 2) {
         return THREAD_STOP_ZERO;

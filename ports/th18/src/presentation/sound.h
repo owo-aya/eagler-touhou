@@ -58,6 +58,9 @@ void bgm_resume();
 int bgm_current_track();
 double bgm_position();
 void bgm_play_at(int track, double seconds);
+// 48af10: reposition the current source, recreate its buffer and restart playback.
+// Keeps the track/file/worker, resets fade/pause state; preloaded PCM starts at 0.
+void bgm_seek(double seconds);
 // sub_454720 / kind 5：seconds 已由 MSG 按速度换算；原版先截断秒数再乘 60。
 // 事件触发时调一次，由 sound_update 每逻辑帧推进（BGM 暂停也继续计时）；结束仅停止，保留缓冲。
 void bgm_fade(float seconds);

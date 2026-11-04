@@ -16,6 +16,7 @@
 #include "core/rng.h"
 #include "stage/session.h"
 #include "player/player.h"
+#include "presentation/sound.h"
 #include "resources/dat.h"
 
 namespace {
@@ -33,6 +34,9 @@ ReplayStage g_stages[8];
 std::vector<uint8_t> g_decoded;
 int32_t g_stage = 0;
 uint32_t g_frame = 0;
+uint32_t g_input_cursor = 0; // Per-stage +0xd8, separate from replay +0x20c.
+Thread* g_speed_task = nullptr;
+bool g_fast_forward = false; // Replay +0x10.
 uint32_t g_fps_cursor = 0;
 size_t g_display_offset = 0;
 bool g_ready = false;
@@ -42,6 +46,26 @@ bool g_saved = false; // Original replay object +0x218 bit 0.
 // FPS manager +0x20/+0x28, independent of the replay object's lifetime.
 double g_slow_frames = 0.0;
 double g_slow_total = 0.0;
+
+ThreadStatus replay_speed_step(void*) {
+    // 462c30 -> 461db0, A0x23. Return 6 before the A queue's tail/render.
+    if (stage_session() == nullptr || (stage_session_flags() & 4) != 0 ||
+        g_mode != ReplayMode::Playback) return THREAD_CONTINUE;
+    if ((input_state().held & 0x201u) == 0) {
+        if (g_fast_forward)
+            bgm_seek(static_cast<int32_t>(g_status.counter_014 - 8u) / 60.0);
+        g_fast_forward = false;
+        return THREAD_CONTINUE;
+    }
+    g_fast_forward = true;
+    return (g_frame & 7u) != 0 ? THREAD_RESCAN : THREAD_CONTINUE;
+}
+
+void create_speed_task() {
+    g_speed_task = thread_create(replay_speed_step);
+    thread_set_priority(g_speed_task, 0x23);
+    thread_enqueue_logic(g_speed_task);
+}
 
 int32_t status_int(const uint8_t* status, size_t offset) {
     int32_t value;
@@ -198,11 +222,14 @@ std::vector<ReplayEntry> replay_list() {
 }
 
 void replay_close() {
+    if (g_speed_task != nullptr) thread_remove(g_speed_task);
+    g_speed_task = nullptr;
+    g_fast_forward = false;
     for (auto& stage : g_stages) stage = ReplayStage{};
     g_decoded.clear();
     g_info = ReplayInfo{};
     g_stage = 0;
-    g_frame = g_fps_cursor = 0;
+    g_frame = g_input_cursor = g_fps_cursor = 0;
     g_display_offset = 0;
     g_ready = g_finished = g_started = false;
     g_saved = false;
@@ -237,6 +264,7 @@ bool replay_load(const char* name, bool from_dat) {
         cursor += 0x126c + header.data_size;
     }
     g_mode = ReplayMode::Playback;
+    create_speed_task();
     auto* app = app_context();
     app->selected_player = g_info.player;
     app->difficulty = g_info.difficulty;
@@ -251,6 +279,7 @@ bool replay_load(const char* name, bool from_dat) {
 void replay_begin_record(const ConfigBlob& config) {
     replay_close();
     g_mode = ReplayMode::Record;
+    create_speed_task();
     // 4615e0(Record) initializes +20c to -1; 462d20 resets it only after
     // the stage-card observation/capture, before the first recorded frame.
     g_frame = 0xffffffffu;
@@ -304,6 +333,7 @@ void replay_prepare_stage_cards() {
     compare_checkpoint(StageCards);
     input_battle_reset();
     g_ready = false;
+    g_speed_task->flags |= 2; // 462d20: join the pausable gameplay tasks.
     auto& header = g_stages[g_stage].header;
     if (g_mode == ReplayMode::Record) {
         capture_cards(header.initial_cards, header.initial_values, header.initial_selected);
@@ -350,18 +380,23 @@ void replay_start_stage() {
         player_refresh_power_options();
         apply_status(header.initial_status); // 46302f refreshes before 463040 restores status.
     }
-    g_frame = g_fps_cursor = 0;
+    g_frame = g_input_cursor = g_fps_cursor = 0;
     g_ready = true;
 }
 
 bool replay_next_input(uint32_t& held) {
-    if (!g_ready || g_finished) return false;
+    if (!g_ready) return false;
+    if (g_finished) {
+        ++g_frame; // 462bf9: +214 is -1; no per-stage input/FPS advance.
+        return false;
+    }
     auto& stage = g_stages[g_stage];
-    if (g_frame >= stage.frames.size()) {
+    if (g_input_cursor >= stage.frames.size()) {
+        ++g_input_cursor;
         ++g_frame;
         return false;
     }
-    const ReplayFrame& input = stage.frames[g_frame];
+    const ReplayFrame& input = stage.frames[g_input_cursor];
     if (input.held == 0xffff && input.pressed == 0xffff && input.released == 0xffff) {
         g_finished = true;
         return false;
@@ -370,6 +405,7 @@ bool replay_next_input(uint32_t& held) {
     // Keep its offset into the whole decoded file, including the next stage byte.
     g_display_offset = stage.fps_offset + g_fps_cursor;
     if (g_frame % 30 == 0) ++g_fps_cursor;
+    ++g_input_cursor;
     ++g_frame;
     held = input.held;
     return true;

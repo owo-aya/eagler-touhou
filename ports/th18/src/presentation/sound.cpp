@@ -400,8 +400,35 @@ DWORD WINAPI bgm_thread(LPVOID) {
     return 0;
 }
 
-// 4895a0 / 489e90：八块、每块半秒，块末尾通知同一个自动复位事件。
-// 48af10：指定秒数转换为采样帧后减一帧，重新填充并从环形缓冲的零点开始。
+// 4895a0 / 489e90 / 48a1a0: same buffer creation for a new track and 48af10 seek.
+// The owner creates the events/thread once; seek retains them and the source.
+void create_bgm_buffer() {
+    const BgmFmtEntry& entry = g_bgm.tracks[g_bgm.track];
+    DSBUFFERDESC desc = {};
+    desc.dwSize = sizeof(desc);
+    desc.dwFlags = DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPOSITIONNOTIFY |
+                   DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_GLOBALFOCUS | DSBCAPS_LOCSOFTWARE;
+    desc.dwBufferBytes = g_bgm.buffer_size;
+    desc.lpwfxFormat = reinterpret_cast<WAVEFORMATEX*>(const_cast<BgmWaveFormat*>(&entry.wave_format));
+    g_ds->CreateSoundBuffer(&desc, &g_bgm.buffer, nullptr);
+    IDirectSoundNotify* notify;
+    // 原版 0x4ad83c，局部 GUID 避免额外依赖 dxguid.lib。
+    constexpr GUID notify_id = {0xb0210783, 0x89cd, 0x11d0, {0xaf, 0x08, 0x00, 0xa0, 0xc9, 0x25, 0xcd, 0x16}};
+    g_bgm.buffer->QueryInterface(notify_id, reinterpret_cast<void**>(&notify));
+    DSBPOSITIONNOTIFY positions[8];
+    for (DWORD block = 0; block < 8; ++block)
+        positions[block] = {(block + 1) * g_bgm.block_size - 1, g_bgm.notification};
+    notify->SetNotificationPositions(8, positions);
+    notify->Release();
+    void* pcm;
+    DWORD bytes;
+    g_bgm.buffer->Lock(0, g_bgm.buffer_size, &pcm, &bytes, nullptr, nullptr, 0);
+    fill_pcm(pcm, bytes);
+    g_bgm.buffer->Unlock(pcm, bytes, nullptr, 0);
+    g_bgm.buffer->SetVolume(volume_db(0));
+    g_bgm.buffer->SetCurrentPosition(0);
+}
+
 void start_track(int track, double seconds) {
     if (g_ds == nullptr || track < 0 || track >= g_bgm.track_count) return;
     const BgmFmtEntry& entry = g_bgm.tracks[track];
@@ -429,32 +456,9 @@ void start_track(int track, double seconds) {
         open_dat();
         SetFilePointer(g_bgm.file, entry.track_offset + position, nullptr, FILE_BEGIN);
     }
-
-    DSBUFFERDESC desc = {};
-    desc.dwSize = sizeof(desc);
-    desc.dwFlags = DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPOSITIONNOTIFY |
-                   DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_GLOBALFOCUS | DSBCAPS_LOCSOFTWARE;
-    desc.dwBufferBytes = g_bgm.buffer_size;
-    desc.lpwfxFormat = reinterpret_cast<WAVEFORMATEX*>(const_cast<BgmWaveFormat*>(&entry.wave_format));
-    g_ds->CreateSoundBuffer(&desc, &g_bgm.buffer, nullptr);
     g_bgm.notification = CreateEventA(nullptr, FALSE, FALSE, nullptr);
     g_bgm.quit_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-    IDirectSoundNotify* notify;
-    // 原版 0x4ad83c，局部 GUID 避免额外依赖 dxguid.lib。
-    constexpr GUID notify_id = {0xb0210783, 0x89cd, 0x11d0, {0xaf, 0x08, 0x00, 0xa0, 0xc9, 0x25, 0xcd, 0x16}};
-    g_bgm.buffer->QueryInterface(notify_id, reinterpret_cast<void**>(&notify));
-    DSBPOSITIONNOTIFY positions[8];
-    for (DWORD block = 0; block < 8; ++block)
-        positions[block] = {(block + 1) * g_bgm.block_size - 1, g_bgm.notification};
-    notify->SetNotificationPositions(8, positions);
-    notify->Release();
-    void* pcm;
-    DWORD bytes;
-    g_bgm.buffer->Lock(0, g_bgm.buffer_size, &pcm, &bytes, nullptr, nullptr, 0);
-    fill_pcm(pcm, bytes);
-    g_bgm.buffer->Unlock(pcm, bytes, nullptr, 0);
-    g_bgm.buffer->SetVolume(volume_db(0));
-    g_bgm.buffer->SetCurrentPosition(0);
+    create_bgm_buffer();
     g_bgm.initial_seconds = seconds;
     g_bgm.paused_seconds = 0;
     QueryPerformanceCounter(&g_bgm.started);
@@ -644,6 +648,39 @@ double bgm_position() {
 void bgm_play_at(int track, double seconds) {
     bgm_stop();
     if (g_bgm_enabled) start_track(track, seconds);
+}
+
+void bgm_seek(double seconds) {
+    if (g_bgm.buffer == nullptr) return;
+    EnterCriticalSection(&g_bgm_lock);
+    // 48af10 stops/recreates only the buffer; the PCM source and worker survive.
+    g_bgm.buffer->Stop();
+    g_bgm.buffer->Release();
+    const BgmFmtEntry& entry = g_bgm.tracks[g_bgm.track];
+    int position = static_cast<int>(entry.wave_format.samples_per_sec * seconds) *
+                   entry.wave_format.block_align - entry.wave_format.block_align;
+    if (position < 0) position = 0;
+    if (g_bgm.preloaded[g_bgm.track] == nullptr) {
+        // 48acc0 adjusts a stream position by one loop segment only.
+        if (position >= entry.track_size) position += entry.intro_size - entry.track_size;
+        SetFilePointer(g_bgm.file, entry.track_offset + position, nullptr, FILE_BEGIN);
+    } else {
+        // The original preloaded branch resets its PCM pointer, ignoring offset.
+        position = 0;
+    }
+    g_bgm.read_position = position;
+    g_bgm.refill_offset = 0;
+    create_bgm_buffer();
+    // 48a440: clear fade/pause state, restore volume, restart the position clock.
+    g_bgm.fading = false;
+    g_bgm.fade_remaining = g_bgm.fade_total = 0;
+    InterlockedExchange(&g_bgm.paused, 0);
+    g_bgm.paused_seconds = 0;
+    g_bgm.initial_seconds = seconds;
+    QueryPerformanceCounter(&g_bgm.started);
+    g_bgm.playing = true;
+    g_bgm.buffer->Play(0, 0, DSBPLAY_LOOPING);
+    LeaveCriticalSection(&g_bgm_lock);
 }
 
 void bgm_stop() {

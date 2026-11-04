@@ -25,6 +25,14 @@
 static float g_frame_fps=0.0f;
 float platform_frame_fps() {return g_frame_fps;}
 
+static ThreadStatus app_logic_step(void* ctx) {
+    // 453460: A1 runs again on every replay A0x23 rescan, including input.
+    sound_update();
+    input_update(compare_enabled() ? compare_input() : input_sample_device());
+    frame_update(input_frame());
+    return app_context_step(ctx);
+}
+
 static HWND g_window;
 static int g_display_mode=3;
 static int g_desktop_width,g_desktop_height;
@@ -245,7 +253,7 @@ int platform_run(HINSTANCE hinst) {
     storage_log("init: sound ok");
 
     // 原版 FUN_00453db0：app 主线程进入 A 队列，优先级 1；创建时处于暂停标记。
-    Thread* app_thread = thread_create(app_context_step);
+    Thread* app_thread = thread_create(app_logic_step);
     thread_set_priority(app_thread, 1);
     thread_set_ctx(app_thread, app_context());
     thread_set_paused(app_thread, true);
@@ -298,9 +306,6 @@ int platform_run(HINSTANCE hinst) {
                 Sleep(10);
                 continue;
             }
-            uint32_t raw_bits = compare_enabled() ? compare_input() : input_sample_device();
-            input_update(raw_bits);
-            frame_update(input_frame());
             int32_t rc = thread_run_logic();
             compare_end_frame();
             if (rc <= 0) {
