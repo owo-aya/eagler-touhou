@@ -14,6 +14,7 @@
 #include "dev/compare.h"
 #include "../../../../toolchains/re/compare_fields.h"
 #include "core/rng.h"
+#include "stage/session.h"
 #include "player/player.h"
 #include "resources/dat.h"
 
@@ -38,6 +39,9 @@ bool g_ready = false;
 bool g_finished = false;
 bool g_started = false;
 bool g_saved = false; // Original replay object +0x218 bit 0.
+// FPS manager +0x20/+0x28, independent of the replay object's lifetime.
+double g_slow_frames = 0.0;
+double g_slow_total = 0.0;
 
 int32_t status_int(const uint8_t* status, size_t offset) {
     int32_t value;
@@ -417,19 +421,42 @@ uint32_t replay_spell_time(int32_t index, uint32_t value) {
 
 uint32_t replay_compare_frame() { return g_frame; }
 
-void replay_finish_run(bool cleared, float slow_rate) {
+void replay_reset_slow_rate() {
+    // 44313a: every stage load, including retained-replay stage transfers.
+    g_slow_frames = g_slow_total = 0.0;
+}
+
+void replay_sample_slow_rate(float fps) {
+    // 472926: sampled after Present, once per completed FPS window. Shop,
+    // playback and result sequences have no additional exclusion here.
+    if (stage_session() == nullptr || (stage_session_flags() & 0x14) != 0) return;
+    g_slow_total += 60.0;
+    g_slow_frames += fps > 57.0f ? 60.0 : static_cast<double>(fps);
+}
+
+float replay_current_slow_rate() {
+    // 457932 / 4620bc: divide doubles, narrow before the single-precision
+    // multiply/subtract. Zero samples retain the original 0/0 result.
+    const float ratio = static_cast<float>(g_slow_frames / g_slow_total);
+    const float percent = ratio * 100.0f;
+    return 100.0f - percent;
+}
+
+void replay_finish_run(bool cleared) {
     if (g_mode != ReplayMode::Record) return;
     g_info.date = static_cast<int64_t>(std::time(nullptr));
     g_info.score = static_cast<uint32_t>(status_int(reinterpret_cast<const uint8_t*>(&g_status), 0x20));
     g_info.continues = status_int(reinterpret_cast<const uint8_t*>(&g_status), 0x28);
     g_info.last_stage = cleared ? 8 : g_stage;
-    g_info.slow_rate = slow_rate;
+    g_info.slow_rate = replay_current_slow_rate();
 }
 
 bool replay_save(int32_t slot, const char* name) {
     if (!g_saved && g_info.last_stage < 8)
         g_stages[g_stage].frames.push_back({0xffff, 0xffff, 0xffff});
     g_info.score = g_status.score;
+    // 4620bc computes this for every actual save, including repeated saves.
+    g_info.slow_rate = replay_current_slow_rate();
     std::memset(g_info.name, ' ', 8);
     const size_t name_size = std::strlen(name);
     std::memcpy(g_info.name, name, name_size < 8 ? name_size : 8);

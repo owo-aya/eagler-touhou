@@ -396,7 +396,7 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
                 menu->ranking_index = score_insert_ranking(session().player,
                     static_cast<int>(session().difficulty), g_status.score,
                     session().stage, g_status.continues, std::time(nullptr),
-                    static_cast<uint32_t>(replay_info().slow_rate),
+                    replay_current_slow_rate(),
                     "        "); // 457870 stores a blank name until entry is confirmed.
             if (menu->reason == IngameMenuReason::GameOver && session().mode == GameMode::Full &&
                 menu->ranking_index >= 0)

@@ -127,7 +127,12 @@ bool replay_display_fps(uint8_t& fps);
 void replay_shop_result();
 // FUN_00473390 stores the spell timing value in this existing format field.
 uint32_t replay_spell_time(int32_t index, uint32_t value);
+// 4728a0's FPS-window accumulation; 44313a resets it on every stage load.
+// Paused/loading samples are excluded; shops and playback use the same counter.
+void replay_reset_slow_rate();
+void replay_sample_slow_rate(float fps);
+float replay_current_slow_rate();
 // 00461e40 / save-menu selection: update metadata without stopping recording.
 // 00461e90 appends the partial-run terminator only on the first actual save.
-void replay_finish_run(bool cleared, float slow_rate);
+void replay_finish_run(bool cleared);
 bool replay_save(int32_t slot, const char* name);

@@ -592,7 +592,7 @@ void stage_finish() {
     app_context()->ending_index = continued ? session().player + 8 :
         session().player * 2 + (has_blank ? 0 : 1);
     app_context()->run_cleared = true;
-    replay_finish_run(true, replay_info().slow_rate);
+    replay_finish_run(true);
 }
 
 // 00418c20 / 00417880: Shop runs before the pause controller and Session.
@@ -808,6 +808,7 @@ void stage_session_load(StageSession* s) {
     storage_log("session: obj mgr ok");
     laser::create_laser_manager();
     storage_log("session: laser mgr ok");
+    replay_reset_slow_rate(); // 44313a, also on cross-stage continuation.
     storage_log("session create: threads");
 
     // 44319d -> 45d5e0: refresh after replay/card/resource loading, rather

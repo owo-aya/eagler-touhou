@@ -65,7 +65,7 @@ void enter_name(ReplayMenu* menu) {
     while (menu->name_length > 0 && menu->name[menu->name_length - 1] == ' ')
         --menu->name_length;
     menu->character = std::memcmp(menu->name, "        ", 8) == 0 ? 0 : 90;
-    replay_finish_run(menu->mode == ReplayMenuMode::ClearSave, replay_info().slow_rate);
+    replay_finish_run(menu->mode == ReplayMenuMode::ClearSave);
     menu->save_info = replay_info();
     change_page(menu, ReplayPage::Name);
     sound_play_se(7);

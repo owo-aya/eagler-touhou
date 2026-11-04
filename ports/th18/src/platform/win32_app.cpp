@@ -17,6 +17,7 @@
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "resources/dat.h"
+#include "replay/replay.h"
 #include "storage/storage.h"
 #include "gameplay/score_data.h"
 #include "stage/stage.h"
@@ -323,9 +324,11 @@ int platform_run(HINSTANCE hinst) {
                 // 4728a0 runs after Present: publish the preceding window,
                 // then count this frame towards the next sample.
                 LARGE_INTEGER presented;QueryPerformanceCounter(&presented);
+                if(presented.QuadPart<fps_start.QuadPart)fps_start=presented; // 4728c4
                 const double elapsed=double(presented.QuadPart-fps_start.QuadPart)/double(freq.QuadPart);
                 if(elapsed>=1.0) {
                     g_frame_fps=float(double(fps_frames)/elapsed);
+                    replay_sample_slow_rate(g_frame_fps);
                     fps_start=presented;fps_frames=0;
                 }
                 ++fps_frames;

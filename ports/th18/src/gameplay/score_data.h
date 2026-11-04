@@ -24,7 +24,7 @@ void score_mark_achievement(int id);
 // score_div10 is the internal score, matching GameSession::score.
 int score_insert_ranking(int player, int difficulty, uint32_t score_div10,
                          int stage, int continues, int64_t timestamp,
-                         uint32_t slowdown, const char* name);
+                         float slowdown, const char* name);
 // FUN_00444650 / FUN_00458e40 / FUN_00443dc0. Call for live play, not replay.
 void score_record_clear(int player, int difficulty, bool continued);
 void score_record_practice(int player, int difficulty, int stage,

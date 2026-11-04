@@ -260,7 +260,7 @@ void score_mark_achievement(int id) {
 
 int score_insert_ranking(int player, int difficulty, uint32_t score_div10,
                          int stage, int continues, int64_t timestamp,
-                         uint32_t slowdown, const char* name) {
+                         float slowdown, const char* name) {
     uint8_t* records = g_score.character[player] + 0x10 + difficulty * 0x140;
     for (int rank = 0; rank < 10; ++rank) {
         uint8_t* record = records + rank * 0x20;
@@ -271,7 +271,7 @@ int score_insert_ranking(int player, int difficulty, uint32_t score_div10,
             record[5] = static_cast<uint8_t>(continues);
             std::memcpy(record + 6, name, std::strlen(name) + 1);
             *reinterpret_cast<int64_t*>(record + 0x10) = timestamp;
-            *reinterpret_cast<uint32_t*>(record + 0x18) = slowdown;
+            *reinterpret_cast<float*>(record + 0x18) = slowdown;
             return rank;
         }
     }

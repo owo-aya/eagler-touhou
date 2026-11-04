@@ -342,7 +342,7 @@ void enter_clear_result(TitleMenu* menu)
     menu->character = menu->name_length == 0 ? 0 : 90;
     menu->ranking_index = score_insert_ranking(session().player,
         static_cast<int>(session().difficulty), g_status.score, 8, g_status.continues,
-        std::time(nullptr), static_cast<uint32_t>(replay_info().slow_rate), "        ");
+        std::time(nullptr), replay_current_slow_rate(), "        ");
     menu->state = 15;
     set_substate(menu, 1);
 }
@@ -497,7 +497,7 @@ void render_clear_result(const TitleMenu* menu)
                 "%2d  %.8s  %9u%d  %.4d/%.2d/%.2d %.2d:%.2d  %s  %2.1f%%", rank + 1,
                 reinterpret_cast<const char*>(record + 6), score, record[5],
                 utc->tm_year + 1900, utc->tm_mon + 1, utc->tm_mday, utc->tm_hour, utc->tm_min,
-                stage, static_cast<float>(*reinterpret_cast<const uint32_t*>(record + 0x18)));
+                stage, *reinterpret_cast<const float*>(record + 0x18));
         }
     }
     if (menu->ranking_index >= 0) {
