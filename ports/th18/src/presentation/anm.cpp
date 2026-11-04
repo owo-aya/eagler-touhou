@@ -951,16 +951,19 @@ void anm_draw_vm(AnmVm* vm)
     }
     if(!batched)set_matrix(dev, D3DTS_WORLD, world);
 
-    const float half_w = vm->sprite_w * 0.5f;
-    const float half_h = vm->sprite_h * 0.5f;
+    const float width = primitive ? vm->rot_x : vm->sprite_w;
+    const float height = primitive ? vm->rot_y : vm->sprite_h;
+    const float half_w = width * 0.5f;
+    const float half_h = height * 0.5f;
     const int anchor_x = (vm->flags2 >> 22) & 3;
     const int anchor_y = (vm->flags2 >> 24) & 3;
-    const float left = (anchor_x == 1 ? 0.0f : (anchor_x == 2 ? -vm->sprite_w : -half_w)) -
-                      (render_type == 8 ? 0.0f : vm->origin_x);
-    const float top = (anchor_y == 1 ? 0.0f : (anchor_y == 2 ? -vm->sprite_h : -half_h)) -
-                     (render_type == 8 ? 0.0f : vm->origin_y);
-    const float right = left + vm->sprite_w;
-    const float bottom = top + vm->sprite_h;
+    const float left = (anchor_x == 1 ? 0.0f : (anchor_x == 2 ? -width : -half_w)) -
+                      (render_type == 8 || primitive ? 0.0f : vm->origin_x);
+    const float top = (anchor_y == 1 ? 0.0f : (anchor_y == 2 ? -height : -half_h)) -
+                     (render_type == 8 || primitive ? 0.0f : vm->origin_y);
+    const float right = left + width;
+    const float bottom = top + height;
+    if (primitive) color = vm->color;
     uint32_t right_color = color;
     if (render_type == 0x14 || render_type == 0x16)
         right_color = vm->color_alt;
@@ -1006,126 +1009,161 @@ void anm_draw_vm(AnmVm* vm)
         ++manager->draw_count;
         return;
     }
-    if (render_type == 0x12) {
-        // 481210 -> 482e70：无纹理的闭合线圆；605的半径不是精灵宽高。
+    // 481210's untextured primitives also bypass world/view/projection.
+    // Emitters use manager +d8/+dc (camera integer screen offsets), not
+    // +d0/+d4 (camera +fc/+100 shake). The port already maps camera origins
+    // into its final scene; none of these primitives inherits projection shake.
+    const float raster_scale = gfx_render_scale();
+    const auto primitive_vertex = [&](float x, float y, uint32_t vertex_color) {
+        return ScreenVertex{x * 0.5f * raster_scale,
+                            y * 0.5f * raster_scale,
+                            0, 1, vertex_color, 0, 0};
+    };
+    const auto primitive_quad = [&](float extra_height) {
+        ScreenVertex screen[4];
+        for (int i = 0; i < 4; ++i) {
+            screen[i] = primitive_vertex(vertices[i].x * world._11 + vertices[i].y * world._21 + world._41,
+                                         vertices[i].x * world._12 + vertices[i].y * world._22 + world._42,
+                                         vertices[i].color);
+            // 482b40 grows the already raster-scaled height by one native pixel.
+            const float top_offset = anchor_y == 1 ? 0.0f : anchor_y == 2 ? -1.0f : -0.5f;
+            const float displacement = (top_offset + (i < 2 ? 0.0f : 1.0f)) * extra_height;
+            screen[i].x -= sz * displacement;
+            screen[i].y += cz * displacement;
+            if (extra_height != 0.0f)
+                screen[i].color = (screen[i].color & 0xffffffu) | ((screen[i].color >> 1) & 0x7f000000u);
+        }
+        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, screen, sizeof(ScreenVertex));
+    };
+    if (render_type == 0x12 || render_type == 0x11) {
         const int segments = static_cast<int>(vm->frame_counter);
-        float radius = vm->rot_x * vm->scale_x * size_scale;
+        float radius = vm->rot_x * vm->scale_x;
         if (vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0)
             radius *= static_cast<const AnmVm*>(vm->parent)->scale_x;
-        std::vector<SpriteVertex> line(segments + 1);
-        for (int i = 0; i <= segments; ++i) {
-            const float angle = rotation_z + i * 6.283185482f / segments;
-            line[i] = {world._41 + std::cos(angle) * radius,
-                       world._42 + std::sin(angle) * radius, 0, color, 0, 0};
+        radius *= size_scale;
+        const bool filled = render_type == 0x11;
+        std::vector<ScreenVertex> circle(segments + (filled ? 2 : 1));
+        if (filled) {
+            circle[0] = {world._41 * 0.5f * raster_scale, world._42 * 0.5f * raster_scale,
+                         0, 1, vm->color, 0, 0};
         }
-        D3DMATRIX identity{};
-        identity._11 = identity._22 = identity._33 = identity._44 = 1;
-        set_matrix(dev, D3DTS_WORLD, identity);
-        dev->DrawPrimitiveUP(D3DPT_LINESTRIP, segments, line.data(), sizeof(SpriteVertex));
+        float angle = rotation_z;
+        const float angle_step = 6.283185482f / segments;
+        for (int i = 0; i <= segments; ++i) {
+            circle[i + (filled ? 1 : 0)] = primitive_vertex(
+                world._41 + std::cos(angle) * radius,
+                world._42 + std::sin(angle) * radius,
+                filled ? vm->color_alt : vm->color);
+            angle += angle_step;
+            int wraps = 0;
+            while (angle > 3.1415927410125732f) {
+                angle -= 6.2831854820251465f;
+                if (wraps++ >= 0x21) break;
+            }
+            while (angle < -3.1415927410125732f) {
+                angle += 6.2831854820251465f;
+                if (wraps++ >= 0x21) break;
+            }
+        }
+        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        dev->DrawPrimitiveUP(filled ? D3DPT_TRIANGLEFAN : D3DPT_LINESTRIP,
+                             segments, circle.data(), sizeof(ScreenVertex));
         ++manager->draw_count;
         return;
     }
-    if (render_type == 0x11 || render_type == 0x1c)
-    {
-        const uint8_t factors[4] = {manager->color_b, manager->color_g, manager->color_r, manager->color_a};
-        const auto modulate = [&](uint32_t raw_color) {
-            uint32_t result = 0;
-            for (int i = 0; i < 4; ++i)
-                result |= std::min(255u, ((raw_color >> (i * 8)) & 255) * factors[i] >> 7) << (i * 8);
-            return result;
-        };
-        const uint32_t primary = modulate(vm->color), secondary = modulate(vm->color_alt);
-        if (render_type == 0x1c) {
-            // sub_482810：两点在左边、尖端在右边中心，原调用绘制一个三角形。
-            SpriteVertex triangle[3] = {
-                {left, top, 0, primary, 0, 0},
-                {right, (top + bottom) * .5f, 0, secondary, 0, 0},
-                {left, bottom, 0, primary, 0, 0},
-            };
-            dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 1, triangle, sizeof(SpriteVertex));
-        } else {
-            // sub_482c10：圆心为主色，整圈周缘为副色。
-            const int segments = static_cast<int>(vm->frame_counter);
-            float radius = vm->rot_x * vm->scale_x * size_scale;
-            if (vm->parent && !(vm->flags3 & 0x40000))
-                radius *= static_cast<const AnmVm*>(vm->parent)->scale_x;
-            std::vector<SpriteVertex> fan(segments + 2);
-            fan[0] = {world._41, world._42, 0, primary, 0, 0};
-            for (int i = 0; i <= segments; ++i) {
-                const float angle = rotation_z + i * 6.283185482f / segments;
-                fan[i + 1] = {world._41 + std::cos(angle) * radius,
-                              world._42 + std::sin(angle) * radius, 0, secondary, 0, 0};
-            }
-            D3DMATRIX identity{};
-            identity._11 = identity._22 = identity._33 = identity._44 = 1;
-            set_matrix(dev, D3DTS_WORLD, identity);
-            dev->DrawPrimitiveUP(D3DPT_TRIANGLEFAN, segments, fan.data(), sizeof(SpriteVertex));
-        }
-        manager->draw_count++;
+    if (render_type == 0x1c) {
+        // 482810: two left vertices use the primary color, the right tip the secondary.
+        const float x[3] = {left, right, left};
+        const float y[3] = {top, (top + bottom) * 0.5f, bottom};
+        ScreenVertex triangle[3];
+        for (int i = 0; i < 3; ++i)
+            triangle[i] = primitive_vertex(x[i] * world._11 + y[i] * world._21 + world._41,
+                                           x[i] * world._12 + y[i] * world._22 + world._42,
+                                           i == 1 ? vm->color_alt : vm->color);
+        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 1, triangle, sizeof(ScreenVertex));
+        ++manager->draw_count;
         return;
     }
     if (render_type == 9 || render_type == 0xd || render_type == 0xe)
     {
-        // sub_47bef0 -> 480f70：两个半径组成贴图条带，scale_x为厚度、scale_y为半径。
+        // 47bef0 builds XYZRHW vertices; 480f70 submits them unchanged (FVF 144).
+        // The center has already passed 4063d0. Neither the STD projection nor
+        // the camera's shake translation participates in this path.
+        if ((vm->color >> 24) == 0) return;
         const int points = static_cast<int>(vm->frame_counter);
         const int repeat = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(vm) + 0x4a8);
-        float outer = (vm->scale_y + vm->scale_x * 0.5f) * size_scale;
-        float inner = (vm->scale_y - vm->scale_x * 0.5f) * size_scale;
+        float outer = vm->scale_y + vm->scale_x * 0.5f;
+        float inner = vm->scale_y - vm->scale_x * 0.5f;
         if (vm->parent && !(vm->flags3 & 0x40000)) {
             const auto* parent = static_cast<const AnmVm*>(vm->parent);
             outer *= parent->scale_x;
             inner *= parent->scale_y;
         }
-        uint32_t raw_color = render_type == 9 || (vm->flags2 & 0xe0000) == 0 ? vm->color : vm->color_alt;
-        const uint8_t channels[4] = {manager->color_b, manager->color_g, manager->color_r, manager->color_a};
-        color = 0;
-        for (int i = 0; i < 4; ++i)
-            color |= std::min(255u, ((raw_color >> (i * 8)) & 255) * channels[i] >> 7) << (i * 8);
-        const float center_x = world._41;
-        const float center_y = world._42;
+        outer *= size_scale * 0.5f * raster_scale;
+        inner *= size_scale * 0.5f * raster_scale;
+        const uint32_t secondary = (vm->flags2 & 0xe0000) == 0 ? vm->color : vm->color_alt;
+        const uint32_t outer_color = render_type == 9 ? vm->color : secondary;
+        const float center_x = position[0] * raster_scale;
+        const float center_y = position[1] * raster_scale;
+        const float z = position[2] * raster_scale;
         const float span = render_type == 9 ? 6.283185482f : vm->rot_a;
-        const float start = vm->rot_z - (render_type == 0xd ? span * 0.5f : 0.0f);
-        std::vector<SpriteVertex> strip(vm->draw_arg * 2);
-        for (int i = 0; i < points; ++i) {
-            const float ratio = static_cast<float>(i) / (points - 1);
-            const float angle = start + span * ratio;
+        float angle = vm->rot_z - (render_type == 0xd ? span * 0.5f : 0.0f);
+        if (render_type != 9) {
+            int wraps = 0;
+            while (angle > 3.1415927410125732f) {
+                angle -= 6.2831854820251465f;
+                if (wraps++ >= 0x21) break;
+            }
+            while (angle < -3.1415927410125732f) {
+                angle += 6.2831854820251465f;
+                if (wraps++ >= 0x21) break;
+            }
+        }
+        const float angle_step = span / (points - 1);
+        const float v_step = static_cast<float>(repeat) / (points - 1);
+        float v = 0.0f;
+        std::vector<ScreenVertex> strip(vm->draw_arg * 2);
+        const int generated = render_type == 9 ? points - 1 : points;
+        for (int i = 0; i < generated; ++i) {
             const float c = std::cos(angle), s = std::sin(angle);
-            const float v = ratio * repeat + vm->uv_offset_v;
-            strip[i * 2] = {center_x + outer * c, center_y + outer * s, 0,
-                            color, vm->uv[0] + vm->uv_offset_u, v};
-            strip[i * 2 + 1] = {center_x + inner * c, center_y + inner * s, 0,
-                                color, vm->uv[2] + vm->uv_offset_u, v};
+            strip[i * 2] = {center_x + outer * c, center_y + outer * s, z, 1,
+                            outer_color, vm->uv[0] + vm->uv_offset_u, v + vm->uv_offset_v};
+            strip[i * 2 + 1] = {center_x + inner * c, center_y + inner * s, z, 1,
+                                secondary, vm->uv[2] + vm->uv_offset_u, v + vm->uv_offset_v};
+            angle += angle_step;
+            v += v_step;
+            int wraps = 0;
+            while (angle > 3.1415927410125732f) {
+                angle -= 6.2831854820251465f;
+                if (wraps++ >= 0x21) break;
+            }
+            while (angle < -3.1415927410125732f) {
+                angle += 6.2831854820251465f;
+                if (wraps++ >= 0x21) break;
+            }
         }
         if (render_type == 9) {
-            // 闭环最后一对复制第一对位置，V继续累加到重复数。
-            strip[(points - 1) * 2].x = strip[0].x;
-            strip[(points - 1) * 2].y = strip[0].y;
-            strip[(points - 1) * 2 + 1].x = strip[1].x;
-            strip[(points - 1) * 2 + 1].y = strip[1].y;
+            strip[(points - 1) * 2] = strip[0];
+            strip[(points - 1) * 2 + 1] = strip[1];
+            strip[(points - 1) * 2].v = v + vm->uv_offset_v;
+            strip[(points - 1) * 2 + 1].v = v + vm->uv_offset_v;
         }
-        D3DMATRIX identity{};
-        identity._11 = identity._22 = identity._33 = identity._44 = 1;
-        set_matrix(dev, D3DTS_WORLD, identity);
-        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, points * 2 - 2, strip.data(), sizeof(SpriteVertex));
+        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, points * 2 - 2, strip.data(), sizeof(ScreenVertex));
         manager->draw_count++;
         return;
     }
     if (render_type == 0x15 || render_type == 0x16)
     {
-        // sub_482b40：先画高一像素、alpha 减半的边缘，再画原尺寸。
-        SpriteVertex edge[4];
-        std::memcpy(edge, vertices, sizeof(edge));
-        const float top_offset = anchor_y == 1 ? 0.0f : (anchor_y == 2 ? -1.0f : -0.5f);
-        const float bottom_offset = top_offset + 1.0f;
-        for (int i = 0; i < 4; ++i)
-        {
-            edge[i].y += i < 2 ? top_offset : bottom_offset;
-            edge[i].color = (edge[i].color & 0xffffffu) | ((edge[i].color >> 1) & 0x7f000000u);
-        }
-        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, edge, sizeof(SpriteVertex));
+        // 482b40: an extra native raster pixel and half alpha, then the normal quad.
+        primitive_quad(1.0f);
         manager->draw_count++;
     }
-    if (render_type == 8 && !background_3d) {
+    if (primitive) {
+        primitive_quad(0.0f);
+    } else if (render_type == 8 && !background_3d) {
         // 480160保留三维顶点，54950用屏幕平面的透视相机；不能把旋转后的Z压在0..1。
         // 世界XY仍使用本层已映射到最终Scene的原点，camera1的离屏裁剪在此等价折入viewport。
         D3DVIEWPORT9 previous_viewport;
@@ -2629,8 +2667,8 @@ void anm_execute_script(AnmVm* vm)
 
         case 606: // 渲染类型 0x14（原版 case 0x49）
             vm->flags2 = (vm->flags2 & 0xd3ffffffu) | 0x50000000u;
-            vm->sprite_w = *reinterpret_cast<const float*>(payload);
-            vm->sprite_h = *reinterpret_cast<const float*>(payload + 4);
+            vm->rot_x = vm->sprite_w = *reinterpret_cast<const float*>(payload);
+            vm->rot_y = vm->sprite_h = *reinterpret_cast<const float*>(payload + 4);
             vm->script_cursor += length;
             break;
 
@@ -2656,8 +2694,8 @@ void anm_execute_script(AnmVm* vm)
 
         case 608: // 渲染类型 0x16（原版 case 0x4b）
             vm->flags2 = (vm->flags2 & 0xdbffffffu) | 0x58000000u;
-            vm->sprite_w = *reinterpret_cast<const float*>(payload);
-            vm->sprite_h = *reinterpret_cast<const float*>(payload + 4);
+            vm->rot_x = vm->sprite_w = *reinterpret_cast<const float*>(payload);
+            vm->rot_y = vm->sprite_h = *reinterpret_cast<const float*>(payload + 4);
             vm->script_cursor += length;
             break;
 

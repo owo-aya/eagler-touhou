@@ -531,8 +531,8 @@ void draw_overlay(BackgroundOverlay& overlay) {
     device->SetTransform(D3DTS_VIEW, &view);
     device->SetTransform(D3DTS_PROJECTION, &projection);
     device->SetRenderState(D3DRS_FOGENABLE, FALSE);
-    // 0041d260 / 0041e350 pass the script position unchanged. Camera viewport
-    // and screen-shake offsets are shared by all render types.
+    // 41d260 / 41e350 pass the script position unchanged. Only XYZ geometry
+    // consumes this projection; 47bef0/481210 screen primitives bypass it.
     anm_draw_vm(overlay.vm);
 }
 
