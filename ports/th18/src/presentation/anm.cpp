@@ -2736,9 +2736,9 @@ void anm_execute_script(AnmVm* vm)
         // 的附加位移而不是 +0x30 的位置。
         case 400:
         {
-            const float values[3] = {float_argument(vm, payload, mask, 0),
-                                     float_argument(vm, payload, mask, 1),
-                                     float_argument(vm, payload, mask, 2)};
+            // Both 478580 case11 branches resolve Z/Y/X before writing XYZ.
+            float values[3];
+            for(int axis=2;axis>=0;--axis)values[axis]=float_argument(vm,payload,mask,axis);
             if ((vm->flags2 & 0x400) != 0)
             {
                 float* extra = reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm) + 0x4e4);
@@ -2759,12 +2759,10 @@ void anm_execute_script(AnmVm* vm)
         // 401 = 设置旋转：3 个 float 写 +0x3c/+0x40/+0x44（原版 case 0x12），flags2 |= 4。
         case 401:
         {
-            const float values[3] = {float_argument(vm, payload, mask, 0),
-                                     float_argument(vm, payload, mask, 1),
-                                     float_argument(vm, payload, mask, 2)};
-            vm->rot_a = values[0];
-            vm->rot_b = values[1];
-            vm->rot_z = values[2];
+            // case12 writes each axis before resolving the next alias.
+            vm->rot_a = float_argument(vm, payload, mask, 0);
+            vm->rot_b = float_argument(vm, payload, mask, 1);
+            vm->rot_z = float_argument(vm, payload, mask, 2);
             vm->flags2 |= 4u;
             vm->script_cursor += length;
             break;
@@ -2773,10 +2771,8 @@ void anm_execute_script(AnmVm* vm)
         // 402 = 设置缩放：2 个 float 写 +0x54/+0x58（原版 case 0x13），flags2 |= 8。
         case 402:
         {
-            const float values[2] = {float_argument(vm, payload, mask, 0),
-                                     float_argument(vm, payload, mask, 1)};
-            vm->scale_x = values[0];
-            vm->scale_y = values[1];
+            vm->scale_x = float_argument(vm, payload, mask, 0);
+            vm->scale_y = float_argument(vm, payload, mask, 1);
             vm->flags2 |= 8u;
             vm->script_cursor += length;
             break;
@@ -2786,6 +2782,9 @@ void anm_execute_script(AnmVm* vm)
         case 420: // 47a82e: 起点、终点和两端切向量构成 Hermite 轨迹。
         case 433: // 同一个位置插值器，目标由angle/radius换算。
         {
+            // case18/case32 resolve duration before any target operands.
+            int32_t duration=*reinterpret_cast<const int32_t*>(payload);
+            if(instr->type!=420 && (mask&1))duration=anm_vm_get_var(vm,duration);
             uint8_t* base = reinterpret_cast<uint8_t*>(vm) + 0x90;
             float* f = reinterpret_cast<float*>(base);
             int32_t* i = reinterpret_cast<int32_t*>(base);
@@ -2793,6 +2792,7 @@ void anm_execute_script(AnmVm* vm)
             const float* position=vm->flags2&0x400u?
                 reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4):&vm->pos_x;
             std::memcpy(f,position,3*sizeof(float));
+            if(instr->type!=420)i[20]=duration;
             if(instr->type==420) {
                 // 47a82e resolves start/end tangents, duration, then target Z/Y/X.
                 // Keep this order for random expressions; pl00 also needs bit 8.
@@ -2808,16 +2808,10 @@ void anm_execute_script(AnmVm* vm)
                 f[4] = std::sin(angle) * radius;
                 f[5] = 0;
             } else {
-                f[3] = float_argument(vm, payload, mask, 2);
-                f[4] = float_argument(vm, payload, mask, 3);
-                f[5] = float_argument(vm, payload, mask, 4);
+                for(int axis=2;axis>=0;--axis)f[3+axis]=float_argument(vm,payload,mask,2+axis);
             }
             i[15] = -1;
             i[19] = 1;
-            if(instr->type!=420) {
-                i[20] = *reinterpret_cast<const int32_t*>(payload);
-                if (mask & 1) i[20] = anm_vm_get_var(vm, i[20]);
-            }
             i[21] = instr->type==420?8:*reinterpret_cast<const int32_t*>(payload+4);
             vm->script_cursor += length;
             break;
