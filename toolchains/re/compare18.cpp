@@ -70,9 +70,9 @@ void visual_rng_boundary(int index) {
     b[0] = word(kCardRng) & 0xffff; b[1] = word(kCardRng + 4);
     b[2] = word(kInput); b[3] = word(kInput + 0xc);
     b[4] = word(kBattleInput); b[5] = word(kBattleInput + 0xc);
-    const uint32_t bomb = word(0x4cf2b8), session = word(kSessionPointer);
+    const uint32_t bomb = word(0x4cf2b8), gui = word(0x4cf2e0);
     b[6] = bomb && word(bomb + 0x30) != 0;
-    b[7] = session && word(session + 0x1b0) != 0;
+    b[7] = gui && word(gui + 0x1b0) != 0;
 }
 void write(uint32_t address, const void* data, size_t size) {
     if (!WriteProcessMemory(original.process.hProcess, reinterpret_cast<void*>(address), data, size, nullptr))
