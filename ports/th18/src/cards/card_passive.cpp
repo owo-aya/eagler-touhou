@@ -197,6 +197,10 @@ bool equip(AbilityCard* card) {
             }
         }
         return false;
+    default:
+        // 413020 is slot1 for every other card, including the slot0
+        // consumables and Pache. It returns zero without consuming bit2.
+        return false;
     }
     if (live) card->flags_50 &= ~2u;
     return false;
