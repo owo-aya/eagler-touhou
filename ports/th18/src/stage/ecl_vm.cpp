@@ -938,7 +938,7 @@ static void bullet_cancel(EnemyBullet& b,int kind) {
     b.age=0;b.collision_time=0;
 }
 // 4297a0: unconditional full-field cancellation includes delayed bullets.
-static void clear_all_enemy_bullets() {
+void clear_all_enemy_bullets() {
     for(auto& b:g_enemy_bullets)if(!b.removed && b.cancel_state!=3) {
         bullet_cancel(b,0);
     }
@@ -1103,6 +1103,46 @@ static void enemy_defeat(Enemy& e) {
         script_threads_run(e.thread,0.0f);
         e.death_sub=nullptr;
     }
+}
+// 488d50 marks the visual tree; A22, rather than the cleanup caller, frees it.
+static void mark_enemy_visual(AnmVm* vm) {
+    if(vm->flags3&0x10000000u)return;
+    vm->flags3=(vm->flags3&~0x100u)|0x80u;
+    for(auto* child=vm->child_head;child;child=child->sibling_next)
+        mark_enemy_visual(child);
+}
+// 430710 / 430910 / 430b20 share the cleanup body and wave-clock side effects.
+static void cleanup_enemies(int op,int group) {
+    for(auto* node=g_enemy_manager->enemy_head;node;) {
+        auto* next=node->next;auto& target=*node->self;
+        if(((target.flag&0xc004a0u)==0 || (target.flag&0x100)) &&
+           (op!=551 || target.group_id==group)) {
+            auto* raw=reinterpret_cast<uint8_t*>(&target);
+            std::memset(raw+0x6240,0,0xc0);target.drop_kind=0;
+            *reinterpret_cast<float*>(raw+0x62f8)=*reinterpret_cast<float*>(raw+0x62fc)=32;
+            *reinterpret_cast<int32_t*>(raw+0x62e4)=-1;
+            *reinterpret_cast<uint32_t*>(raw+0x62f4)=1;
+            target.last_hit_x=0;target.last_hit_y=192;target.field6828=0;
+            if(op==571)target.death_sub=nullptr;
+            enemy_defeat(target);
+            for(auto*& vm:target.visual)if(vm) {
+                mark_enemy_visual(vm);
+                anm_manage_vm(vm,nullptr);
+                vm=nullptr;
+            }
+            target.flag|=0x2000000;
+        }
+        node=next;
+    }
+    auto* manager=g_enemy_manager;manager->field_a4=0;manager->field98=manager->wave_index;
+    if(g_speed_scale>0.99f && g_speed_scale<1.01f) {
+        ++manager->wave_index;manager->wave_frac+=1.0f;
+    } else {
+        manager->wave_frac+=g_speed_scale;manager->wave_index=int32_t(manager->wave_frac);
+    }
+}
+void clear_enemies() {
+    cleanup_enemies(525,0);
 }
 static void enemy_restart(Enemy& e,const char* sub) {
     script_threads_reset(e,sub);
@@ -2107,33 +2147,7 @@ static int32_t enemy_exec(void* host) {
         // 430710/430910/430b20: clear weight before running any death ECL.
         // 551 filters the group; 571 also suppresses the death ECL itself.
         const int group=op==551?arg_int(e,0):0;
-        for(auto* node=g_enemy_manager->enemy_head;node;) {
-            auto* next=node->next;auto& target=*node->self;
-            if(((target.flag&0xc004a0u)==0 || (target.flag&0x100)) &&
-               (op!=551 || target.group_id==group)) {
-                auto* raw=reinterpret_cast<uint8_t*>(&target);
-                std::memset(raw+0x6240,0,0xc0);target.drop_kind=0;
-                *reinterpret_cast<float*>(raw+0x62f8)=*reinterpret_cast<float*>(raw+0x62fc)=32;
-                *reinterpret_cast<int32_t*>(raw+0x62e4)=-1;
-                *reinterpret_cast<uint32_t*>(raw+0x62f4)=1;
-                target.last_hit_x=0;target.last_hit_y=192;target.field6828=0;
-                if(op==571)target.death_sub=nullptr;
-                enemy_defeat(target);
-                for(auto*& vm:target.visual)if(vm) {
-                    if(vm->flags3&0x10000000)anm_manage_vm(vm,nullptr);
-                    else anm_vm_free(vm);
-                    vm=nullptr;
-                }
-                target.flag|=0x2000000;
-            }
-            node=next;
-        }
-        auto* manager=g_enemy_manager;manager->field_a4=0;manager->field98=manager->wave_index;
-        if(g_speed_scale>0.99f && g_speed_scale<1.01f) {
-            ++manager->wave_index;manager->wave_frac+=1.0f;
-        } else {
-            manager->wave_frac+=g_speed_scale;manager->wave_index=int32_t(manager->wave_frac);
-        }
+        cleanup_enemies(op,group);
         break;
     }
     case 519:if(!msg_wait_released())return -1;break;

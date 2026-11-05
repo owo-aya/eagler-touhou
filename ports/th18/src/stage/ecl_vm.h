@@ -21,6 +21,10 @@ namespace stage {
 
 struct Enemy;
 
+// 4297a0 / 430710: MSG construction and ECL retain separate cleanup calls.
+void clear_all_enemy_bullets();
+void clear_enemies();
+
 // ECL 线程。构造 0x0042e100 时 enemy+0x0c 指向它；0x0048d920 写 sub_index，
 // 0x0048dc20 再把 instr/offset 清零。0x0048dbe0 反过来经 owner 取 ECL 资源表。
 struct EclThread {

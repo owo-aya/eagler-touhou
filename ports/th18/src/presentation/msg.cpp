@@ -9,12 +9,14 @@
 #include "core/game_session.h"
 #include "core/input.h"
 #include "platform/gfx.h"
+#include "projectiles/laser.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
 #include "player/player.h"
 #include "presentation/text.h"
 #include "resources/msg_file.h"
 #include "stage/ecl_format.h"
+#include "stage/ecl_vm.h"
 #include "stage/enemy.h"
 #include "stage/hud.h"
 #include "stage/session.h"
@@ -312,7 +314,6 @@ void msg_start(int entry)
     destroy_scene();
     const auto* entries = reinterpret_cast<const MsgEntry*>(g_file + 4);
     g_cursor = reinterpret_cast<const MsgInstr*>(g_file + entries[entry].offset);
-    g_active = true;
     g_paused = g_skip_allowed = g_skip_armed = g_alt_font = g_page_started = false;
     g_skip_delay = g_release = g_line = g_side = g_style = 0;
     g_wait = 0.0f;
@@ -335,6 +336,12 @@ void msg_start(int entry)
         g_words[i]->uv[0] = g_words[i]->uv[1] = 0.0f;
         g_words[i]->uv[2] = g_words[i]->uv[3] = 1.0f;
     }
+    // 43d720: construct the scene before clearing bullets, lasers and enemies.
+    // 43e360 publishes GUI+1b0 only after these constructor side effects.
+    stage::clear_all_enemy_bullets();
+    laser::clear_lasers(0);
+    stage::clear_enemies();
+    g_active = true;
 }
 
 void msg_unload()
