@@ -172,8 +172,14 @@ static float bullet_resolve_angle(const EnemyBullet& b,float value,float spread)
 
 static void motion_scalar(Enemy& e,int offset,float from,float to,int duration,int mode) {
     auto* q=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&e)+offset);
-    std::memset(q,0,0x30);q[0]=q[4]=from;q[1]=to;
-    auto* i=reinterpret_cast<int32_t*>(q);i[5]=-1;i[9]=1;i[10]=duration;i[11]=mode;
+    // 41f600/41f630/429a70/429a60/41f620/41f610 only set the
+    // endpoints, tangents, duration and mode; +10 remains the last result.
+    q[0]=from;q[1]=to;q[2]=q[3]=0;
+    auto* i=reinterpret_cast<int32_t*>(q);i[10]=duration;i[11]=mode;
+    // 41f5d0 restarts the clock without erasing its selected time domain
+    // when already initialized, or any other bits in the timer flags.
+    if((i[9]&1)==0){i[8]=0;i[9]|=1;}
+    i[5]=-1;i[6]=0;q[7]=0;
 }
 static void motion_pair(Enemy& e,int offset,const float* from,const float* to,int duration,int mode) {
     auto* q=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&e)+offset);
