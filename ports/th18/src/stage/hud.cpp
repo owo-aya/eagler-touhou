@@ -144,8 +144,7 @@ void text(float x, float y, float size, uint32_t color, uint32_t secondary,
     *reinterpret_cast<int32_t*>(raw + 0x19250) = align;
     *reinterpret_cast<int32_t*>(raw + 0x19254) = 1;
     text_set_life(0);
-    // 数码的16/14像素字模按640基准绘制，大标题47像素字模的半尺寸规则不用于HUD。
-    text_set_size(size * 2.0f, size * 2.0f);
+    text_set_size(size, size);
     const TextPos pos{x * 2.0f, y * 2.0f, 0.0f};
     text_set_style(11);
     text_set_color(secondary);
@@ -557,9 +556,9 @@ void hud_render() {
         const float x=vm->pos_x+16,y=vm->pos_y-7;
         TextPos pos{x*2,y*2,0};
         text_set_life(0);text_set_group(2);text_set_style(4);
-        text_set_alignment(1,1);text_set_color(vm->color);text_set_size(2,2);
+        text_set_alignment(1,1);text_set_color(vm->color);text_set_size(1,1);
         text_draw_fmt(text_manager(),&pos,".");
-        pos.x=(x+8)*2;pos.y=(y+6)*2;text_set_size(1.2f,1.2f);
+        pos.x=(x+8)*2;pos.y=(y+6)*2;text_set_size(.6f,.6f);
         text_draw_fmt(text_manager(),&pos,"%.2d",g_stage->timer_centiseconds);
     }
     text_set_group(3);

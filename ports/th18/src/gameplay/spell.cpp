@@ -192,18 +192,18 @@ ThreadStatus update(void*) {
 void queue_time(int frames, int seconds, int centiseconds, uint32_t alpha) {
     TextPos pos{448.0f, 288.0f, 0};
     text_set_style(4);
-    text_set_size(2.0f, 2.0f);
+    text_set_size(1.0f, 1.0f);
     text_set_color(alpha | 0x00ffffff);
     text_draw_fmt(text_manager(), &pos, "%3d.", (std::min)(frames / 60, 999));
     pos = {536.0f, 300.0f, 0};
-    text_set_size(1.2f, 1.2f);
+    text_set_size(.6f, .6f);
     text_draw_fmt(text_manager(), &pos, "%.2ds", (frames % 60) * 100 / 60);
     text_set_color(alpha | 0x00808080);
     pos = {448.0f, 320.0f, 0};
-    text_set_size(2.0f, 2.0f);
+    text_set_size(1.0f, 1.0f);
     text_draw_fmt(text_manager(), &pos, "%3d.", seconds);
     pos = {536.0f, 332.0f, 0};
-    text_set_size(1.2f, 1.2f);
+    text_set_size(.6f, .6f);
     text_draw_fmt(text_manager(), &pos, "%.2ds", centiseconds);
 }
 
