@@ -209,20 +209,14 @@ static void motion_combine(Enemy& e) {
     final->vel_x=e.absolute_motion.x+e.relative_motion.x-e.x;
     final->vel_y=e.absolute_motion.y+e.relative_motion.y-e.y;
     final->unk_03c=e.absolute_motion.z+e.relative_motion.z-e.z;
-    e.x+=final->vel_x;e.y+=final->vel_y;e.z+=final->unk_03c;
-    // 42ec00 calls 402cc0 on the combined motion before applying bounds.
-    e.x=std::floor(e.x*100.0f)/100.0f;
-    e.y=std::floor(e.y*100.0f)/100.0f;
+    // 42ec00 stores (relative + absolute) - previous, then calls 402cc0.
+    player_motion_step(final);
     if(e.flag&0x20000) {
         auto* bounds=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&e)+0x620c);
         e.x=std::clamp(e.x,bounds[0]-bounds[2]*0.5f,bounds[0]+bounds[2]*0.5f);
         e.y=std::clamp(e.y,bounds[1]-bounds[3]*0.5f,bounds[1]+bounds[3]*0.5f);
         e.absolute_motion.x=e.x-e.relative_motion.x;e.absolute_motion.y=e.y-e.relative_motion.y;
     }
-}
-static void ellipse_position(Motion& m) {
-    const float q=std::remainder(m.angle-m.unk_028,6.283185307f),x=std::cos(q)*m.angle_add*m.unk_02c,y=std::sin(q)*m.angle_add;
-    m.x=m.vel_x+x*std::cos(m.unk_028)-y*std::sin(m.unk_028);m.y=m.vel_y+y*std::cos(m.unk_028)+x*std::sin(m.unk_028);m.z=m.unk_03c;
 }
 static void motion_advance(Enemy& e,Motion& m,int pos,int angle,int speed,int radial,int ellipse) {
     auto* raw=reinterpret_cast<uint8_t*>(&e);
@@ -234,18 +228,8 @@ static void motion_advance(Enemy& e,Motion& m,int pos,int angle,int speed,int ra
     if(*reinterpret_cast<int32_t*>(raw+pos+0x50)!=0) {
         float target[3];position_evaluate(raw+pos,target);
         m.vel_x=target[0]-m.x;m.vel_y=target[1]-m.y;m.unk_03c=target[2]-m.z;
-    } else if((m.type_flags&15)==0) {
-        m.vel_x=std::cos(m.angle)*m.speed*g_speed_scale;m.vel_y=std::sin(m.angle)*m.speed*g_speed_scale;m.unk_03c=0;
-    } else if((m.type_flags&15)==2 || (m.type_flags&15)==3) {
-        m.angle_add+=m.angle_speed*g_speed_scale;m.angle=std::remainder(m.angle+m.speed*g_speed_scale,6.283185307f);
-    }
-    if((m.type_flags&15)==0){m.x+=m.vel_x;m.y+=m.vel_y;m.z+=m.unk_03c;}
-    else if((m.type_flags&15)==2){m.x=m.vel_x+std::cos(m.angle)*m.angle_add;m.y=m.vel_y+std::sin(m.angle)*m.angle_add;m.z=m.unk_03c;}
-    else if((m.type_flags&15)==3)ellipse_position(m);
-    // 42e5a0 advances both absolute and relative motions through 402cc0,
-    // whose final 404b40/floor quantization applies to every motion mode.
-    m.x=std::floor(m.x*100.0f)/100.0f;
-    m.y=std::floor(m.y*100.0f)/100.0f;
+    } else player_motion_init(&m);
+    player_motion_step(&m);
 }
 
 static int32_t vm_read_int(EclThread*, const ecl::InsHeader*, int32_t);
@@ -1934,7 +1918,7 @@ static int32_t enemy_exec(void* host) {
         if(radius>-999999)m.angle_add=radius;
         if(growth>-999999)m.angle_speed=growth;
         m.type_flags=(m.type_flags&~15u)|2;
-        m.x=m.vel_x+std::cos(m.angle)*m.angle_add;m.y=m.vel_y+std::sin(m.angle)*m.angle_add;m.z=m.unk_03c;
+        player_motion_step(&m);
         motion_combine(e);break;
     }
     case 409:case 411: {
@@ -1949,7 +1933,7 @@ static int32_t enemy_exec(void* host) {
             motion_scalar(e,s,m.speed,speed<=-999999?m.speed:speed,duration,mode);
             motion_pair(e,r,from,to,duration,mode);
             m.type_flags=(m.type_flags&~13u)|2;
-            m.x=m.vel_x+std::cos(m.angle)*m.angle_add;m.y=m.vel_y+std::sin(m.angle)*m.angle_add;m.z=m.unk_03c;
+            player_motion_step(&m);
             motion_combine(e);
         } else {
             *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&e)+s+0x28)=0;
@@ -2014,7 +1998,7 @@ static int32_t enemy_exec(void* host) {
         if((m.type_flags&15)!=2){m.vel_x=m.x;m.vel_y=m.y;m.unk_03c=m.z;}
         float* fields[]={&m.angle,&m.speed,&m.angle_add,&m.angle_speed,&m.unk_028,&m.unk_02c};
         for(int n=0;n<6;++n){const float value=arg_float(e,n);if(value>-999999)*fields[n]=value;}
-        m.type_flags=(m.type_flags&~15u)|3;ellipse_position(m);motion_combine(e);break;
+        m.type_flags=(m.type_flags&~15u)|3;player_motion_step(&m);motion_combine(e);break;
     }
     case 421:case 423: {
         auto& m=op==421?e.absolute_motion:e.relative_motion;const int s=op==421?0x1624:0x1684,r=op==421?0x16b4:0x16f8,p=op==421?0x173c:0x1780;
@@ -2024,7 +2008,7 @@ static int32_t enemy_exec(void* host) {
             const int mode=arg_int(e,1);float values[5];const float old[]={m.speed,m.angle_add,m.angle_speed,m.unk_028,m.unk_02c};
             for(int n=0;n<5;++n){const float value=arg_float(e,n+2);values[n]=value<=-999999?old[n]:value;}
             motion_scalar(e,s,m.speed,values[0],duration,mode);motion_pair(e,r,old+1,values+1,duration,mode);motion_pair(e,p,old+3,values+3,duration,mode);
-            m.vel_x=m.x;m.vel_y=m.y;m.unk_03c=m.z;m.type_flags=(m.type_flags&~15u)|3;ellipse_position(m);motion_combine(e);
+            m.vel_x=m.x;m.vel_y=m.y;m.unk_03c=m.z;m.type_flags=(m.type_flags&~15u)|3;player_motion_step(&m);motion_combine(e);
         }
         break;
     }

@@ -1091,19 +1091,80 @@ PlayerBullet* player_damage_rectangle(const float*pos,float angle,float width,fl
     return player_bullet_pool(g_player)+index-1;
 }
 
+// 4028f0/404d10/404d70 share this bounded single-precision reduction.
+static float motion_angle(float angle) {
+    int wraps=0;
+    while(angle>kPiF) {angle-=kTwoPiF;if(wraps++>=0x21)break;}
+    while(angle< -kPiF) {angle+=kTwoPiF;if(wraps++>=0x21)break;}
+    return angle;
+}
+
+// 404dd0: multiply each extended-precision trig result before storing float.
+static void motion_polar(float angle,float radius,float* destination) {
+    __asm {
+        fld angle
+        fsincos
+        fmul radius
+        mov eax,destination
+        fstp dword ptr [eax]
+        fmul radius
+        fstp dword ptr [eax+4]
+    }
+}
+
 void player_motion_init(Motion* m) {
-    // FUN_00402BF0 case 0（玩家子弹/攻击对象默认类型）：速度向量 = 角度方向 × 速度 × 慢动作。
-    const float v = m->speed * stage::g_speed_scale;
-    m->vel_x = std::cos(m->angle) * v;
-    m->vel_y = std::sin(m->angle) * v;
+    // 402bf0: prepare velocity or advance the orbital angle/radius.
+    switch(m->type_flags&15) {
+    case 0:motion_polar(m->angle,m->speed*stage::g_speed_scale,&m->vel_x);break;
+    case 2:case 3:
+        m->angle_add+=m->angle_speed*stage::g_speed_scale;
+        m->angle=motion_angle(m->angle+m->speed*stage::g_speed_scale);
+        break;
+    case 4:
+        m->angle_base=motion_angle(m->angle_base+m->angle_speed*stage::g_speed_scale);
+        motion_polar(m->unk_028,m->speed*stage::g_speed_scale,&m->vel_x);
+        m->unk_03c=0;
+        break;
+    }
 }
 
 void player_motion_step(Motion* m) {
-    // FUN_00402CC0 case 0：坐标 += 每帧位移。
-    m->x += m->vel_x;
-    m->y += m->vel_y;
-    m->z += m->unk_03c;
-    // 402cc0 -> 404b40 -> floor: quantize after every motion step.
+    // 402cc0: all modes share the final floor-to-hundredths step.
+    switch(m->type_flags&15) {
+    case 0:
+        m->x+=m->vel_x;m->y+=m->vel_y;m->z+=m->unk_03c;
+        break;
+    case 2: {
+        float xy[2];motion_polar(m->angle,m->angle_add,xy);
+        m->x=xy[0]+m->vel_x;m->y=m->vel_y+xy[1];m->z=m->unk_03c+0.0f;
+        break;
+    }
+    case 3: {
+        // 404c70 chooses the short angular difference before normalizing.
+        float angle=m->angle-m->unk_028;
+        if(angle>kPiF)angle=m->angle-(m->unk_028+kTwoPiF);
+        else if(m->unk_028-m->angle>kPiF)angle=m->angle-(m->unk_028-kTwoPiF);
+        angle=motion_angle(motion_angle(angle));
+        float xy[2];motion_polar(angle,m->angle_add,xy);
+        const float x=xy[0]*m->unk_02c,y=xy[1];
+        // 404df0/404e10 convert float to double for the scalar CRT trig calls.
+        const float sn=float(std::sin(double(m->unk_028))),cs=float(std::cos(double(m->unk_028)));
+        m->x=(x*cs-y*sn)+m->vel_x;
+        m->y=(y*cs+x*sn)+m->vel_y;
+        m->z=m->unk_03c+0.0f;
+        break;
+    }
+    case 4: {
+        const float old_x=m->x,old_y=m->y;
+        m->dx+=m->vel_x;m->dy+=m->vel_y;m->dz+=m->unk_03c;
+        const float angle=motion_angle(m->unk_028+1.5707963705062866f);
+        const float radius=float(std::sin(double(m->angle_base)))*m->angle_add*stage::g_speed_scale;
+        float xy[2];motion_polar(motion_angle(angle),radius,xy);
+        m->x=xy[0]+m->dx;m->y=m->dy+xy[1];m->z=m->dz+0.0f;
+        m->angle=motion_angle(float(std::atan2(double(m->y-old_y),double(m->x-old_x))));
+        break;
+    }
+    }
     m->x=std::floor(m->x*100.0f)/100.0f;
     m->y=std::floor(m->y*100.0f)/100.0f;
 }

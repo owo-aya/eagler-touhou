@@ -14,16 +14,16 @@ struct AnmResource;
 constexpr int32_t kPlayerSize = 0x479d0;
 
 // 运动学状态（共享模块 FUN_00402BF0 初始化 / FUN_00402CC0 推进；攻击对象、子弹、
-// 道具都用这一形状）。type_flags 低 4 位 = 运动类型：0 直线、2 减速转向、3 圆周、4 向心。
+// 道具都用这一形状）。type_flags 低 4 位 = 运动类型：0 直线、1 保持、2 圆周、3 旋转椭圆、4 周期横向摆动。
 struct Motion {
     float x, y, z;        // +0x00 当前位置
     float dx, dy, dz;     // +0x0c 每帧叠加的位移
     float speed;          // +0x18 速度
     float angle;          // +0x1c 朝向
-    float angle_add;      // +0x20 累计旋转
-    float angle_speed;    // +0x24 旋转速度
-    float unk_028;        // +0x28
-    float unk_02c;        // +0x2c
+    float angle_add;      // +0x20 圆周/椭圆半径（类型4振幅）
+    float angle_speed;    // +0x24 半径增长（类型4相位速度）
+    float unk_028;        // +0x28 椭圆旋转角（类型4行进角）
+    float unk_02c;        // +0x2c 椭圆X轴伸缩
     float angle_base;     // +0x30 圆周/向心的基准角
     float vel_x;          // +0x34 初始化写出的每帧位移
     float vel_y;          // +0x38
