@@ -42,6 +42,21 @@ struct CompareShot {
     uint32_t hit_interval, last_enemy, hit_cooldown, hit_group, attack_id, kind;
     uint32_t target_id, target_present, target_x, target_y, target_z;
 };
+// Stage Clear investigation only: printed by p, not an equality criterion.
+// Frame-end precedes render, so corners belong to the last completed draw.
+struct CompareClear {
+    uint32_t gui_present, gui_flags, wave, vm_present;
+    uint32_t script, cursor, time, label, alpha, layer, flags2, flags3;
+    float position[3];
+    float corners[4][3];
+};
+// Finite stage-2 frame339/340 effect44 ->146 ->142 investigation.
+struct CompareBreakwave {
+    uint32_t script, sprite, time, cursor, layer, flags2, flags3;
+    int32_t parent, root; // Queue-order indices within this observation; -1 absent/outside.
+    float position[3], rotation[3], angular[3], extra[3], offset[3];
+    float variables[7]; // 10004..10007, 10033..10035.
+};
 inline constexpr const char* kCompareShotNames[] = {
     "slot", "flags", "x_bits", "y_bits", "z_bits", "angle_bits", "width_bits", "height_bits",
     "life_previous", "life", "life_float_bits", "damage", "damage_accum", "damage_max",
@@ -51,6 +66,9 @@ inline constexpr const char* kCompareShotNames[] = {
 struct Snapshot {
     uint32_t tick, phase;
     uint32_t fields[kCompareFieldCount];
+    CompareClear clear;
+    uint32_t breakwave_count;
+    CompareBreakwave breakwaves[1024];
     CompareCard cards[256];
     uint32_t shot_count;
     CompareShot shots[1024];

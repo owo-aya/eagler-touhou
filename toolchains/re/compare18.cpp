@@ -80,6 +80,34 @@ void seed_original() {
     write(kRng, state, sizeof(state));
     write(kCardRng, state, sizeof(state));
 }
+void position_compare_windows() {
+    static bool positioned[2]{};
+    const DWORD pids[] = {original.process.dwProcessId, candidate.dwProcessId};
+    RECT work;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int half = (work.right - work.left) / 2;
+    for (int i = 0; i < 2; ++i) {
+        if (positioned[i]) continue;
+        struct Search { DWORD pid; HWND window; } search{pids[i], nullptr};
+        EnumWindows([](HWND window, LPARAM context) -> BOOL {
+            auto& search = *reinterpret_cast<Search*>(context);
+            DWORD pid; GetWindowThreadProcessId(window, &pid);
+            if (pid != search.pid || !IsWindowVisible(window) || GetWindow(window, GW_OWNER) ||
+                !(GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION)) return TRUE;
+            search.window = window;
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&search));
+        if (!search.window) continue; // Startup input can precede window visibility.
+        RECT rect; GetWindowRect(search.window, &rect);
+        // Own windows only. Queue positioning without waiting on the original's
+        // debugger-held main thread; its next message pump applies the move.
+        SetWindowPos(search.window, nullptr, work.left + i * half, work.top,
+            std::min(half, int(rect.right - rect.left)),
+            std::min(int(work.bottom - work.top), int(rect.bottom - rect.top)),
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS);
+        positioned[i] = true;
+    }
+}
 void capture(Snapshot& out, ComparePhase phase) {
     out = {};
     out.tick = original.tick + (phase != FrameEnd && phase != MenuReady);
@@ -164,6 +192,83 @@ void capture(Snapshot& out, ComparePhase phase) {
             c = {word(card + 4), word(card + 0x38), word(card + 0x50),
                  word(card + 0x24), word(card + 0x28)};
             node = word(node + 4);
+        }
+    }
+    if (uint32_t gui = word(0x4cf2e0)) {
+        auto& clear = out.clear;
+        clear.gui_present = 1;
+        clear.gui_flags = word(gui + 0x194);
+        clear.wave = word(gui + 0x19c);
+        const uint32_t handle = word(gui + 0x108);
+        uint32_t vm = 0;
+        // 488b40: resolve the GUI's handle in the native pool or overflow lists.
+        if (handle) {
+            const uint32_t anm = word(kAnmManagerPointer);
+            if ((handle & 0x7fff) == 0x7fff) {
+                for (uint32_t list : {0x6f0u, 0x6f8u}) {
+                    for (uint32_t node = word(anm + list); node; node = word(node + 4)) {
+                        const uint32_t object = word(node);
+                        if (word(object + 0x544) == handle) { vm = object; break; }
+                    }
+                    if (vm) break;
+                }
+            } else {
+                const uint32_t entry = anm + (handle & 0x7fff) * 0x624;
+                if ((word(entry + 0xd1c) & 255) && word(entry + 0xc44) == handle)
+                    vm = entry + 0x700;
+            }
+        }
+        if (vm) {
+            uint32_t data[0x60c / 4]; read(vm, data, sizeof(data));
+            clear.vm_present = 1;
+            clear.script = data[0x28 / 4];
+            clear.cursor = data[0x2c / 4];
+            clear.time = data[0x550 / 4];
+            clear.label = data[0x494 / 4];
+            clear.alpha = data[0x524 / 4] >> 24;
+            clear.layer = data[0x18 / 4];
+            clear.flags2 = data[0x534 / 4];
+            clear.flags3 = data[0x538 / 4];
+            std::memcpy(clear.position, data + 0x30 / 4, sizeof(clear.position));
+            std::memcpy(clear.corners, data + 0x4f0 / 4, sizeof(clear.corners));
+        }
+    }
+    if (f[FieldStage] == 2 && (f[FieldReplayFrame] == 339 || f[FieldReplayFrame] == 340)) {
+        std::vector<uint32_t> objects, parents, roots;
+        const uint32_t manager = word(kAnmManagerPointer);
+        for (uint32_t list : {0x6f0u, 0x6f8u}) {
+            for (uint32_t node = word(manager + list); node; node = word(node + 4)) {
+                const uint32_t vm = word(node), script = word(vm + 0x28);
+                if (word(vm + 0x1c) != 1 || (script != 44 && script != 146 && script != 142 &&
+                    script != 46 && script != 47)) continue;
+                uint32_t data[0x60c / 4]; read(vm, data, sizeof(data));
+                objects.push_back(vm);
+                parents.push_back(data[0x5c0 / 4]);
+                roots.push_back(data[0x5bc / 4]);
+                auto& wave = out.breakwaves[out.breakwave_count++];
+                wave.script = script;
+                wave.sprite = data[0x24 / 4];
+                wave.time = data[0x550 / 4];
+                wave.cursor = data[0x2c / 4];
+                wave.layer = data[0x18 / 4];
+                wave.flags2 = data[0x534 / 4];
+                wave.flags3 = data[0x538 / 4];
+                std::memcpy(wave.position, data + 0x30 / 4, sizeof(wave.position));
+                std::memcpy(wave.rotation, data + 0x3c / 4, sizeof(wave.rotation));
+                std::memcpy(wave.angular, data + 0x48 / 4, sizeof(wave.angular));
+                std::memcpy(wave.extra, data + 0x5f0 / 4, sizeof(wave.extra));
+                std::memcpy(wave.offset, data + 0x4e4 / 4, sizeof(wave.offset));
+                std::memcpy(wave.variables, data + 0x4b4 / 4, 4 * sizeof(float));
+                std::memcpy(wave.variables + 4, data + 0x4c4 / 4, 3 * sizeof(float));
+            }
+        }
+        for (size_t i = 0; i < objects.size(); ++i) {
+            auto index = [&](uint32_t object) -> int32_t {
+                const auto found = std::find(objects.begin(), objects.end(), object);
+                return found == objects.end() ? -1 : int32_t(found - objects.begin());
+            };
+            out.breakwaves[i].parent = index(parents[i]);
+            out.breakwaves[i].root = index(roots[i]);
         }
     }
 }
@@ -272,6 +377,7 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
         }
         original.upload_active = false;
     } else if (address == kInputUpdate && ctx.Ecx == kInput) {
+        if (!original.started) position_compare_windows();
         // 401c50 has already copied held -> prev. Only replace held.
         put(kInput, original.bits);
         original.input_seen = true;
@@ -419,6 +525,37 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
     for (size_t i = 0; i < kCompareFieldCount; ++i)
         std::printf("  %-25s %08x  %08x%s\n", kCompareFieldNames[i], a.fields[i], b.fields[i],
             a.fields[i] == b.fields[i] ? "" : " *");
+    for (const auto* snapshot : {&a, &b}) {
+        const auto& c = snapshot->clear;
+        std::printf("  clear %s: gui=%u flags=%08x wave=%d vm=%u\n",
+            snapshot == &a ? "original" : "candidate", c.gui_present, c.gui_flags, int(c.wave), c.vm_present);
+        if (!c.vm_present) continue;
+        std::printf("    script=%u cursor=%d time=%d label=%d alpha=%u layer=%u flags=%08x/%08x pos=(%.6g,%.6g,%.6g)\n",
+            c.script, int(c.cursor), int(c.time), int(c.label), c.alpha, c.layer, c.flags2, c.flags3,
+            c.position[0], c.position[1], c.position[2]);
+        std::printf("    last-drawn native corners:");
+        for (const auto& corner : c.corners)
+            std::printf(" (%.6g,%.6g,%.6g)", corner[0], corner[1], corner[2]);
+        std::puts("");
+    }
+    for (const auto* snapshot : {&a, &b}) {
+        if (snapshot->fields[FieldStage] != 2 || (snapshot->fields[FieldReplayFrame] != 339 &&
+            snapshot->fields[FieldReplayFrame] != 340)) continue;
+        std::printf("  breakwave %s: matching VMs=%u (effect scripts 44/146/142/46/47, queue order)\n",
+            snapshot == &a ? "original" : "candidate", snapshot->breakwave_count);
+        for (uint32_t i = 0; i < snapshot->breakwave_count; ++i) {
+            const auto& w = snapshot->breakwaves[i];
+            std::printf("    [%u] script=%u sprite=%u time=%d cursor=%d layer=%u parent=%d root=%d flags=%08x/%08x\n",
+                i, w.script, w.sprite, int(w.time), int(w.cursor), w.layer, w.parent, w.root, w.flags2, w.flags3);
+            std::printf("      pos=(%.6g,%.6g,%.6g) rot=(%.6g,%.6g,%.6g) angular=(%.6g,%.6g,%.6g)\n",
+                w.position[0], w.position[1], w.position[2], w.rotation[0], w.rotation[1], w.rotation[2],
+                w.angular[0], w.angular[1], w.angular[2]);
+            std::printf("      extra=(%.6g,%.6g,%.6g) offset=(%.6g,%.6g,%.6g) vars=(%.6g,%.6g,%.6g,%.6g; %.6g,%.6g,%.6g)\n",
+                w.extra[0], w.extra[1], w.extra[2], w.offset[0], w.offset[1], w.offset[2],
+                w.variables[0], w.variables[1], w.variables[2], w.variables[3],
+                w.variables[4], w.variables[5], w.variables[6]);
+        }
+    }
     for (uint32_t i = 0; i < a.fields[FieldCardCount] || i < b.fields[FieldCardCount]; ++i) {
         const auto& x = a.cards[i]; const auto& y = b.cards[i];
         std::printf("  card[%u] id/value/flags/timer/float: %u/%u/%x/%u/%08x | %u/%u/%x/%u/%08x\n",

@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <cstring>
+#include <vector>
+#include <algorithm>
 #include "core/app.h"
 #include "core/input.h"
 #include "core/rng.h"
@@ -10,6 +12,8 @@
 #include "cards/card_manager.h"
 #include "stage/session.h"
 #include "stage/enemy.h"
+#include "stage/stage.h"
+#include "presentation/anm.h"
 #include "presentation/title.h"
 #include "replay/replay.h"
 
@@ -97,6 +101,64 @@ void publish(ComparePhase phase) {
         auto* card = card_manager_card_at(i);
         out.cards[i] = {uint32_t(card->id), uint32_t(card->count), card->flags_50,
                        uint32_t(card->unk_24), float_bits(card->unk_28)};
+    }
+    if (const auto* gui = stage::g_stage) {
+        auto& clear = out.clear;
+        clear.gui_present = 1;
+        clear.gui_flags = gui->flags;
+        clear.wave = gui->wave_current;
+        if (const auto* vm = gui->clear_vm) {
+            clear.vm_present = 1;
+            clear.script = vm->script->id;
+            clear.cursor = vm->script_cursor;
+            clear.time = vm->time;
+            clear.label = vm->label;
+            clear.alpha = vm->color >> 24;
+            clear.layer = vm->draw_layer;
+            clear.flags2 = vm->flags2;
+            clear.flags3 = vm->flags3;
+            clear.position[0] = vm->pos_x;
+            clear.position[1] = vm->pos_y;
+            clear.position[2] = vm->pos_z;
+            std::memcpy(clear.corners, vm->screen_corners, sizeof(clear.corners));
+        }
+    }
+    if (f[FieldStage] == 2 && (f[FieldReplayFrame] == 339 || f[FieldReplayFrame] == 340)) {
+        std::vector<const AnmVm*> objects;
+        const auto* manager = anm_manager();
+        for (const auto* head : {manager->queue_head, manager->queue_head2}) {
+            for (auto* vm = static_cast<const AnmVm*>(head); vm;
+                 vm = static_cast<const AnmVm*>(vm->node_next)) {
+                const int script = vm->script->id;
+                if (vm->anm_index != 8 || (script != 44 && script != 146 && script != 142 &&
+                    script != 46 && script != 47)) continue;
+                objects.push_back(vm);
+                auto& wave = out.breakwaves[out.breakwave_count++];
+                wave.script = script;
+                wave.sprite = vm->sprite_id;
+                wave.time = vm->time;
+                wave.cursor = vm->script_cursor;
+                wave.layer = vm->draw_layer;
+                wave.flags2 = vm->flags2;
+                wave.flags3 = vm->flags3;
+                const auto* raw = reinterpret_cast<const uint8_t*>(vm);
+                std::memcpy(wave.position, raw + 0x30, sizeof(wave.position));
+                std::memcpy(wave.rotation, raw + 0x3c, sizeof(wave.rotation));
+                std::memcpy(wave.angular, raw + 0x48, sizeof(wave.angular));
+                std::memcpy(wave.extra, raw + 0x5f0, sizeof(wave.extra));
+                std::memcpy(wave.offset, raw + 0x4e4, sizeof(wave.offset));
+                std::memcpy(wave.variables, raw + 0x4b4, 4 * sizeof(float));
+                std::memcpy(wave.variables + 4, raw + 0x4c4, 3 * sizeof(float));
+            }
+        }
+        for (size_t i = 0; i < objects.size(); ++i) {
+            auto index = [&](const AnmVm* object) -> int32_t {
+                const auto found = std::find(objects.begin(), objects.end(), object);
+                return found == objects.end() ? -1 : int32_t(found - objects.begin());
+            };
+            out.breakwaves[i].parent = index(static_cast<const AnmVm*>(objects[i]->parent));
+            out.breakwaves[i].root = index(objects[i]->root);
+        }
     }
     SetEvent(ready);
     HANDLE waits[] = {resume, controller};
