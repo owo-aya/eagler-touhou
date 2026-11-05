@@ -25,3 +25,4 @@ uint32_t rng_next(Rng& random);
 uint16_t rng_next16();  // FUN_004026d0，412随机朝向分支仅消耗一次16位步进
 float rng_float01();    // FUN_004027D0
 float rng_float_pm1();  // FUN_00402810
+float rng_float_angle(); // FUN_00402850, [-pi,pi], including x87 reset

@@ -1229,7 +1229,15 @@ int32_t player_attack_spawn(Player* p, const ShtInstruction* instr, int32_t comm
     // 460da0：复用攻击槽时清除上一发蛇弹的锁敌/转向状态。
     else if(instr->handler_a==4)a->flags&=~0x3cu;
     else if(instr->handler_a==5)a->motion.angle=get_f32(p,0x479cc);
-    else if(instr->handler_a==6)a->motion.angle=rng_float01()*kPiF-kPiF;
+    else if(instr->handler_a==6) {
+        // 461330: 402850 stores its random angle first; FMUL/FSUB share one
+        // final float store. These float inputs are exact in the wider sum.
+        float angle=static_cast<float>(double(rng_float_angle())*0.5-double(1.5707963705062866f));
+        int wraps=0;
+        while(angle>kPiF) {angle-=kTwoPiF;if(wraps++>=0x21)break;}
+        while(angle< -kPiF) {angle+=kTwoPiF;if(wraps++>=0x21)break;}
+        a->motion.angle=angle;
+    }
     else if(instr->handler_a==7) {
         const float dx=a->motion.x-p->x,dy=a->motion.y-p->y;
         const float offset=rng_float_pm1()*0.01745329238474369f;

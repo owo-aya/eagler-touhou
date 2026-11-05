@@ -205,6 +205,9 @@ uint32_t anm_random_u32()
 
 float anm_random01()
 {
+    // 4027d0/402810 execute WAIT/FNINIT before floating RNG reads.
+    // Integer random expressions keep the inherited x87 environment.
+    __asm finit
     return static_cast<float>(anm_random_u32()) * 2.3283064e-10f;
 }
 

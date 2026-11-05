@@ -38,9 +38,22 @@ uint16_t rng_next16() {
 }
 
 float rng_float01() {
+    // 4027d4/4027d5: wait for pending x87 work, then reset its full state.
+    __asm { fwait }
+    __asm { fninit }
     return (float)rng_next() * 2.3283064e-10f;  // 2^-32
 }
 
 float rng_float_pm1() {
+    // 402814/402815; integer RNG entries leave the FPU state unchanged.
+    __asm { fwait }
+    __asm { fninit }
     return (float)rng_next() * 4.6566129e-10f - 1.0f;  // 2^-31 - 1
+}
+
+float rng_float_angle() {
+    // 402850: round the unsigned draw to float before division/subtraction.
+    __asm { fwait }
+    __asm { fninit }
+    return (float)rng_next() / 683565248.0f - 3.1415927410125732f;
 }
