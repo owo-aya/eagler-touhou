@@ -56,6 +56,12 @@ struct CompareBreakwave {
     int32_t parent, root; // Queue-order indices within this observation; -1 absent/outside.
     float position[3], rotation[3], angular[3], extra[3], offset[3];
     float variables[7]; // 10004..10007, 10033..10035.
+    uint32_t position_interp[22]; // Native +90 three-component block, for script47.
+};
+struct CompareHoming {
+    uint32_t present, tick;
+    uint32_t attack_xyz[3], target_xy[2], angle, speed, life;
+    uint32_t target_angle, delta, step, angle_after;
 };
 inline constexpr const char* kCompareShotNames[] = {
     "slot", "flags", "x_bits", "y_bits", "z_bits", "angle_bits", "width_bits", "height_bits",
@@ -67,6 +73,7 @@ struct Snapshot {
     uint32_t tick, phase;
     uint32_t fields[kCompareFieldCount];
     CompareClear clear;
+    CompareHoming homing; // One attack36/target0x72 callback; observation only.
     uint32_t breakwave_count;
     CompareBreakwave breakwaves[1024];
     CompareCard cards[256];

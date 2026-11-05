@@ -48,6 +48,10 @@ CompareChannel* channel;
 Snapshot previous_original{}, previous_candidate{}, current_original{}, current_candidate{};
 bool have_previous;
 int focus_shot = -1;
+CompareHoming native_homing;
+uint32_t native_homing_attack;
+bool homing_armed;
+constexpr uint32_t homing_sites[] = {0x45f893, 0x45f929, 0x45f98c, 0x45f996};
 FILE* recording;
 volatile LONG interrupted;
 
@@ -112,6 +116,7 @@ void capture(Snapshot& out, ComparePhase phase) {
     out = {};
     out.tick = original.tick + (phase != FrameEnd && phase != MenuReady);
     out.phase = phase;
+    if (native_homing.tick == out.tick) out.homing = native_homing;
     auto* f = out.fields;
     f[FieldState] = word(kAppState);
     f[FieldNextState] = word(kAppNextState);
@@ -260,6 +265,8 @@ void capture(Snapshot& out, ComparePhase phase) {
                 std::memcpy(wave.offset, data + 0x4e4 / 4, sizeof(wave.offset));
                 std::memcpy(wave.variables, data + 0x4b4 / 4, 4 * sizeof(float));
                 std::memcpy(wave.variables + 4, data + 0x4c4 / 4, 3 * sizeof(float));
+                if (script == 47)
+                    std::memcpy(wave.position_interp, data + 0x90 / 4, sizeof(wave.position_interp));
             }
         }
         for (size_t i = 0; i < objects.size(); ++i) {
@@ -329,10 +336,34 @@ void release_original() {
 bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     const uint32_t address = hook->address;
     CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    const bool homing_site = std::find(std::begin(homing_sites), std::end(homing_sites), address) != std::end(homing_sites);
+    if (homing_site) ctx.ContextFlags |= CONTEXT_EXTENDED_REGISTERS;
     GetThreadContext(original.threads.at(thread_id), &ctx);
     bool stop = false;
     ComparePhase phase = hook->phase;
-    if (address == kConfigLoad) {
+    if (homing_site) {
+        if (address == 0x45f893 && ctx.Esi == word(kPlayerPointer) + 0x1570 + 36 * 0xf8 &&
+            word(ctx.Esi + 0x90) == 0x72) {
+            native_homing = {};
+            native_homing.present = 1;
+            native_homing.tick = original.tick + 1;
+            native_homing_attack = ctx.Esi;
+            read(ctx.Esi + 0x48, native_homing.attack_xyz, sizeof(native_homing.attack_xyz));
+            read(ctx.Eax + 0x1270, native_homing.target_xy, sizeof(native_homing.target_xy));
+            native_homing.angle = word(ctx.Esi + 0x64);
+            native_homing.speed = word(ctx.Esi + 0x60);
+            native_homing.life = word(ctx.Esi + 0x10);
+        } else if (native_homing.present && ctx.Esi == native_homing_attack) {
+            if (address == 0x45f929) {
+                native_homing.target_angle = word(ctx.Esp + 8);
+                std::memcpy(&native_homing.delta, ctx.ExtendedRegisters + 160 + 2 * 16, 4);
+            } else if (address == 0x45f98c) {
+                std::memcpy(&native_homing.step, ctx.ExtendedRegisters + 160 + 2 * 16, 4);
+            } else if (address == 0x45f996) {
+                native_homing.angle_after = word(ctx.Esp + 8);
+            }
+        }
+    } else if (address == kConfigLoad) {
         char path[1024];
         WideCharToMultiByte(CP_ACP, 0, options.original_user.c_str(), -1, path, sizeof(path), nullptr, nullptr);
         write(kUserPath, path, strlen(path) + 1);
@@ -391,6 +422,9 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
             stop = true;
         } else if (original.started) {
             ++original.tick;
+            if (homing_armed && original.tick == 14526)
+                for (auto& h : original.hooks)
+                    if (std::find(std::begin(homing_sites), std::end(homing_sites), h.address) != std::end(homing_sites)) patch(h, false);
             stop = true;
         }
     } else if (hook->phase != FrameEnd && original.started) {
@@ -428,7 +462,7 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            original.hooks.reserve(9);
+            original.hooks.reserve(13);
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -526,6 +560,13 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
         std::printf("  %-25s %08x  %08x%s\n", kCompareFieldNames[i], a.fields[i], b.fields[i],
             a.fields[i] == b.fields[i] ? "" : " *");
     for (const auto* snapshot : {&a, &b}) {
+        const auto& h = snapshot->homing;
+        if (!h.present) continue;
+        std::printf("  homing attack36/target0x72 %s: callback XYZ=%08x/%08x/%08x targetXY=%08x/%08x angle=%08x speed=%08x life=%u atan=%08x delta=%08x step=%08x after=%08x\n",
+            snapshot == &a ? "original" : "candidate", h.attack_xyz[0], h.attack_xyz[1], h.attack_xyz[2],
+            h.target_xy[0], h.target_xy[1], h.angle, h.speed, h.life, h.target_angle, h.delta, h.step, h.angle_after);
+    }
+    for (const auto* snapshot : {&a, &b}) {
         const auto& c = snapshot->clear;
         std::printf("  clear %s: gui=%u flags=%08x wave=%d vm=%u\n",
             snapshot == &a ? "original" : "candidate", c.gui_present, c.gui_flags, int(c.wave), c.vm_present);
@@ -554,6 +595,13 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
                 w.extra[0], w.extra[1], w.extra[2], w.offset[0], w.offset[1], w.offset[2],
                 w.variables[0], w.variables[1], w.variables[2], w.variables[3],
                 w.variables[4], w.variables[5], w.variables[6]);
+            if (w.script == 47) {
+                const auto* p = w.position_interp;
+                std::printf("      interp90 start=%08x/%08x/%08x target=%08x/%08x/%08x clock(prev/current/float)=%d/%d/%08x duration=%d type=%d\n",
+                    p[0], p[1], p[2], p[3], p[4], p[5], int(p[15]), int(p[16]), p[17], int(p[20]), int(p[21]));
+                std::printf("        tangentA=%08x/%08x/%08x tangentB=%08x/%08x/%08x current=%08x/%08x/%08x reset=%08x flags=%08x\n",
+                    p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[18], p[19]);
+            }
         }
     }
     for (uint32_t i = 0; i < a.fields[FieldCardCount] || i < b.fields[FieldCardCount]; ++i) {
@@ -746,6 +794,11 @@ int run() {
             previous_original = current_original; previous_candidate = current_candidate; have_previous = true;
         }
         original.bits = channel->input = bits;
+        if (!homing_armed && current_original.phase == FrameEnd && current_original.tick == 14525 &&
+            current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 4564) {
+            for (uint32_t site : homing_sites) add_hook(site);
+            homing_armed = true;
+        }
         release_original(); SetEvent(resume);
         if (!next_original() || !next_candidate()) return 2;
         channel->initialize = 0;

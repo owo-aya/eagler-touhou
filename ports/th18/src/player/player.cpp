@@ -26,6 +26,7 @@
 #include "stage/hud.h"
 #include "projectiles/laser.h"
 #include "replay/replay.h"
+#include "dev/compare.h"
 
 // 自机（TH18 原版）实现依据：
 //   创建       FUN_0045af20 @ 0x45af20
@@ -1283,6 +1284,10 @@ void player_attack_update(Player* p) {
                 a->unk_090=target?target->id:0;
             }
             if(target && (target->flag&0xc000021)==0) {
+                const bool observe_homing = compare_enabled() && session().stage == 2 &&
+                    replay_compare_frame() == 4565 && i == 36 && a->unk_090 == 0x72;
+                if (observe_homing)
+                    compare_homing_begin(&a->motion.x, &target->x, a->motion.angle, a->motion.speed, a->life_i);
                 const float target_angle=std::atan2(target->y-a->motion.y,target->x-a->motion.x);
                 float delta=target_angle-a->motion.angle;
                 if(delta>kPiF)delta=target_angle-(a->motion.angle+kTwoPiF);
@@ -1294,6 +1299,8 @@ void player_attack_update(Player* p) {
                     a->motion.angle+=delta*0.08f;
                     while(a->motion.angle>kPiF)a->motion.angle-=kTwoPiF;
                     while(a->motion.angle< -kPiF)a->motion.angle+=kTwoPiF;
+                    if (observe_homing)
+                        compare_homing_end(target_angle, delta, delta * 0.08f, a->motion.angle);
                 }
             } else {
                 a->unk_090=0;

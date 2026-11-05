@@ -22,6 +22,7 @@ bool enabled, started, quitting;
 uint32_t tick, input;
 HANDLE ready, resume, controller, mapping;
 CompareChannel* channel;
+CompareHoming homing;
 uint32_t float_bits(float value) {
     uint32_t bits;
     std::memcpy(&bits, &value, 4);
@@ -35,6 +36,7 @@ void publish(ComparePhase phase) {
     out = {};
     out.tick = tick + (phase != FrameEnd && phase != MenuReady);
     out.phase = phase;
+    if (homing.tick == out.tick) out.homing = homing;
     auto* f = out.fields;
     const auto& app = *app_context();
     f[FieldState] = app.state;
@@ -149,6 +151,8 @@ void publish(ComparePhase phase) {
                 std::memcpy(wave.offset, raw + 0x4e4, sizeof(wave.offset));
                 std::memcpy(wave.variables, raw + 0x4b4, 4 * sizeof(float));
                 std::memcpy(wave.variables + 4, raw + 0x4c4, 3 * sizeof(float));
+                if (script == 47)
+                    std::memcpy(wave.position_interp, raw + 0x90, sizeof(wave.position_interp));
             }
         }
         for (size_t i = 0; i < objects.size(); ++i) {
@@ -213,4 +217,20 @@ void compare_end_frame() {
 }
 void compare_checkpoint(uint32_t phase) {
     if (started) publish(static_cast<ComparePhase>(phase));
+}
+void compare_homing_begin(const float* attack, const float* target, float angle, float speed, int32_t life) {
+    homing = {};
+    homing.present = 1;
+    homing.tick = tick + 1;
+    std::memcpy(homing.attack_xyz, attack, sizeof(homing.attack_xyz));
+    std::memcpy(homing.target_xy, target, sizeof(homing.target_xy));
+    homing.angle = float_bits(angle);
+    homing.speed = float_bits(speed);
+    homing.life = life;
+}
+void compare_homing_end(float target_angle, float delta, float step, float angle_after) {
+    homing.target_angle = float_bits(target_angle);
+    homing.delta = float_bits(delta);
+    homing.step = float_bits(step);
+    homing.angle_after = float_bits(angle_after);
 }
