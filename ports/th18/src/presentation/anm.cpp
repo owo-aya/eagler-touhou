@@ -2852,21 +2852,28 @@ void anm_execute_script(AnmVm* vm)
 
         case 415: // sub_47d8d0：每帧角速度
         {
+            // 478580 case20 reads Z, Y, X before 47d8d0 writes XYZ.
+            const float z = float_argument(vm, payload, mask, 2);
+            const float y = float_argument(vm, payload, mask, 1);
+            const float x = float_argument(vm, payload, mask, 0);
             float* angular = reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm) + 0x48);
-            angular[0] = float_argument(vm, payload, mask, 0);
-            angular[1] = float_argument(vm, payload, mask, 1);
-            angular[2] = float_argument(vm, payload, mask, 2);
+            angular[0] = x;
+            angular[1] = y;
+            angular[2] = z;
             vm->flags3 |= 0x4000000u;
             vm->script_cursor += length;
             break;
         }
 
-        case 416: // 47d8b0：每帧缩放增量，和角速度共用47bce0积分。
-            vm->scale_velocity_x=float_argument(vm,payload,mask,0);
-            vm->scale_velocity_y=float_argument(vm,payload,mask,1);
+        case 416: { // 478580 case21 reads Y, X before 47d8b0 writes XY.
+            const float y=float_argument(vm,payload,mask,1);
+            const float x=float_argument(vm,payload,mask,0);
+            vm->scale_velocity_x=x;
+            vm->scale_velocity_y=y;
             vm->flags3|=0x4000000u;
             vm->script_cursor+=length;
             break;
+        }
 
         case 302: // flags2 的渲染类型位 0x7c000000 = value << 26
         {
