@@ -112,6 +112,8 @@ ScreenVertex g_screen_sprite[4] = {{0,0,0,1,0,0,0},{0,0,0,1,0,1,0},
 struct SpriteBatch {
     bool active=false;
     bool depth=false;
+    DWORD depth_write=FALSE;
+    DWORD fog=FALSE;
     const void* texture=nullptr;
     uint32_t blend=0,sampling=0;
     std::vector<ScreenVertex> vertices;
@@ -124,7 +126,8 @@ void flush_sprite_batch() {
     dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
     dev->SetRenderState(D3DRS_LIGHTING,FALSE);
     dev->SetRenderState(D3DRS_ZENABLE,batch.depth?TRUE:FALSE);
-    dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+    dev->SetRenderState(D3DRS_ZWRITEENABLE,batch.depth_write);
+    dev->SetRenderState(D3DRS_FOGENABLE,batch.fog);
     dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
     AnmVm state{};state.flags2=batch.blend<<5;
     anm_apply_blend(&state);
@@ -150,10 +153,19 @@ void flush_sprite_batch() {
 void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
     auto& batch=g_sprite_batch;
     const uint32_t blend=(vm->flags2>>5)&15,sampling=vm->flags3&0x200fu;
+    DWORD depth_write=FALSE,fog=FALSE;
+    if(depth) {
+        // STD's 41cee0 chooses these per quad; B05/B09 overlays inherit
+        // their pass's disabled writes. Preserve them across batch flushes.
+        gfx_device()->GetRenderState(D3DRS_ZWRITEENABLE,&depth_write);
+        gfx_device()->GetRenderState(D3DRS_FOGENABLE,&fog);
+    }
     // 47dce0/47e800: texture/state boundaries flush, never sort translucent sprites.
     if(batch.texture!=vm->texture || batch.blend!=blend || batch.sampling!=sampling || batch.depth!=depth ||
+       batch.depth_write!=depth_write || batch.fog!=fog ||
        (batch.vertices.size()+6)*sizeof(ScreenVertex)>=0x700000)flush_sprite_batch();
     batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;batch.depth=depth;
+    batch.depth_write=depth_write;batch.fog=fog;
     for(int index:{0,1,2,1,2,3})batch.vertices.push_back(vertices[index]);
 }
 

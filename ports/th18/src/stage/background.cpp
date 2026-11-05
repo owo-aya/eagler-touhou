@@ -491,17 +491,21 @@ uint32_t billboard_color(const Background& bg, const AnmVm* vm, uint32_t color, 
 void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
     AnmVm* vm = quad.vm;
     const uint32_t type = (vm->flags2 >> 26) & 31;
+    // 41cee0 changes fog and opcode305's depth-write state before 481210,
+    // including the RHW type0..7 path. A preceding type8 must not fog it again.
+    gfx_device()->SetRenderState(D3DRS_FOGENABLE,type==8 || type==24);
+    gfx_device()->SetRenderState(D3DRS_ZWRITEENABLE,(vm->flags2&0x2000u)==0);
     if(type<=7) {
         // 41cee0 writes the instance position/explicit dimensions before 481210.
         if(type>=4) {
             vm->extra_x=quad.definition->x+instance.x;
             vm->extra_y=quad.definition->y+instance.y;
             vm->extra_z=quad.definition->z+instance.z;
-            if(quad.definition->width!=0) {vm->scale_x=quad.definition->width/vm->sprite_w;vm->flags2|=8;}
-            if(quad.definition->height!=0) {vm->scale_y=quad.definition->height/vm->sprite_h;vm->flags2|=8;}
+            const auto& sprite=anm_manager()->resources[vm->anm_table_index]->sprites[vm->sprite_id];
+            if(quad.definition->width!=0) {vm->scale_x=quad.definition->width/sprite.width;vm->flags2|=8;}
+            if(quad.definition->height!=0) {vm->scale_y=quad.definition->height/sprite.height;vm->flags2|=8;}
         }
         g_anm_background_camera=true;
-        gfx_device()->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
         anm_draw_vm(vm);
         g_anm_background_camera=false;
         gfx_device()->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
