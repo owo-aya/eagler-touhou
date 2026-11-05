@@ -40,7 +40,6 @@ AbilityCard* g_card_objects[256];
 int g_card_count;
 int g_previous_lives[3];
 int g_previous_bombs[3];
-uint64_t g_high_score;
 AnmVm* g_boss_rings[2][7];
 AnmVm* g_boss_stars[10];
 int g_boss_spell_count;
@@ -387,12 +386,6 @@ void hud_create(int difficulty, int player) {
     // preserve this VM and its flash script. hud_destroy releases it on exit.
     g_boss_marker=create(front,100,false);
     anm_manage_vm(g_boss_marker,&g_boss_marker);
-    g_high_score = card_profile_high_score(player, difficulty);
-    const bool playback=replay_mode()==ReplayMode::Playback;
-    if(session().mode==GameMode::SpellPractice || (playback && (replay_info().mode_flags&2)))
-        g_high_score=uint64_t(*reinterpret_cast<uint32_t*>(score_data().character[player]+0x9a8+g_status.spell_id*0xdc))*10;
-    else if(session().mode==GameMode::Practice || (playback && (replay_info().mode_flags&1)))
-        g_high_score=uint64_t(*reinterpret_cast<uint32_t*>(score_data().character[player]+0x12ef0+(difficulty*9+session().stage)*8))*10;
     // Card VMs are replaced by stage_session_start (443e60/4443c0 -> 407f10),
     // after the background transition rather than during resource loading.
 }
@@ -564,10 +557,8 @@ void hud_render() {
     text_set_group(3);
     const uint32_t alpha = g_lives[0]->color & 0xff000000u;
     char value[64];
-    const uint64_t score = static_cast<uint64_t>(session().score) * 10;
-    if (g_high_score < score)
-        g_high_score = score;
-    number_string(value, g_high_score);
+    const uint64_t score=uint64_t(uint32_t(g_stage->displayed_score))*10+g_status.continues;
+    number_string(value,uint64_t(g_hud_high_score)*10+g_hud_high_score_continues);
     text(620, 42, 1, alpha | 0x707070u, alpha | 0xffffffu, 2, value);
     number_string(value, score);
     text(620, 64, 1, alpha | 0x001080u, alpha | 0xffffffu, 2, value);

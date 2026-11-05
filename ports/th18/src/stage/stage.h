@@ -92,8 +92,8 @@ struct Stage {
     uint32_t flags14c;  // +0x14c 载入时清 bit0
     Thread* task_hud;   // +0x150 B 队 0x31 → 0x0043cd00
     uint8_t pad154[0x158 - 0x154];
-    int32_t field158;   // +0x158 载入时 = DAT_004cccfc
-    uint8_t pad15c[0x160 - 0x15c];
+    int32_t displayed_score; // +0x158: A0x10 advances this towards the real score.
+    int32_t score_step;      // +0x15c: retained chase speed, cleared on reaching the target.
     void* logo_anm;  // +0x160 st0Nlogo.anm（0x00486880(6, 名字)）
     uint8_t pad164[0x194 - 0x164];
     uint32_t flags;       // +0x194 场景状态位：0x100/0x800/0x1000/0x1800
@@ -117,6 +117,9 @@ static_assert(sizeof(Stage) == 0x2cc);
 
 // 原版 DAT_004cf2e0：当前关卡对象。
 extern Stage* g_stage;
+// Original 4cccc0/4cccc4: internal score and the continues suffix are separate 32-bit fields.
+extern uint32_t g_hud_high_score;
+extern int32_t g_hud_high_score_continues;
 
 // 原版 DAT_004ccbf0：全局速度缩放（1.0 为常速；波次计数按它步进）。
 extern float g_speed_scale;

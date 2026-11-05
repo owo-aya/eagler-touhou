@@ -48,6 +48,8 @@ static ThreadStatus background_logic(void*) {if(stage_session_started() || (stag
 static ThreadStatus background_upper_render(void*) {if(g_stage_loaded)stage_background_render_upper();return THREAD_CONTINUE;}
 
 Stage* g_stage = nullptr;
+uint32_t g_hud_high_score;
+int32_t g_hud_high_score_continues;
 float g_speed_scale = 1.0f;
 
 // .data 0x4c93f0 资源名表：每关 std/ecl/msg a-d/logo.anm 这些文件名。
@@ -187,7 +189,7 @@ int32_t stage_load_data(Stage& stage) {
     stage.field144 = 0;
     stage.field148 = 0;
     stage.flags14c &= ~1u;
-    stage.field158 = g_status.score;
+    stage.displayed_score = g_status.score;
     stage.field1b8 = -1;
     stage.field1c0 = -1;
 
@@ -704,6 +706,29 @@ ThreadStatus session_update(void* ctx) {
         } else if (s->event_timer == 0xe10) app_context()->next_state = 4;
     }
 
+    // 443a61..443aff: Session A0x10 advances the visible score before
+    // later Player/Enemy/Item tasks can add to the real score this frame.
+    const uint32_t actual_score=g_status.score;
+    int32_t& shown=st->displayed_score;
+    if(actual_score!=uint32_t(shown)) {
+        uint32_t step=(actual_score-uint32_t(shown))>>5;
+        if(step>=0x8d55e)step=0x8d55e;
+        else if(step==0)step=1;
+        if(st->score_step<int32_t(step))st->score_step=int32_t(step);
+        else step=uint32_t(st->score_step);
+        const uint32_t remaining=actual_score-uint32_t(shown);
+        if(int32_t(remaining)<int32_t(step)) {
+            st->score_step=int32_t(remaining);
+            step=remaining;
+        }
+        shown=int32_t(uint32_t(shown)+step);
+        if(int32_t(actual_score)<=shown)st->score_step=0;
+    }
+    if(int32_t(stage::g_hud_high_score)<shown) {
+        stage::g_hud_high_score=uint32_t(shown);
+        stage::g_hud_high_score_continues=g_status.continues;
+    }
+
     // 443b05..443c17: consume MSG36 after the entry/bit4 gates, before 0x70.
     if ((s->flags & 0x20000u) != 0) {
         player_set_shop_active(true); // 443bfa: Player enters before 4171b0.
@@ -828,6 +853,24 @@ void stage_session_load(StageSession* s) {
     replay_begin_stage(stage_index);
     g_status.spell_id = replay_mode() == ReplayMode::Playback ?
         replay_info().spell_id : app_context()->selected_spell;
+    // 442647..442a7b: new runs/retries load the selected saved record;
+    // continuation preserves both high-score fields, then raises only its score.
+    if(new_run) {
+        const auto* cr=score_data().character[session().player];
+        const bool playback=replay_mode()==ReplayMode::Playback;
+        if(session().mode==GameMode::SpellPractice || (playback && (replay_info().mode_flags&2))) {
+            stage::g_hud_high_score=*reinterpret_cast<const uint32_t*>(cr+0x9a8+g_status.spell_id*0xdc);
+            stage::g_hud_high_score_continues=0;
+        } else if(session().mode==GameMode::Practice || (playback && (replay_info().mode_flags&1))) {
+            stage::g_hud_high_score=*reinterpret_cast<const uint32_t*>(cr+0x12ef0+(app_context()->difficulty*9+stage_index)*8);
+            stage::g_hud_high_score_continues=0;
+        } else {
+            const uint8_t* record=cr+0x10+app_context()->difficulty*0x140;
+            stage::g_hud_high_score=*reinterpret_cast<const uint32_t*>(record);
+            stage::g_hud_high_score_continues=int8_t(record[5]);
+        }
+    }
+    if(stage::g_hud_high_score<g_status.score)stage::g_hud_high_score=g_status.score;
     if(new_run) {
         if(replay_mode()!=ReplayMode::Playback)card_manager_begin_run(app_context()->initial_cards,app_context()->initial_card_count);
         // 4424e0: Extra's default Magatama2 is added before the replay card

@@ -17,6 +17,7 @@
 #include "presentation/text.h"
 #include "replay/replay.h"
 #include "replay/replay_menu.h"
+#include "stage/stage.h"
 
 namespace {
 enum class MenuStep { Closed, Opening, Main, Confirm, ConfirmClosing,
@@ -386,6 +387,15 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
     switch (menu->step) {
     case MenuStep::Opening:
         if (menu->timer >= 10) {
+            // 459006..459021: result sequences 2..5 settle the displayed
+            // score. Ordinary Pause/ReplayEnd do not enter these cases;
+            // the high-score continues suffix and GUI +15c remain untouched.
+            if(menu->reason==IngameMenuReason::GameOver ||
+               menu->reason==IngameMenuReason::PracticeClear) {
+                stage::g_stage->displayed_score=int32_t(g_status.score);
+                if(stage::g_hud_high_score<g_status.score)
+                    stage::g_hud_high_score=g_status.score;
+            }
             // 458e40 sequences 2..5 share this result-entry write. Pause and
             // ReplayEnd use separate sequences; Spell Practice records only
             // its successful spell result in 444650.
