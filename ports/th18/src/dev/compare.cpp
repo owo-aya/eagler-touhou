@@ -9,12 +9,14 @@
 #include "core/input.h"
 #include "core/rng.h"
 #include "player/player.h"
+#include "player/bomb.h"
 #include "cards/card_manager.h"
 #include "stage/session.h"
 #include "stage/enemy.h"
 #include "stage/stage.h"
 #include "presentation/anm.h"
 #include "presentation/title.h"
+#include "presentation/msg.h"
 #include "replay/replay.h"
 
 namespace {
@@ -23,6 +25,16 @@ uint32_t tick, input;
 HANDLE ready, resume, controller, mapping;
 CompareChannel* channel;
 CompareHoming homing;
+CompareVisualRng visual_rng;
+bool visual_rng_active;
+uint32_t visual_rng_phase, visual_rng_float_caller;
+void visual_rng_boundary(int index) {
+    auto* b = visual_rng.boundaries[index];
+    b[0] = card_rng().state; b[1] = card_rng().counter;
+    b[2] = input_state().held; b[3] = input_state().pressed;
+    b[4] = input_battle_state().held; b[5] = input_battle_state().pressed;
+    b[6] = bomb_active(); b[7] = msg_active();
+}
 uint32_t float_bits(float value) {
     uint32_t bits;
     std::memcpy(&bits, &value, 4);
@@ -37,6 +49,7 @@ void publish(ComparePhase phase) {
     out.tick = tick + (phase != FrameEnd && phase != MenuReady);
     out.phase = phase;
     if (homing.tick == out.tick) out.homing = homing;
+    if (visual_rng.tick == out.tick) out.visual_rng = visual_rng;
     auto* f = out.fields;
     const auto& app = *app_context();
     f[FieldState] = app.state;
@@ -212,6 +225,16 @@ void compare_end_frame() {
         publish(MenuReady);
     } else {
         ++tick;
+        if (tick == 15840 && g_status.current_stage == 2 && replay_compare_frame() == 5879) {
+            visual_rng = {};
+            visual_rng.tick = 15841;
+            visual_rng_active = true;
+            visual_rng_phase = visual_rng_float_caller = 0;
+            visual_rng_boundary(0);
+        } else if (visual_rng_active && tick == 15841) {
+            visual_rng_boundary(2);
+            visual_rng_active = false;
+        }
         publish(FrameEnd);
     }
 }
@@ -237,4 +260,25 @@ void compare_homing_end(float target_angle, float delta, float step, float angle
     homing.delta = float_bits(delta);
     homing.step = float_bits(step);
     homing.angle_after = float_bits(angle_after);
+}
+void compare_visual_rng(uint32_t source, uint32_t caller, uint32_t bits) {
+    if (!visual_rng_active) return;
+    if (source == 1 && visual_rng_float_caller) {
+        source = 3; caller = visual_rng_float_caller; visual_rng_float_caller = 0;
+    }
+    for (uint32_t i = 0; i < visual_rng.count; ++i) {
+        auto& c = visual_rng.calls[i];
+        if (c.phase == visual_rng_phase && c.source == source && c.caller == caller && c.bits == bits) {
+            ++c.count; return;
+        }
+    }
+    visual_rng.calls[visual_rng.count++] = {visual_rng_phase, source, caller, bits, 1};
+}
+void compare_visual_rng_float(uint32_t caller) {
+    if (visual_rng_active) visual_rng_float_caller = caller;
+}
+void compare_visual_rng_logic() {
+    if (!visual_rng_active) return;
+    visual_rng_phase = 1;
+    visual_rng_boundary(1);
 }

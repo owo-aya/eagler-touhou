@@ -2,6 +2,8 @@
 
 #include <d3d9.h>
 #include <algorithm>
+#include <intrin.h>
+#include "dev/compare.h"
 
 #include "cards/card_info.h"
 #include "cards/card_manager.h"
@@ -50,6 +52,7 @@ namespace {
 
 uint32_t shop_random()
 {
+    compare_visual_rng(2, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress())), 32);
     Rng& random = card_rng();
     const uint32_t a = ((random.state ^ 0x9630u) + 0x9aadu) & 0xffffu;
     const uint32_t b = ((((a >> 14) + a * 4) ^ 0x9630u) + 0x9aadu) & 0xffffu;

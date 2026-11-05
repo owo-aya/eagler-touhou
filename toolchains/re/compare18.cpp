@@ -52,6 +52,10 @@ CompareHoming native_homing;
 uint32_t native_homing_attack;
 bool homing_armed;
 constexpr uint32_t homing_sites[] = {0x45f893, 0x45f929, 0x45f98c, 0x45f996};
+CompareVisualRng native_visual_rng;
+bool visual_rng_armed, visual_rng_active;
+uint32_t visual_rng_phase;
+constexpr uint32_t visual_rng_sites[] = {0x402740, 0x4026d0, 0x4012e0};
 FILE* recording;
 volatile LONG interrupted;
 
@@ -61,6 +65,15 @@ void read(uint32_t address, void* data, size_t size) {
         throw std::runtime_error("ReadProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
 }
 uint32_t word(uint32_t address) { uint32_t result; read(address, &result, 4); return result; }
+void visual_rng_boundary(int index) {
+    auto* b = native_visual_rng.boundaries[index];
+    b[0] = word(kCardRng) & 0xffff; b[1] = word(kCardRng + 4);
+    b[2] = word(kInput); b[3] = word(kInput + 0xc);
+    b[4] = word(kBattleInput); b[5] = word(kBattleInput + 0xc);
+    const uint32_t bomb = word(0x4cf2b8), session = word(kSessionPointer);
+    b[6] = bomb && word(bomb + 0x30) != 0;
+    b[7] = session && word(session + 0x1b0) != 0;
+}
 void write(uint32_t address, const void* data, size_t size) {
     if (!WriteProcessMemory(original.process.hProcess, reinterpret_cast<void*>(address), data, size, nullptr))
         throw std::runtime_error("WriteProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
@@ -117,6 +130,7 @@ void capture(Snapshot& out, ComparePhase phase) {
     out.tick = original.tick + (phase != FrameEnd && phase != MenuReady);
     out.phase = phase;
     if (native_homing.tick == out.tick) out.homing = native_homing;
+    if (native_visual_rng.tick == out.tick) out.visual_rng = native_visual_rng;
     auto* f = out.fields;
     f[FieldState] = word(kAppState);
     f[FieldNextState] = word(kAppNextState);
@@ -341,7 +355,30 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     GetThreadContext(original.threads.at(thread_id), &ctx);
     bool stop = false;
     ComparePhase phase = hook->phase;
-    if (homing_site) {
+    const bool visual_site = std::find(std::begin(visual_rng_sites), std::end(visual_rng_sites), address) != std::end(visual_rng_sites);
+    if (visual_site) {
+        if (visual_rng_active && address == 0x4012e0) {
+            visual_rng_phase = 1;
+            visual_rng_boundary(1);
+        } else if (visual_rng_active && ctx.Ecx == kCardRng) {
+            const uint32_t bits = address == 0x4026d0 ? 16 : 32;
+            uint32_t caller = word(ctx.Esp), source = 0;
+            if (bits == 32 && (caller == 0x4027dc || caller == 0x40281c || caller == 0x40285c)) {
+                source = caller == 0x4027dc ? 4 : caller == 0x40281c ? 5 : 6;
+                caller = word(ctx.Esp + 0xc);
+                if (caller == 0x405b99) { source = 7; caller = word(ctx.Esp + 0x18); }
+            }
+            uint32_t i = 0;
+            for (; i < native_visual_rng.count; ++i) {
+                auto& c = native_visual_rng.calls[i];
+                if (c.phase == visual_rng_phase && c.source == source && c.caller == caller && c.bits == bits) {
+                    ++c.count; break;
+                }
+            }
+            if (i == native_visual_rng.count)
+                native_visual_rng.calls[native_visual_rng.count++] = {visual_rng_phase, source, caller, bits, 1};
+        }
+    } else if (homing_site) {
         if (address == 0x45f893 && ctx.Esi == word(kPlayerPointer) + 0x1570 + 36 * 0xf8 &&
             word(ctx.Esi + 0x90) == 0x72) {
             native_homing = {};
@@ -424,6 +461,12 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
             stop = true;
         } else if (original.started) {
             ++original.tick;
+            if (visual_rng_active && original.tick == 15841) {
+                visual_rng_boundary(2);
+                visual_rng_active = false;
+                for (auto& h : original.hooks)
+                    if (std::find(std::begin(visual_rng_sites), std::end(visual_rng_sites), h.address) != std::end(visual_rng_sites)) patch(h, false);
+            }
             if (homing_armed && original.tick == 14526)
                 for (auto& h : original.hooks)
                     if (std::find(std::begin(homing_sites), std::end(homing_sites), h.address) != std::end(homing_sites)) patch(h, false);
@@ -464,7 +507,7 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            original.hooks.reserve(13);
+            original.hooks.reserve(16);
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -575,6 +618,29 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
         std::printf("    target speed interp +1624:");
         for (uint32_t value : h.target_speed_interp) std::printf(" %08x", value);
         std::puts("");
+    }
+    for (const auto* snapshot : {&a, &b}) {
+        const auto& r = snapshot->visual_rng;
+        if (!r.tick) continue;
+        std::printf("  visual RNG window %s tick=%u sources=%u (0 native integer, 1 ANM integer, 2 shop integer, 3 ANM float, 4 native float01, 5 native pm1, 6 native angle, 7 native pm1*pi)\n",
+            snapshot == &a ? "original" : "candidate", r.tick, r.count);
+        for (int boundary = 0; boundary < 3; ++boundary) {
+            const auto* b = r.boundaries[boundary];
+            std::printf("    boundary %d state=%04x counter=%u input=%08x/%08x battle=%08x/%08x bomb=%u msg=%u\n",
+                boundary, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+        }
+        for (uint32_t phase = 0; phase < 2; ++phase) {
+            uint32_t calls16 = 0, calls32 = 0;
+            for (uint32_t i = 0; i < r.count; ++i) {
+                const auto& c = r.calls[i];
+                if (c.phase != phase) continue;
+                if (c.bits == 16) calls16 += c.count; else calls32 += c.count;
+                std::printf("    %s source=%u caller=%08x bits=%u calls=%u\n",
+                    phase ? "logic" : "render", c.source, c.caller, c.bits, c.count);
+            }
+            std::printf("    %s totals: 32-bit calls=%u 16-bit calls=%u counter consumption=%u\n",
+                phase ? "logic" : "render", calls32, calls16, calls32 * 2 + calls16);
+        }
     }
     for (const auto* snapshot : {&a, &b}) {
         const auto& c = snapshot->clear;
@@ -808,6 +874,15 @@ int run() {
             current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 4564) {
             for (uint32_t site : homing_sites) add_hook(site);
             homing_armed = true;
+        }
+        if (!visual_rng_armed && current_original.phase == FrameEnd && current_original.tick == 15840 &&
+            current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 5879) {
+            native_visual_rng = {};
+            native_visual_rng.tick = 15841;
+            visual_rng_phase = 0;
+            visual_rng_boundary(0);
+            for (uint32_t site : visual_rng_sites) add_hook(site);
+            visual_rng_armed = visual_rng_active = true;
         }
         release_original(); SetEvent(resume);
         if (!next_original() || !next_candidate()) return 2;

@@ -326,6 +326,7 @@ int platform_run(HINSTANCE hinst) {
                 Sleep(10);
                 continue;
             }
+            compare_visual_rng_logic();
             int32_t rc = thread_run_logic();
             compare_end_frame();
             if (rc <= 0) {

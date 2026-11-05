@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <vector>
 #include <list>
+#include <intrin.h>
 
+#include "dev/compare.h"
 #include "../platform/gfx.h"
 #include "../core/rng.h"
 #include "../core/thread.h"
@@ -195,6 +197,7 @@ ThreadStatus draw_managed(void* context)
 // ANM 的随机变量使用 DAT_004cf280，和游戏弹幕的 DAT_004cf288 分开。
 uint32_t anm_random_u32()
 {
+    compare_visual_rng(1, uint32_t(uintptr_t(_ReturnAddress())), 32);
     Rng& random = card_rng();
     const uint32_t a = ((random.state ^ 0x9630u) + 0x9aadu) & 0xffffu;
     const uint32_t b = ((((a >> 14) + a * 4) ^ 0x9630u) + 0x9aadu) & 0xffffu;
@@ -205,6 +208,7 @@ uint32_t anm_random_u32()
 
 float anm_random01()
 {
+    compare_visual_rng_float(uint32_t(uintptr_t(_ReturnAddress())));
     // 4027d0/402810 execute WAIT/FNINIT before floating RNG reads.
     // Integer random expressions keep the inherited x87 environment.
     __asm finit

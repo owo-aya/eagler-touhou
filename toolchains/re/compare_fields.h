@@ -65,6 +65,16 @@ struct CompareHoming {
     uint32_t target_motion[3][17]; // Native +1270/+12b4/+12f8, each 0x44 bytes.
     uint32_t target_speed_interp[12]; // Native +1624, 0x30 bytes.
 };
+struct CompareVisualRngCall {
+    uint32_t phase, source, caller, bits, count;
+};
+struct CompareVisualRng {
+    uint32_t tick, count;
+    // start, next logic entry, end: RNG state/counter, input held/pressed,
+    // battle held/pressed, Bomb active, MSG active.
+    uint32_t boundaries[3][8];
+    CompareVisualRngCall calls[256];
+};
 inline constexpr const char* kCompareShotNames[] = {
     "slot", "flags", "x_bits", "y_bits", "z_bits", "angle_bits", "width_bits", "height_bits",
     "life_previous", "life", "life_float_bits", "damage", "damage_accum", "damage_max",
@@ -76,6 +86,7 @@ struct Snapshot {
     uint32_t fields[kCompareFieldCount];
     CompareClear clear;
     CompareHoming homing; // One attack36/target0x72 callback; observation only.
+    CompareVisualRng visual_rng; // One known first-difference window; p only.
     uint32_t breakwave_count;
     CompareBreakwave breakwaves[1024];
     CompareCard cards[256];
