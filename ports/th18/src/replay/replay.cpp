@@ -17,6 +17,7 @@
 #include "stage/session.h"
 #include "player/player.h"
 #include "presentation/sound.h"
+#include "presentation/text.h"
 #include "resources/dat.h"
 
 namespace {
@@ -36,9 +37,11 @@ int32_t g_stage = 0;
 uint32_t g_frame = 0;
 uint32_t g_input_cursor = 0; // Per-stage +0xd8, separate from replay +0x20c.
 Thread* g_speed_task = nullptr;
+Thread* g_display_task = nullptr;
 bool g_fast_forward = false; // Replay +0x10.
 uint32_t g_fps_cursor = 0;
 size_t g_display_offset = 0;
+uint8_t g_display_fps = 0; // Replay +208: last FPS byte read by A0x11, not the advanced pointer.
 bool g_ready = false;
 bool g_finished = false;
 bool g_started = false;
@@ -61,10 +64,28 @@ ThreadStatus replay_speed_step(void*) {
     return (g_frame & 7u) != 0 ? THREAD_RESCAN : THREAD_CONTINUE;
 }
 
+ThreadStatus replay_draw_fps(void*) {
+    // 462c50, B0x4d: draw the recording's sampled FPS inside the playfield.
+    // Keep the text state inherited from preceding B tasks, as 419cb0 does.
+    if(stage_session()==nullptr || (stage_session_flags()&4)!=0 ||
+       g_mode!=ReplayMode::Playback)return THREAD_CONTINUE;
+    uint8_t fps;
+    if(!replay_display_fps(fps))return THREAD_CONTINUE;
+    text_set_color(fps<30?0xff5050ffu:fps<50?0xffa0a0ffu:0xffffffffu);
+    const TextPos position{383*2.0f,450*2.0f,0};
+    text_draw_fmt(text_manager(),&position,"%3d",unsigned(fps));
+    text_set_color(0xffffffffu);
+    return THREAD_CONTINUE;
+}
+
 void create_speed_task() {
     g_speed_task = thread_create(replay_speed_step);
     thread_set_priority(g_speed_task, 0x23);
     thread_enqueue_logic(g_speed_task);
+    // 4615e0 creates this for Record and Playback; its callback gates mode=1.
+    g_display_task=thread_create(replay_draw_fps);
+    thread_set_priority(g_display_task,0x4d);
+    thread_enqueue_render(g_display_task);
 }
 
 int32_t status_int(const uint8_t* status, size_t offset) {
@@ -224,6 +245,8 @@ std::vector<ReplayEntry> replay_list() {
 void replay_close() {
     if (g_speed_task != nullptr) thread_remove(g_speed_task);
     g_speed_task = nullptr;
+    if(g_display_task!=nullptr)thread_remove(g_display_task);
+    g_display_task=nullptr;
     g_fast_forward = false;
     for (auto& stage : g_stages) stage = ReplayStage{};
     g_decoded.clear();
@@ -231,6 +254,7 @@ void replay_close() {
     g_stage = 0;
     g_frame = g_input_cursor = g_fps_cursor = 0;
     g_display_offset = 0;
+    g_display_fps = 0;
     g_ready = g_finished = g_started = false;
     g_saved = false;
     g_mode = ReplayMode::None;
@@ -404,6 +428,10 @@ bool replay_next_input(uint32_t& held) {
     // 00462b80..00462bb5 reads before advancing the FPS pointer on frame 0,30,...
     // Keep its offset into the whole decoded file, including the next stage byte.
     g_display_offset = stage.fps_offset + g_fps_cursor;
+    // Preserve the existing decoded-file boundary: a byte beyond the last
+    // stage's buffer has no reconstructed value. +208 otherwise changes here,
+    // before the pointer advance, and survives stage transfers/seek/terminator.
+    if(g_display_offset<g_decoded.size())g_display_fps=g_decoded[g_display_offset];
     if (g_frame % 30 == 0) ++g_fps_cursor;
     ++g_input_cursor;
     ++g_frame;
@@ -427,7 +455,7 @@ void replay_record_input(const FrameInput& input, float fps) {
 bool replay_finished() { return g_finished; }
 bool replay_display_fps(uint8_t& fps) {
     if (g_display_offset >= g_decoded.size()) return false;
-    fps = g_decoded[g_display_offset];
+    fps = g_display_fps;
     return true;
 }
 
