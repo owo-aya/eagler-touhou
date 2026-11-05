@@ -2,9 +2,9 @@
 
 ## 当前状态
 
-更新于 **2026-11-04**。工具已接通构建与主循环，并实际用于 ReimuL 同输入运行和首差定位。最近连续回放在 `f4eecc8` 上完成第二关，推进到第四关中段；第三关恢复前的 RNG/分数分歧仍未解决，表现 RNG 另待核清。首差帧、调用链和修复入口统一见[总交接的 G01/G02](2026-10-29-未解决机制补充与修复交接.md)。
+更新于 **2026-11-06**。工具已接通构建与主循环，并实际用于 ReimuL 同输入运行和首差定位。历史连续回放在 `f4eecc8` 上完成第二关、推进到第四关中段；第三关恢复前的 RNG/分数分歧仍未解决，表现 RNG 另待核清。首差帧、调用链和修复入口统一见[总交接的 G01/G02](2026-10-29-未解决机制补充与修复交接.md)。
 
-原一进二背景访问异常已由 `f231290` 修复并复跑确认；录像菜单时序、二关子机失活及旧第 7582 帧额外中弹也已消除。最新游戏源码为 `18fd0a6`，新增两次 HUD/渲染修复尚未复跑。运行工作保持暂停，完整录像及真实购买跨关尚未完成。
+原一进二背景访问异常已由 `f231290` 修复并复跑确认；录像菜单时序、二关子机失活及旧第 7582 帧额外中弹也已消除。最新游戏源码为 `3414b51`，含 Stage Clear 模板、STD 雾/深度状态及普通帧调度三项新修复，统一构建通过。ReimuN 最新首差为 tick9810 / replay_frame9596 的 Pache 卡标志原3、候1，原因及修复入口见总交接 G03。用户已授权自主运行与修复；完整录像及真实购买跨关尚未完成，普通帧节奏另在无 compare 暂停的运行中观察。
 
 从普通交互桌面运行。屏保桌面下曾出现 `CreateDevice=0x8876086c`；恢复 Default 输入桌面后双方均正常启动。使用 `build/native/compare18.exe`，旧 `toolchains/re/compare18.exe` 继承 Low 完整性标签，不能写现有比较用户目录。入口不修改 ACL、UAC 或完整性标签。曾一次在原版成绩载入 `463A30` 异常退出，后续未复现，原因仍未确定。
 
@@ -25,7 +25,20 @@
 
 入口首次把 `build/native` 现有的 `th18.cfg`、`scoreth18.dat`、`scoreth18bak.dat` 复制到其下独立的 `compare-original/`、`compare-candidate/`；已有比较用户文件保留。原版通过运行期改写用户路径缓冲区使用 `compare-original/`，候选通过 `--user-dir` 使用 `compare-candidate/`。两个目录是运行用户文件，按现有 build 忽略规则留在本地。需要换初始进度时，将同一份已选定的用户文件放入两个比较目录。录像也需分别放进两个目录的 `replay/`，文件名与菜单选择相同。
 
-本轮两个比较目录已用同一份原生用户数据初始化，比较配置选择窗口模式 3、关闭 BGM/SE，仅修改比较目录中的配置。不需要管理员权限。工具产物为 `build/native/compare18.exe`，构建和启动入口不修改权限。
+本轮两个比较目录已统一 `th18.cfg`、`scoreth18.dat`、`scoreth18bak.dat`，比较配置选择窗口模式 3、关闭 BGM/SE，仅修改比较目录；两边 `replay/th18_01.rpy` 当前均为 ReimuN。不需要管理员权限。工具产物为 `build/native/compare18.exe`，构建和启动入口不修改权限。
+
+本地 `reps/` 中 `ReimuE.rpy`、`ReimuN.rpy`、`ReimuH.rpy`、`ReimuL.rpy` 均为灵梦，N/H/L 是六关 All，E 只含前三关及第四关开头。用户指定站点的额外原版输入保存在 `reps/isndes/`，未纳入 Git；以下仅记录可重取来源，不表示已经运行通过：
+
+| 文件 | 原版输入范围 | 来源 |
+| --- | --- | --- |
+| `ReimuEasy-13222.rpy` | 灵梦 Easy 六关 All | [13222](https://www.isndes.com/jc/rpy/th18_ud03RG.rpy) |
+| `MarisaNormal-13353.rpy` | 魔理沙 Normal 六关 All | [13353](https://www.isndes.com/jc/rpy/th18_ud03TN.rpy) |
+| `SakuyaNormal-13762.rpy` | 咲夜 Normal 六关 All | [13762](https://www.isndes.com/jc/rpy/th18_ud03Zy.rpy) |
+| `SanaeNormal-15228.rpy` | 早苗 Normal 六关 All | [15228](https://www.isndes.com/jc/rpy/th18_ud03xc.rpy) |
+| `ReimuExtra-15138.rpy` | 灵梦 Extra 通关 | [15138](https://www.isndes.com/jc/rpy/th18_ud03wA.rpy) |
+| `MarisaExtra-13578.rpy` | 魔理沙 Extra 通关 | [13578](https://www.isndes.com/jc/rpy/th18_ud03X0.rpy) |
+| `SakuyaExtra-13759.rpy` | 咲夜 Extra 通关 | [13759](https://www.isndes.com/jc/rpy/th18_ud03Zv.rpy) |
+| `SanaeExtra-14365.rpy` | 早苗 Extra 通关 | [14365](https://www.isndes.com/jc/rpy/th18_ud03jh.rpy) |
 
 默认原版为 `toolchains/game18/th18.exe`，候选为 `ports/th18/build/native/th18.exe`。控制器可从任意工作目录调用；资源工作目录取原 EXE 所在目录。`compare.cmd` 将相对输入文件路径解释为项目根路径。
 
