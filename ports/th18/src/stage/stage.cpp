@@ -559,9 +559,13 @@ void stage_finish() {
         st.clear_bonus = stage * 1000000u;
         session().score = std::min(session().score + st.clear_bonus / 10, 999999999u);
         g_status.score = session().score;
-        st.clear_vm = anm_vm_alloc(anm_get(5, "front.anm"));
+        auto* front = anm_get(5, "front.anm");
+        st.clear_vm = anm_vm_alloc(front);
+        // 4446cc..444722: copy 407420's initialized template before the
+        // caller flags and the first 478580 execution, as for the other GUI VMs.
+        anm_vm_bind_script(st.clear_vm, front, 0x6f);
         st.clear_vm->flags3 |= 0x1000;
-        anm_vm_set_script(st.clear_vm, anm_get(5, "front.anm"), 0x6f);
+        anm_vm_update(st.clear_vm);
         anm_queue_add(st.clear_vm);
         anm_manage_vm(st.clear_vm, &st.clear_vm);
         st.flags |= 0x100;
