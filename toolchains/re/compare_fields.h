@@ -62,6 +62,8 @@ struct CompareHoming {
     uint32_t present, tick;
     uint32_t attack_xyz[3], target_xy[2], angle, speed, life;
     uint32_t target_angle, delta, step, angle_after;
+    uint32_t target_motion[3][17]; // Native +1270/+12b4/+12f8, each 0x44 bytes.
+    uint32_t target_speed_interp[12]; // Native +1624, 0x30 bytes.
 };
 inline constexpr const char* kCompareShotNames[] = {
     "slot", "flags", "x_bits", "y_bits", "z_bits", "angle_bits", "width_bits", "height_bits",

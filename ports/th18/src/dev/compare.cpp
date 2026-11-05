@@ -224,6 +224,10 @@ void compare_homing_begin(const float* attack, const float* target, float angle,
     homing.tick = tick + 1;
     std::memcpy(homing.attack_xyz, attack, sizeof(homing.attack_xyz));
     std::memcpy(homing.target_xy, target, sizeof(homing.target_xy));
+    const auto* target_bytes = reinterpret_cast<const uint8_t*>(target);
+    std::memcpy(homing.target_motion, target_bytes, sizeof(homing.target_motion));
+    std::memcpy(homing.target_speed_interp, target_bytes + 0x1624 - 0x1270,
+        sizeof(homing.target_speed_interp));
     homing.angle = float_bits(angle);
     homing.speed = float_bits(speed);
     homing.life = life;

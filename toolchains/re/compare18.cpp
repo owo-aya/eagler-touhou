@@ -350,6 +350,8 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
             native_homing_attack = ctx.Esi;
             read(ctx.Esi + 0x48, native_homing.attack_xyz, sizeof(native_homing.attack_xyz));
             read(ctx.Eax + 0x1270, native_homing.target_xy, sizeof(native_homing.target_xy));
+            read(ctx.Eax + 0x1270, native_homing.target_motion, sizeof(native_homing.target_motion));
+            read(ctx.Eax + 0x1624, native_homing.target_speed_interp, sizeof(native_homing.target_speed_interp));
             native_homing.angle = word(ctx.Esi + 0x64);
             native_homing.speed = word(ctx.Esi + 0x60);
             native_homing.life = word(ctx.Esi + 0x10);
@@ -565,6 +567,14 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
         std::printf("  homing attack36/target0x72 %s: callback XYZ=%08x/%08x/%08x targetXY=%08x/%08x angle=%08x speed=%08x life=%u atan=%08x delta=%08x step=%08x after=%08x\n",
             snapshot == &a ? "original" : "candidate", h.attack_xyz[0], h.attack_xyz[1], h.attack_xyz[2],
             h.target_xy[0], h.target_xy[1], h.angle, h.speed, h.life, h.target_angle, h.delta, h.step, h.angle_after);
+        for (int block = 0; block < 3; ++block) {
+            std::printf("    target motion +%04x:", 0x1270 + block * 0x44);
+            for (uint32_t value : h.target_motion[block]) std::printf(" %08x", value);
+            std::puts("");
+        }
+        std::printf("    target speed interp +1624:");
+        for (uint32_t value : h.target_speed_interp) std::printf(" %08x", value);
+        std::puts("");
     }
     for (const auto* snapshot : {&a, &b}) {
         const auto& c = snapshot->clear;
