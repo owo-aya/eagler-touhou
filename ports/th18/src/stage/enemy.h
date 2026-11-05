@@ -103,9 +103,9 @@ struct Enemy {
     int32_t primary_anim_state; // +0x14a0
     int32_t group_id; // +0x14a4 ECL550 设置，ECL551 按组清场
     int32_t animation_layer; // +0x14a8 ECL552，实际绘制层加 7
-    float previous_x; // +0x14ac 上次世界位置，供死亡方向与移动朝向
-    float previous_y; // +0x14b0
-    float previous_z; // +0x14b4
+    float last_hit_x; // +0x14ac 45f0f0输出的最后命中弹坐标，供死亡效果方向
+    float last_hit_y; // +0x14b0；不是敌机上一帧位置
+    float last_hit_z; // +0x14b4
     int32_t var[12];  // +0x14b8..+0x14e4 ECL 变量 A..H 区（SpawnArgs.vars 拷贝）
     uint8_t pad14e8[0x1510 - 0x14e8];
     float fade_time;  // +0x1510 >0 时 0x0042fe80 把表现对象 alpha 从 1 拉到 0
@@ -204,7 +204,7 @@ struct EnemyManager {
     EnemyListLink* enemy_tail;  // +0x190 链表尾
     int32_t field194;   // +0x194
     int32_t count;      // +0x198 当前敌机数（0x004369e0 用 0x8c 比较它）
-    int32_t field19c;   // +0x19c
+    float death_angle;   // +0x19c 430240发布的最后死亡效果方向
 };
 static_assert(sizeof(EnemyManager) == 0x1a0);
 

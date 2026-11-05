@@ -628,7 +628,6 @@ ThreadStatus enemy_manager_update(void* ctx) {
 int32_t enemy_update_presentation(Enemy& e) {
     if(e.flag&0x40000)return 0;
     e.flag|=0x40000;
-    e.previous_x=e.x;e.previous_y=e.y;
     motion_advance(e,e.absolute_motion,0x1524,0x15f4,0x1624,0x16b4,0x173c);
     motion_advance(e,e.relative_motion,0x158c,0x1654,0x1684,0x16f8,0x1780);
     motion_combine(e);
@@ -698,15 +697,23 @@ int32_t enemy_update_presentation(Enemy& e) {
         e.primary_base_script=*reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&e)+0x6368);
         enemy_set_animation(e,0,e.primary_base_script,e.primary_anm_index);e.flag&=~0x20000001u;
     }
+    // 42ed40's flag800 query also writes the persistent last-hit position.
+    if(e.flag&0x800u) {
+        const float pos[3]={e.x,e.y,e.z};uint32_t hit=0;
+        const int damage=player_bullet_hit_test(pos,(e.flag&0x1000)?e.hurtbox:nullptr,
+            (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,&e.last_hit_x,1,float(e.id),
+            (e.flag&0x1000)?e.collision_angle:0.0f);
+        if(damage!=0 && hit!=0){enemy_defeat(e);return 1;}
+    }
     enemy_time_change(e);
     if(e.flag&0x2000000)return 1;
     e.flag&=~0x200000u;
     if((e.flag&0x21u)==0) {
-        float pos[3]={e.x,e.y,0},hitpos[3];uint32_t hit=0;
+        float pos[3]={e.x,e.y,e.z};uint32_t hit=0;
         int damage=0;
         if(e.hurtbox[0]>0) {
             damage=player_bullet_hit_test(pos,(e.flag&0x1000)?e.hurtbox:nullptr,
-                (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,hitpos,0,float(e.id),
+                (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,&e.last_hit_x,0,float(e.id),
                 (e.flag&0x1000)?e.collision_angle:0.0f);
             damage=int(float(damage) * *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(g_player)+0x47980));
         }
@@ -1079,18 +1086,24 @@ static void enemy_drop_items(Enemy& e) {
     std::memset(counts,0,0x50);
     e.drop_kind=0;
 }
-static void enemy_defeat(Enemy& e) {
-    // 430240：死亡效果与死亡 ECL 在对象析构前执行，效果不依附于 visual 槽。
+static float enemy_death_effect(Enemy& e) {
+    // 430240 / ECL561: direction points from the last hitting bullet to the enemy.
     if(e.death_se>=0)sound_play_se_at(e.death_se,e.x);
+    const float dx=e.x-e.last_hit_x,dy=e.y-e.last_hit_y;
+    const float angle=dx*dx+dy*dy<0.040000003f?-1.57079637f:std::atan2(dy,dx);
     if(e.death_script>=0) {
         AnmResource* resource=enemy_anm_resource(e,e.death_resource);
         auto* vm=anm_vm_alloc(resource);anm_vm_bind_script(vm,resource,e.death_script);
         vm->draw_layer=3;vm->flags3=(vm->flags3&~0x200000u)|0x101000u;
         vm->extra_x=e.x;vm->extra_y=e.y;vm->extra_z=e.z;
-        const float dx=e.x-e.previous_x,dy=e.y-e.previous_y;
-        vm->rot_z=dx*dx+dy*dy<0.040000003f?-1.57079637f:std::atan2(dy,dx);
+        vm->rot_z=angle;
         anm_vm_update(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
     }
+    return angle;
+}
+static void enemy_defeat(Enemy& e) {
+    // 430240 publishes the direction before drops and the death ECL.
+    g_enemy_manager->death_angle=enemy_death_effect(e);
     enemy_drop_items(e);
     if(e.death_sub && e.death_sub[0]) {
         const char* sub=e.death_sub;
@@ -2113,7 +2126,7 @@ static int32_t enemy_exec(void* host) {
                 *reinterpret_cast<float*>(raw+0x62f8)=*reinterpret_cast<float*>(raw+0x62fc)=32;
                 *reinterpret_cast<int32_t*>(raw+0x62e4)=-1;
                 *reinterpret_cast<uint32_t*>(raw+0x62f4)=1;
-                target.previous_x=0;target.previous_y=192;target.field6828=0;
+                target.last_hit_x=0;target.last_hit_y=192;target.field6828=0;
                 if(op==571)target.death_sub=nullptr;
                 enemy_defeat(target);
                 for(auto*& vm:target.visual)if(vm) {
@@ -2217,6 +2230,7 @@ static int32_t enemy_exec(void* host) {
         *destination=id!=0 && find_enemy(id)!=nullptr;
         break;
     }
+    case 561:enemy_death_effect(e);break; // Original class66 creates only the death visual/SE.
     case 566:enemy_defeat(e);return 1; // 430f52: perform 430240 before returning the host status.
     case 800: {
         // 430d30 classAA: enemy ID, reset only; the target runs at its next turn.
