@@ -2026,9 +2026,18 @@ float easing_ratio(uint32_t type, float current, float duration)
     switch (type)
     {
     case 1: return t * t;
-    case 2: return t * t * t;
+    case 2: {
+        // 403005 rounds the square before the third SSE multiplication.
+        volatile float square=t*t;
+        return square*t;
+    }
     case 3: return t * t * t * t;
-    case 4: return 1.0f - u * u;
+    case 4: {
+        // 402ff6 rounds MULSS before SUBSS; an x87 return may otherwise
+        // keep the square extended until the caller stores the result.
+        volatile float square=u*u;
+        return 1.0f-square;
+    }
     case 5: return 1.0f - u * u * u;
     case 6: return 1.0f - u * u * u * u;
     case 9:case 10:case 11: {
