@@ -10,6 +10,7 @@
 #include "core/thread.h"
 #include "gameplay/score_data.h"
 #include "player/player.h"
+#include "platform/win32_app.h"
 #include "presentation/anm.h"
 #include "presentation/pause_pages.h"
 #include "presentation/sound.h"
@@ -56,6 +57,7 @@ struct IngameMenu {
     int timer = 0;
     int selection = 0;
     int credits = 0;
+    int saved_frame_wait_slot = 0; // original PauseInf +208
     int ranking_index = -1;
     bool enabled[7]{};
     bool confirming_save = false;
@@ -338,6 +340,9 @@ void ingame_menu_open(IngameMenu* menu, IngameMenuReason reason,
     }
     if (menu->background != nullptr) anm_vm_free(menu->background);
     menu->background = create_vm(menu->text, 0x3b, &menu->background);
+    menu->saved_frame_wait_slot=platform_frame_wait_slot();
+    platform_set_frame_wait_slot(reason==IngameMenuReason::Pause ||
+        reason==IngameMenuReason::ReplayEnd ? 0:1); // 4586d7/4588d1/458b9f/458de5
     menu->reason = reason;
     menu->credits = credits;
     menu->ranking_index = ranking_index;
@@ -561,6 +566,9 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
     case MenuStep::Closing:
         if (menu->timer >= 12) {
             const IngameMenuAction action = menu->closing_action;
+            if(action==IngameMenuAction::Resume ||
+               (action==IngameMenuAction::Continue && session().stage!=7))
+                platform_set_frame_wait_slot(menu->saved_frame_wait_slot); // 459f39/45a26d
             menu->step = MenuStep::Closed;
             if (menu->root != nullptr) { anm_vm_free(menu->root); menu->root = nullptr; }
             if (menu->background != nullptr) { anm_vm_free(menu->background); menu->background = nullptr; }

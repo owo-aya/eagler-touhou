@@ -11,6 +11,7 @@
 #include "presentation/anm.h"
 #include "presentation/text.h"
 #include "platform/gfx.h"
+#include "platform/win32_app.h"
 #include "stage/background.h"
 #include "stage/session.h"
 #include "storage/storage.h"
@@ -185,6 +186,7 @@ static void destroy_title(AppContext* app) {
 }
 
 void app_context_shutdown() {
+    platform_set_frame_wait_slot(0); // 453c70
     g_app.next_state = 0x11;
     if (g_app.state == 0xf) ending_destroy();
     destroy_stage_session(&g_app);

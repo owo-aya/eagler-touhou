@@ -21,8 +21,12 @@
 #include "storage/storage.h"
 #include "gameplay/score_data.h"
 #include "stage/stage.h"
+#include "stage/session.h"
 
 static float g_frame_fps=0.0f;
+static int g_frame_wait_slot;
+void platform_set_frame_wait_slot(int slot) {g_frame_wait_slot=slot;}
+int platform_frame_wait_slot() {return g_frame_wait_slot;}
 float platform_frame_fps() {return g_frame_fps;}
 
 static ThreadStatus app_logic_step(void* ctx) {
@@ -260,12 +264,19 @@ int platform_run(HINSTANCE hinst) {
     thread_enqueue_logic(app_thread);
 
     const double step = 1.0 / LOGIC_FPS;
-    double acc = 0.0;
-    LARGE_INTEGER freq, prev;
+    LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&prev);
-    LARGE_INTEGER fps_start=prev;
+    const auto seconds=[&]() {
+        LARGE_INTEGER value;QueryPerformanceCounter(&value);
+        return double(value.QuadPart)/double(freq.QuadPart);
+    };
+    double deadline=seconds(),last_clock=deadline,last_present=deadline,before_present=deadline;
+    double fps_start=deadline;
     uint32_t fps_frames=0;
+    int draw_cycle=-4; // 471a91 startup presentation delay.
+    const int sleep_limit[4]={15,12,12,8};
+    int sleep_budget[4]={15,12,12,8};
+    int sleep_recovery[4]={};
 
     for (;;) {
         MSG msg;
@@ -289,12 +300,21 @@ int platform_run(HINSTANCE hinst) {
             DispatchMessageW(&msg);
         }
 
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        acc += (double)(now.QuadPart - prev.QuadPart) / (double)freq.QuadPart;
-        prev = now;
-
-        if (compare_enabled() || acc >= step) {
+        const bool controlled=compare_enabled();
+        const auto& cfg=storage_config();
+        const int skip=cfg.data[0x48];
+        const bool raster=!controlled && gfx_raster_wait();
+        const bool interval_one=!controlled && gfx_present_interval_one() && skip==0;
+        double now=seconds();
+        if(!controlled && !raster && !interval_one) {
+            // 472dd0: move the deadline past now, execute one logic step.
+            if(now<last_clock)deadline=now;
+            last_clock=now;
+            if((deadline-now)*1000.0>=1.5)Sleep(1);
+            if(!(deadline<now))continue;
+            do {deadline+=step;}while(deadline<now);
+        }
+        {
             if (!compare_wait_frame()) {
                 PostQuitMessage(0);
                 continue;
@@ -302,7 +322,7 @@ int platform_run(HINSTANCE hinst) {
             // 全屏失焦或切模式期间停止逻辑，也不累计恢复后的补帧。
             // 关闭请求仍交给app状态机清理，即使设备尚未恢复。
             if (app_context()->next_state != 3 && !gfx_ready()) {
-                acc = 0;
+                deadline=last_clock=last_present=before_present=seconds();
                 Sleep(10);
                 continue;
             }
@@ -325,24 +345,67 @@ int platform_run(HINSTANCE hinst) {
                 timeEndPeriod(1);
                 return rc == 0 ? 0 : 1;
             }
-            if (gfx_begin()) {
+            ++draw_cycle;
+            if(draw_cycle>skip && gfx_begin()) {
                 gfx_clear();
                 thread_run_render();
                 gfx_end();
-                // 4728a0 runs after Present: publish the preceding window,
-                // then count this frame towards the next sample.
-                LARGE_INTEGER presented;QueryPerformanceCounter(&presented);
-                if(presented.QuadPart<fps_start.QuadPart)fps_start=presented; // 4728c4
-                const double elapsed=double(presented.QuadPart-fps_start.QuadPart)/double(freq.QuadPart);
+                draw_cycle=0;
+                const int slot=g_frame_wait_slot;
+                if(raster) {
+                    // 472b50: four independent adaptive post-Present sleep budgets.
+                    now=seconds();
+                    const int remaining=int((last_present+step-now)*1000.0-2.5);
+                    if(sleep_budget[slot]<remaining) {
+                        if(++sleep_recovery[slot]>=15) {
+                            if(sleep_budget[slot]<sleep_limit[slot])++sleep_budget[slot];
+                            sleep_recovery[slot]=0;
+                        }
+                    } else {
+                        sleep_budget[slot]=std::max(remaining,0);
+                        sleep_recovery[slot]=0;
+                    }
+                    now=seconds();
+                    if(now<before_present)before_present=now;
+                    if(now-before_present>=0.019) {
+                        if(sleep_budget[slot]>0)--sleep_budget[slot];
+                    } else if(platform_display_mode()<3) {
+                        while(seconds()-before_present<0.013)Sleep(1);
+                        gfx_wait_vblank();
+                    }
+                    before_present=seconds();
+                } else if(interval_one) {
+                    // 472fd0: setting 1 sleeps only the budget preceding vblank.
+                    now=seconds();
+                    const double elapsed=now-last_present;
+                    if(cfg.data[0x4d]==1 && elapsed>0 && elapsed<step) {
+                        const int delay=int((last_present+step-now)*1000.0-3.5);
+                        if(delay>0)Sleep(delay);
+                    }
+                    before_present=seconds();
+                }
+                gfx_present();
+                if(interval_one)last_present=seconds();
+                // 4728a0 counts the logical frames represented by a presentation.
+                const double sampled=seconds();
+                if(sampled<fps_start)fps_start=sampled;
+                const double elapsed=sampled-fps_start;
                 if(elapsed>=1.0) {
                     g_frame_fps=float(double(fps_frames)/elapsed);
                     replay_sample_slow_rate(g_frame_fps);
-                    fps_start=presented;fps_frames=0;
+                    stage_session_fps_window_end();
+                    fps_start=sampled;fps_frames=0;
                 }
-                ++fps_frames;
+                fps_frames+=skip+1;
+                if(raster) {
+                    if(sleep_budget[slot]>0) {
+                        timeBeginPeriod(1);
+                        Sleep(sleep_budget[slot]);
+                        timeEndPeriod(1);
+                    }
+                    last_present=seconds();
+                }
             }
-            acc = compare_enabled() ? 0 : acc - step;
         }
-        Sleep(1);
     }
 }

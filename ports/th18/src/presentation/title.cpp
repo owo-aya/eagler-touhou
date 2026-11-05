@@ -1,4 +1,5 @@
 #include "presentation/title.h"
+#include "platform/win32_app.h"
 
 #include <cstdio>
 #include <cstring>
@@ -191,6 +192,7 @@ ThreadStatus title_logic_step(void* ctx)
 {
     TitleScene* scene = static_cast<TitleScene*>(ctx);
     if (scene->ready) {
+        platform_set_frame_wait_slot(1); // 453399
         gfx_prepare_game_surfaces(); // 45338d: resource-ready preparation before state 4.
         scene->ready = false;
         app_context()->next_state = 4;
@@ -1416,6 +1418,7 @@ TitleMenu* title_menu_create()
 {
     app_context()->extra_ending_view=-1; // 464b80 resets the Extra viewer global.
     TitleMenu* menu = new TitleMenu{};
+    platform_set_frame_wait_slot(0); // 464cd7
     card_profile_init();
     // 455040 cases 4/10 restore bank 0 through 407da0(1) before the menu.
     card_manager_restore_deck(0);

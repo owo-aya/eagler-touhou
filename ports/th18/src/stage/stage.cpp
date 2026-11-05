@@ -507,6 +507,9 @@ StageSession* stage_session() {
     return g_stage_session;
 }
 uint32_t stage_session_flags(){return g_stage_session->flags;}
+void stage_session_fps_window_end() {
+    if(g_stage_session!=nullptr)g_stage_session->flags&=~0x80u;
+}
 bool stage_session_started(){return g_stage_started;}
 bool stage_session_can_pause() {
     return !app_context()->demo_playback && (g_stage_session->task_logic->flags&2)!=0 && (g_stage_session->flags&0x10000)==0 && g_stage_session->event_timer>29;
@@ -676,6 +679,8 @@ ThreadStatus session_update(void* ctx) {
     // The initial/transfer time-zero and time-30 entries run in session_dispatch.
     // An already started final-stage session keeps its separate ending clock.
 
+    if(s->event_timer==5)platform_set_frame_wait_slot(2); // 443a89
+
     // bit2（重开/退出中的淡出）→ 置 bit7 后继续跑一帧。
     if ((s->flags & 4) != 0) {
         s->flags |= 0x80;
@@ -794,6 +799,7 @@ void stage_dispatchers_shutdown() {thread_remove(g_session_dispatcher);thread_re
 // stage_index 是 0 起的关卡编号（6 = Extra，对应资源 st07）。
 StageSession* stage_session_create(uint32_t stage_index,uint32_t flags) {
     auto* s=new StageSession{};g_stage_session=s;g_stage_loaded=false;g_stage_started=false;
+    platform_set_frame_wait_slot(0); // 4437df
     session().stage=int32_t(stage_index);s->param=flags;s->flags=4;s->ending_wait=0x3c;
     s->task_logic=g_session_dispatcher;
     s->task_logic->flags&=~2u;
@@ -895,6 +901,7 @@ void stage_session_start(StageSession* s) {
 
 // 0x004432c0 的端口子集：停会话任务、销毁对象管理器/敌机管理器/关卡对象与会话对象。
 void stage_session_destroy(StageSession* s) {
+    platform_set_frame_wait_slot(0); // 443830, including a null session
     if (s == nullptr) return;
     while (g_bomb_shakes != nullptr) {
         BombShake* shake = g_bomb_shakes;

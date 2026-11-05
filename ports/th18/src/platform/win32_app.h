@@ -1,9 +1,12 @@
 #pragma once
 #include <windows.h>
 
-// Win32 入口、窗口创建与固定 60Hz 主循环。
+// Win32 入口、窗口创建与原版帧调度主循环。
 int platform_run(HINSTANCE hinst);
 float platform_frame_fps();
+// Original 56ad00: menu/loading=0, active scene=1, session frame five=2.
+void platform_set_frame_wait_slot(int slot);
+int platform_frame_wait_slot();
 int platform_display_mode();
 float platform_display_scale();
 void platform_set_display_mode(int mode);

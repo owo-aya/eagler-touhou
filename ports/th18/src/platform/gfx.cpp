@@ -5,6 +5,8 @@
 #include "platform/win32_app.h"
 #include "stage/stage.h"
 #include "stage/background.h"
+#include "storage/storage.h"
+#include "dev/compare.h"
 
 static IDirect3D9* g_d3d = nullptr;
 static IDirect3DDevice9* g_dev = nullptr;
@@ -26,6 +28,8 @@ using LoadSurfaceFromSurface = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETT
 static LoadSurfaceFromSurface g_load_surface = nullptr;
 static D3DPRESENT_PARAMETERS g_present;
 static bool g_reset_pending = false;
+static bool g_raster_wait;
+static bool g_initial_display_mode=true;
 static D3DCOLOR g_clear_color = 0xff000000; // DAT_004cd948
 static float g_render_scale = 1.0f;
 
@@ -72,7 +76,16 @@ bool gfx_init(HWND hwnd) {
     pp.BackBufferFormat = D3DFMT_A8R8G8B8;
     pp.BackBufferWidth = 640;
     pp.BackBufferHeight = 480;
-    pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    // 473df0/473b20: non-60Hz desktops and wait mode 3 use QPC.
+    HDC dc=GetDC(hwnd);
+    const int refresh=GetDeviceCaps(dc,VREFRESH);
+    ReleaseDC(hwnd,dc);
+    const auto& cfg=storage_config();
+    g_raster_wait=cfg.data[0x48]==0 && cfg.data[0x4d]==2 && refresh==60;
+    // 473df0 initial device: windowed settings 0/1 leave interval DEFAULT.
+    pp.PresentationInterval=compare_enabled() || cfg.data[0x4d]==3 || refresh!=60 ?
+        D3DPRESENT_INTERVAL_IMMEDIATE:
+        cfg.data[0x47]>=3 && !g_raster_wait ? D3DPRESENT_INTERVAL_DEFAULT:D3DPRESENT_INTERVAL_ONE;
     g_present = pp;
 
     HRESULT hr = g_d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
@@ -108,6 +121,18 @@ static bool reset_device() {
 }
 
 void gfx_set_display_mode(bool fullscreen, int width, int height) {
+    // The first mode applies 473df0's startup parameters; later mode changes
+    // enter 473b20, which explicitly selects ONE unless wait=3/non-60Hz.
+    if(!g_initial_display_mode) {
+        HDC dc=GetDC(g_hwnd);
+        const int refresh=GetDeviceCaps(dc,VREFRESH);
+        ReleaseDC(g_hwnd,dc);
+        if(refresh!=60 || storage_config().data[0x4d]==3)g_raster_wait=false;
+        g_present.PresentationInterval=compare_enabled() ||
+            storage_config().data[0x4d]==3 || refresh!=60 ?
+            D3DPRESENT_INTERVAL_IMMEDIATE:D3DPRESENT_INTERVAL_ONE;
+    }
+    g_initial_display_mode=false;
     g_present.Windowed = fullscreen ? FALSE : TRUE;
     g_present.BackBufferWidth = width;
     g_present.BackBufferHeight = height;
@@ -273,7 +298,21 @@ void gfx_end() {
     const int y = (g_present.BackBufferHeight - height) / 2;
     const RECT rectangle{x, y, x + width, y + height};
     g_dev->StretchRect(g_scene_surface, nullptr, g_backbuffer, &rectangle, D3DTEXF_NONE);
-    g_dev->Present(nullptr, nullptr, nullptr, nullptr);
+}
+
+bool gfx_raster_wait() {return g_raster_wait;}
+bool gfx_present_interval_one() {return g_present.PresentationInterval==D3DPRESENT_INTERVAL_ONE;}
+void gfx_wait_vblank() {
+    D3DRASTER_STATUS raster{};
+    HRESULT result=g_dev->GetRasterStatus(0,&raster);
+    while(SUCCEEDED(result) && !raster.InVBlank)result=g_dev->GetRasterStatus(0,&raster);
+}
+void gfx_present() {
+    // Recover failed Present before another logic step (472b50/dd0/fd0).
+    if(FAILED(g_dev->Present(nullptr,nullptr,nullptr,nullptr))) {
+        g_reset_pending=true;
+        reset_device();
+    }
 }
 
 void gfx_copy_game_surface(IDirect3DSurface9* destination, const RECT& rectangle) {

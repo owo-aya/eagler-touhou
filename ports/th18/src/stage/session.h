@@ -29,3 +29,4 @@ void stage_session_destroy(StageSession* session);
 // 其他模块要用会话数据时调这个，不要各自存副本。
 StageSession* stage_session();
 uint32_t stage_session_flags();
+void stage_session_fps_window_end(); // 472970 clears session +b0 bit80 after sampling.

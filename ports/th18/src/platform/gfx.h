@@ -11,7 +11,11 @@ bool gfx_ready();   // 恢复丢失设备；未恢复时暂停帧推进
 bool gfx_begin();   // BeginScene；设置页切模式未完成时不绘制
 void gfx_clear();   // 清屏
 void gfx_set_clear_color(D3DCOLOR color); // 原 DAT_004cd948，STD 13 设置的场景底色
-void gfx_end();     // EndScene + Present
+void gfx_end();     // EndScene + backbuffer transfer, before waiting.
+void gfx_present();
+bool gfx_raster_wait();
+bool gfx_present_interval_one();
+void gfx_wait_vblank();
 IDirect3DDevice9* gfx_device();
 // Native scene pixels per 640-space unit (1, 1.5 or 2); independent of window upscaling.
 float gfx_render_scale();
