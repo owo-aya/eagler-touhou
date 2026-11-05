@@ -239,7 +239,7 @@ void capture(Snapshot& out, ComparePhase phase) {
         for (uint32_t list : {0x6f0u, 0x6f8u}) {
             for (uint32_t node = word(manager + list); node; node = word(node + 4)) {
                 const uint32_t vm = word(node), script = word(vm + 0x28);
-                if (word(vm + 0x1c) != 1 || (script != 44 && script != 146 && script != 142 &&
+                if (word(vm + 0x1c) != 8 || (script != 44 && script != 146 && script != 142 &&
                     script != 46 && script != 47)) continue;
                 uint32_t data[0x60c / 4]; read(vm, data, sizeof(data));
                 objects.push_back(vm);
