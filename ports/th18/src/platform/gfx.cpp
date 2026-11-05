@@ -89,7 +89,7 @@ bool gfx_init(HWND hwnd) {
     g_present = pp;
 
     HRESULT hr = g_d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
-        D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &pp, &g_dev);
+        D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &g_dev);
     if (SUCCEEDED(hr)) {
         // 原ccfa0是跨Present保留的场景surface，458480暂停底图从这里取图。
         create_scene_surface();
