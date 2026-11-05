@@ -326,6 +326,21 @@ float float_argument(AnmVm* vm, const uint8_t* payload, uint16_t mask, int index
     return *float_variable(vm, &value);
 }
 
+// 47d470/47d890 keep both trig results in x87 until multiplying the radius.
+void polar_position(float angle,float radius,float* x,float* y)
+{
+    __asm {
+        fld angle
+        fsincos
+        fmul radius
+        mov eax,x
+        fstp dword ptr [eax]
+        fmul radius
+        mov eax,y
+        fstp dword ptr [eax]
+    }
+}
+
 // TH 像素格式（anm_file.h PixelFormat）→ D3D9 格式 + 每像素字节数。
 // 原版用表 DAT_004b4944（D3DFORMAT）与 DAT_004b4920（bpp）。
 struct TextureFormat {
@@ -2582,8 +2597,7 @@ void anm_execute_script(AnmVm* vm)
             float* y = const_cast<float*>(reinterpret_cast<const float*>(payload + 4));
             if (mask & 1) x = float_variable(vm, x);
             if (mask & 2) y = float_variable(vm, y);
-            *x = std::cos(angle) * radius;
-            *y = std::sin(angle) * radius;
+            polar_position(angle,radius,x,y);
             vm->script_cursor += length;
             break;
         }
@@ -2804,8 +2818,7 @@ void anm_execute_script(AnmVm* vm)
             } else if (instr->type == 433) {
                 const float radius = float_argument(vm, payload, mask, 3);
                 const float angle = float_argument(vm, payload, mask, 2);
-                f[3] = std::cos(angle) * radius;
-                f[4] = std::sin(angle) * radius;
+                polar_position(angle,radius,f+3,f+4);
                 f[5] = 0;
             } else {
                 for(int axis=2;axis>=0;--axis)f[3+axis]=float_argument(vm,payload,mask,2+axis);
