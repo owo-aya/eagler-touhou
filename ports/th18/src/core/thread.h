@@ -17,7 +17,7 @@ enum ThreadStatus : int32_t {
     THREAD_DONE = 0,      // 完成：摘下链表，flags bit0 时释放
     THREAD_CONTINUE = 1,  // 继续
     THREAD_SPECIAL = 2,   // enabled 时再次执行同一任务
-    THREAD_QUIT = 3,      // 主循环返回 1（退出程序）
+    THREAD_QUIT = 3,      // 结束本次A队列遍历
     THREAD_STOP_ZERO = 4, // 主循环返回 0
     THREAD_STOP_NEG = 5,  // 主循环返回 -1
     THREAD_RESCAN = 6,

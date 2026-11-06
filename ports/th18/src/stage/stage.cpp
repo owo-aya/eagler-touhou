@@ -524,6 +524,11 @@ static ThreadStatus clear_fade_render(void*) {
 StageSession* stage_session() {
     return g_stage_session;
 }
+bool stage_session_logic_enabled() {
+    // 408640 checks A10 enabled, not completion of the Clear entry wait.
+    return g_stage_session != nullptr && g_stage_session->task_logic != nullptr &&
+        (g_stage_session->task_logic->flags & 2u) != 0;
+}
 uint32_t stage_load_flags(){return g_stage_load_flags;}
 uint32_t stage_session_flags(){return g_stage_session->flags;}
 void stage_session_fps_window_end() {
@@ -805,9 +810,8 @@ static ThreadStatus session_dispatch(void* context) {
             }
         }
         if((s->flags&0x800)!=0 && s->event_timer<30) {
-            s->field00c=s->event_timer;
-            float& time=*reinterpret_cast<float*>(s->pad014);time+=stage::g_speed_scale;s->event_timer=int32_t(time);
-            return THREAD_CONTINUE;
+            // 443e60 returns 0 during transition; 443973 continues the ordinary Session body.
+            return session_update(s);
         }
         stage_session_start(s);
     }
