@@ -107,8 +107,13 @@ struct Enemy {
     float last_hit_y; // +0x14b0；不是敌机上一帧位置
     float last_hit_z; // +0x14b4
     int32_t var[12];  // +0x14b8..+0x14e4 ECL 变量 A..H 区（SpawnArgs.vars 拷贝）
-    uint8_t pad14e8[0x1510 - 0x14e8];
-    float fade_time;  // +0x1510 >0 时 0x0042fe80 把表现对象 alpha 从 1 拉到 0
+    int32_t phase_previous; // +0x14e8, 405990 phase clock
+    int32_t phase_time;
+    float phase_fraction;
+    int32_t phase_latch;
+    uint32_t phase_flags;
+    uint8_t elapsed_timer[0x14]; // +0x14fc, separate lifetime clock
+    float local_slowdown; // +0x1510: 42fe80 temporarily scales update speed
     EnemyListLink link;  // +0x1514 敌机链表节点（manager+0x18c head / +0x190 tail）
     uint8_t pad1524[0x17c4 - 0x1524];
 
@@ -158,8 +163,6 @@ struct Enemy {
     const char* death_sub;
     int32_t bullet_extra_cursor[16];
     EnemyInterrupt interrupts[8];
-    int32_t phase_time;
-    float phase_fraction;
     const char* pending_sub;
     int32_t special_callback;
 };
@@ -219,7 +222,7 @@ Enemy* find_enemy(int32_t id);
 // ECL 300/301/304/305/321 的敌机创建处理器：0x004369e0（参数在 ECL 线程里）。
 void op_create_enemy(Enemy& self);
 
-// 每帧表现刷新：0x0042fe80（按 self.fade_time 更新 16 个表现对象 alpha）。
+// 每帧表现刷新：0x0042fe80（局部减速包裹，并向16个ANM传播系数）。
 int32_t enemy_update_presentation(Enemy& self);
 
 // 删除：0x0042d220（scalar deleting destructor，从链表摘除并释放）。

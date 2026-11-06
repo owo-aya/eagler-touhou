@@ -8,6 +8,7 @@
 #include <vector>
 #include <list>
 #include <intrin.h>
+#include <xmmintrin.h>
 
 #include "dev/compare.h"
 #include "../platform/gfx.h"
@@ -1862,6 +1863,7 @@ void anm_vm_reset(AnmVm* vm)
     vm->flags2 = 3u;
     vm->script_cursor = -1;
     vm->script = nullptr;
+    vm->local_slowdown = 0;
     vm->sprite_index = 0;
     vm->sprite_id = 0;
     vm->color = 0xffffffff;
@@ -3368,7 +3370,7 @@ void anm_vm_update(AnmVm* vm)
     update_vm_self(vm);
 }
 
-static void update_vm_self(AnmVm* vm)
+static void update_vm_scaled(AnmVm* vm)
 {
     if(vm->callback_index==3 && extra_lightning_update(vm)) {
         vm->script_cursor=-1;vm->flags2&=~1u;return;
@@ -3498,6 +3500,22 @@ static void update_vm_self(AnmVm* vm)
         vm->expr_stack_a2 += speed;
         vm->time = static_cast<uint32_t>(static_cast<int32_t>(vm->expr_stack_a2));
     }
+}
+
+static void update_vm_self(AnmVm* vm)
+{
+    // 478580 / 405bb0: inherit the root's slowdown unless bit40000 stops it.
+    const float saved=stage::g_speed_scale;
+    if(vm->flags3&0x800u)stage::g_speed_scale=1.0f;
+    const AnmVm* root=vm;
+    while(root->root && !(root->flags3&0x40000u))root=root->root;
+    if(root->local_slowdown>0) {
+        const __m128 speed=_mm_set_ss(saved);
+        const __m128 scaled=_mm_sub_ss(speed,_mm_mul_ss(_mm_set_ss(root->local_slowdown),speed));
+        stage::g_speed_scale=_mm_cvtss_f32(_mm_max_ss(_mm_setzero_ps(),scaled));
+    }
+    update_vm_scaled(vm);
+    stage::g_speed_scale=saved;
 }
 
 

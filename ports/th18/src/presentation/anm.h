@@ -154,7 +154,7 @@ struct AnmVm {
     int32_t  label;              // +0x494 等待的 label（sub_488be0 写入，解释器命中 op5 后清零）
     // +0x498 原版未用；本层存当前脚本表项（op 300 设置，绘制时取段号/贴图）。
     const AnmScriptEntry* script; // +0x498
-    uint8_t  pad_49c[0x04];      // +0x49c
+    float    local_slowdown;     // +0x49c port storage for native +0x5c4 (callback_object here)
     uint16_t sprite_id;          // +0x4a0 sprite 编号（short）
     uint16_t script_sprite_id;  // +0x4a2 op300回调映射前的精灵号
     uint32_t frame_counter;      // +0x4a4 脚本变量 10000；圆形图元分段数

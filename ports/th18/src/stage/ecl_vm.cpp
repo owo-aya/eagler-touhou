@@ -35,6 +35,7 @@
 namespace laser { void clear_lasers(int32_t arg); }  // 定义在文件末尾（原版 0x00449090）
 #include "core/rng.h"
 #include <cmath>
+#include <xmmintrin.h>
 #include <chrono>
 #include "core/input.h"
 #include "core/app.h"
@@ -121,6 +122,24 @@ static void reset_drop_timer(Enemy& e) {
 }
 static bool enemy_phase_change(Enemy& self);
 static bool enemy_time_change(Enemy& self);
+static int32_t enemy_update(Enemy& self);
+
+// 405d10(timer, 0), shared by construction, phase changes and ECL513.
+static void reset_phase_timer(Enemy& e) {
+    if((e.phase_flags&1u)==0){e.phase_latch=0;e.phase_flags|=1u;}
+    e.phase_previous=-1;e.phase_time=0;e.phase_fraction=0;
+}
+// 405990: the two clocks at +14fc and +14e8 advance independently.
+static void advance_enemy_timer(int32_t* timer) {
+    if(timer[3]>=1)timer[3]=0;
+    timer[0]=timer[1];
+    float& fraction=*reinterpret_cast<float*>(timer+2);
+    if(g_speed_scale>0.99f && g_speed_scale<1.01f) {
+        ++timer[1];fraction+=1.0f;
+    } else {
+        fraction+=g_speed_scale;timer[1]=int32_t(fraction);
+    }
+}
 static void enemy_restart(Enemy& self,const char* sub);
 static AnmResource* enemy_anm_resource(Enemy& self,int index) {
     if(index==0)return g_bullet_anm;
@@ -368,6 +387,9 @@ Enemy* create_enemy(const char* sub_name, const SpawnArgs& args) {
     if (manager->max_enemies <= manager->count) return nullptr;
 
     auto* enemy = new Enemy{};
+    reset_phase_timer(*enemy);
+    reinterpret_cast<int32_t*>(enemy->elapsed_timer)[0]=-1;
+    reinterpret_cast<uint32_t*>(enemy->elapsed_timer)[4]=1;
     for(auto& parent:enemy->animation_parent)parent=-1;
     for(auto& slot:enemy->bullets)slot.type=-1;
     auto* base = reinterpret_cast<uint8_t*>(enemy);
@@ -612,10 +634,25 @@ ThreadStatus enemy_manager_update(void* ctx) {
     return THREAD_CONTINUE;
 }
 
-// 0x0042fe80：敌机每帧表现刷新。已确认的数值部分：fade_time（+0x1510）> 0 时按全局速度推进。
-// 16 个表现对象（+0x1350）的 alpha 写入（对象 +0x5c4）与查表 0x00488b40 属于 ANM 运行时
-// （A 队 P1），接口接上后在此补 alpha 曲线与 +0x6360 bit0 的显隐切换。
+// 42fe80 wraps the complete 42ff80 update, including motion and ECL callbacks.
 int32_t enemy_update_presentation(Enemy& e) {
+    auto& flags=*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(&e)+0x6360);
+    if(e.local_slowdown>0) {
+        const float saved=g_speed_scale;
+        const __m128 speed=_mm_set_ss(saved);
+        __m128 scaled=_mm_sub_ss(speed,_mm_mul_ss(_mm_set_ss(e.local_slowdown),speed));
+        scaled=_mm_max_ss(_mm_setzero_ps(),scaled);
+        g_speed_scale=_mm_cvtss_f32(_mm_min_ss(_mm_set_ss(1.0f),scaled));
+        for(auto* vm:e.visual)if(vm)vm->local_slowdown=e.local_slowdown;
+        const int32_t result=enemy_update(e);
+        g_speed_scale=saved;
+        flags|=1u;
+        return result;
+    }
+    if(flags&1u)for(auto* vm:e.visual)if(vm)vm->local_slowdown=0;
+    return enemy_update(e);
+}
+static int32_t enemy_update(Enemy& e) {
     if(e.flag&0x40000)return 0;
     e.flag|=0x40000;
     motion_advance(e,e.absolute_motion,0x1524,0x15f4,0x1624,0x16b4,0x173c);
@@ -792,14 +829,12 @@ int32_t enemy_update_presentation(Enemy& e) {
             }
         }
     }
-    if(e.fade_time>0)e.fade_time-=g_speed_scale;
     if(e.state6320>0) {
         e.state631c=e.state6320;e.state6328=0;
         float& remaining=*reinterpret_cast<float*>(&e.field6324);
         remaining-=g_speed_scale>0.99f && g_speed_scale<1.01f?1.0f:g_speed_scale;
         e.state6320=int32_t(remaining);
     }
-    e.phase_fraction+=g_speed_scale;e.phase_time=int32_t(e.phase_fraction);
     auto* raw=reinterpret_cast<uint8_t*>(&e);
     *reinterpret_cast<int32_t*>(raw+0x62f0)=0;
     *reinterpret_cast<int32_t*>(raw+0x62e4)=*reinterpret_cast<int32_t*>(raw+0x62e8);
@@ -810,6 +845,8 @@ int32_t enemy_update_presentation(Enemy& e) {
         *reinterpret_cast<float*>(raw+0x62ec)+=g_speed_scale;
         *reinterpret_cast<int32_t*>(raw+0x62e8)=int32_t(*reinterpret_cast<float*>(raw+0x62ec));
     }
+    advance_enemy_timer(reinterpret_cast<int32_t*>(e.elapsed_timer));
+    advance_enemy_timer(&e.phase_previous);
     return 0;
 }
 
@@ -1146,7 +1183,6 @@ void clear_enemies() {
 }
 static void enemy_restart(Enemy& e,const char* sub) {
     script_threads_reset(e,sub);
-    e.phase_time=0;e.phase_fraction=0;
     if(script_threads_run(e.thread,g_speed_scale)!=0)e.flag|=0x2000000u;
 }
 static bool enemy_time_change(Enemy& e) {
@@ -1159,7 +1195,7 @@ static bool enemy_time_change(Enemy& e) {
             if(g_stage->field1b8>99)g_stage->field1b8=g_stage->timer_centiseconds=99;
         }
         if(e.phase_time>=interrupt.time) {
-            e.health=interrupt.health;interrupt.health=-1;e.flag|=0x1000000;
+            e.health=interrupt.health;interrupt.health=-1;reset_phase_timer(e);e.flag|=0x1000000;
             // 42ed40: timeout is a failed capture unless this is a survival spell.
             auto* spell=spell_manager();
             if(!(spell->flags&8)) {
@@ -1188,7 +1224,7 @@ static bool enemy_phase_change(Enemy& e) {
                 *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&g_status)+0x90)+=e.field6828;
                 e.field6828=0;
             }
-            e.health=interrupt.health;interrupt.health=-1;e.flag&=~0x1000000u;
+            e.health=interrupt.health;interrupt.health=-1;reset_phase_timer(e);e.flag&=~0x1000000u;
             enemy_restart(e,interrupt.health_sub);return true;
         }
         break;
@@ -2110,7 +2146,7 @@ static int32_t enemy_exec(void* host) {
         e.health_scaled=e.health*7;
         if(e.flag&0x800000u)e.flag|=0x40000000u;
         break;
-    case 513:e.phase_time=0;e.phase_fraction=0;break;
+    case 513:reset_phase_timer(e);break;
     case 512: {
         const int slot=arg_int(e,0);
         g_enemy_manager->flags88&=~1u;
@@ -2158,7 +2194,7 @@ static int32_t enemy_exec(void* host) {
         for(char& c:name){c=char(uint8_t(c)^key);key+=step;step+=0x10;}
         int id=arg_int(e,0);if(op>=537)id+=g_difficulty-(op-537);
         spell_start(id,name.c_str(),arg_int(e,1),arg_int(e,2));
-        e.flags6238|=1;e.health_scaled=e.health*7;break;
+        e.flags6238|=1;e.health_scaled=e.health*7;reset_phase_timer(e);break;
     }
     case 523: {
         auto* spell=spell_manager();
