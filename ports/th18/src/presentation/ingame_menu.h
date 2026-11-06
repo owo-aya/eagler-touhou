@@ -22,6 +22,8 @@ bool ingame_menu_active(const IngameMenu* menu);
 // returned action to the existing game session; RestartRun uses start_stage.
 // The controller also owns the nested pause pages' A7/B50 callbacks.
 IngameMenuAction ingame_menu_update(IngameMenu* menu);
+// 45a132: after Pause's common clock/Session/MSG restoration, before its action.
+void ingame_menu_finish_pause_close(IngameMenu* menu);
 // B0x51 queues group-0 text for B0x58. ANM roots have owner slots and advance at
 // A0x0b; menu signals from A0x0c take effect on its next pass.
 // Drawing uses native passes;

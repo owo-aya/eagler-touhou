@@ -2994,12 +2994,17 @@ void open_practice_clear() {open_menu(IngameMenuReason::PracticeClear);}
 static void resume_menu() {
     if(spell_manager()->flags&0x40)
         spell_manager()->excluded_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-g_pause_started).count();
-    stage::g_speed_scale=g_pause_speed;stage_session_set_paused(false);
+    if(g_menu_reason!=IngameMenuReason::Pause) {
+        stage::g_speed_scale=g_pause_speed;stage_session_set_paused(false);
+        stage_session_resume_shop();
+    }
     sound_resume_se();if(g_status.spell_id<0) {
         if(g_menu_reason==IngameMenuReason::GameOver)bgm_play_at(g_game_over_track,g_game_over_position);
         else bgm_resume();
     }
-    if(msg_active())msg_set_paused(false);
+    if(g_menu_reason!=IngameMenuReason::Pause && msg_active())msg_set_paused(false);
+    // 45a24e..45a297: only Pause's selection-0 path restarts the shop entrance.
+    if(g_menu_reason==IngameMenuReason::Pause)stage_session_resume_shop();
 }
 
 // 0x004424e0 内联构造（DAT_004cf40c = 0x3f8 激光管理器）。
@@ -3055,6 +3060,14 @@ ThreadStatus laser_update_task(void* ctx) {
     }
     if(ingame_menu_active(g_ingame_menu)) {
         const auto action=ingame_menu_update(g_ingame_menu);
+        if(action!=IngameMenuAction::None && g_menu_reason==IngameMenuReason::Pause) {
+            // 45a0c1..45a13b precedes the choice dispatch for every Pause exit.
+            // A10 and the later battle tasks resume in this same logic frame.
+            stage_session_set_paused(false);
+            stage::g_speed_scale=g_pause_speed;
+            if(msg_active())msg_set_paused(false);
+            ingame_menu_finish_pause_close(g_ingame_menu);
+        }
         if(action==IngameMenuAction::Resume)resume_menu();
         else if(action==IngameMenuAction::Continue) {
             // 45a2af/45a2c7 select whole-session retry before the ordinary
@@ -3075,8 +3088,13 @@ ThreadStatus laser_update_task(void* ctx) {
                 resume_menu();
             }
         } else if(action==IngameMenuAction::ReturnTitle || action==IngameMenuAction::RestartRun) {
-            sound_resume_se();stage::g_speed_scale=g_pause_speed;
-            app_context()->next_state=action==IngameMenuAction::ReturnTitle?0x10:(replay_mode()==ReplayMode::Playback?0xb:0xa);
+            if(g_menu_reason!=IngameMenuReason::Pause) {
+                sound_resume_se();stage::g_speed_scale=g_pause_speed;
+            }
+            if(action==IngameMenuAction::ReturnTitle)
+                app_context()->next_state=g_menu_reason==IngameMenuReason::Pause?
+                    ((app_context()->runtime_flags&0x800u)?2:4):0x10; // 45a20d..45a221.
+            else app_context()->next_state=replay_mode()==ReplayMode::Playback?0xb:0xa;
         }
     } else if(app_context()->extra_ending_view<0 && stage_session_can_pause() &&
               ((input_state().pressed&ACTION_MENU_CANCEL)!=0 || (app_context()->runtime_flags&0x10u)!=0)) {

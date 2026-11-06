@@ -584,12 +584,14 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
     case MenuStep::Closing:
         if (menu->timer >= 12) {
             const IngameMenuAction action = menu->closing_action;
-            if(action==IngameMenuAction::Resume ||
-               (action==IngameMenuAction::Continue && session().stage!=7))
-                platform_set_frame_wait_slot(menu->saved_frame_wait_slot); // 459f39/45a26d
             menu->step = MenuStep::Closed;
-            if (menu->root != nullptr) { anm_vm_free(menu->root); menu->root = nullptr; }
-            if (menu->background != nullptr) { anm_vm_free(menu->background); menu->background = nullptr; }
+            if(menu->reason!=IngameMenuReason::Pause) {
+                if(action==IngameMenuAction::Resume ||
+                   (action==IngameMenuAction::Continue && session().stage!=7))
+                    platform_set_frame_wait_slot(menu->saved_frame_wait_slot);
+                if (menu->root != nullptr) { anm_vm_free(menu->root); menu->root = nullptr; }
+                if (menu->background != nullptr) { anm_vm_free(menu->background); menu->background = nullptr; }
+            }
             return action;
         }
         break;
@@ -598,6 +600,23 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
     }
     ++menu->timer;
     return IngameMenuAction::None;
+}
+
+void ingame_menu_finish_pause_close(IngameMenu* menu) {
+    platform_set_frame_wait_slot(menu->saved_frame_wait_slot); // 45a132..45a138.
+    if(menu->closing_action==IngameMenuAction::ReturnTitle) {
+        // 45a1f3..45a208: labels, rather than immediate destruction.
+        if(menu->background)anm_set_label(menu->background,1);
+        if(menu->root)anm_set_label(menu->root,1);
+    } else if(menu->closing_action==IngameMenuAction::RestartRun) {
+        // 45a1a8..45a1cd: retire in the ordinary ANM pass and clear handles.
+        if(menu->background) {
+            anm_vm_delete(menu->background);anm_manage_vm(menu->background,nullptr);
+        }
+        if(menu->root) {
+            anm_vm_delete(menu->root);anm_manage_vm(menu->root,nullptr);
+        }
+    }
 }
 
 void ingame_menu_render(IngameMenu* menu) {

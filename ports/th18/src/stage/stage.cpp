@@ -540,11 +540,15 @@ bool stage_session_can_pause() {
 }
 void stage_session_set_paused(bool paused) {
     // 458680 / 458a30 / 458bd0 settle before opening Pause or either result.
-    // 45a0c1 / 45a157 reset after the closing sequence on Resume/Continue.
+    // 45a0c1 also resets the live interval when Pause closes into Title/Retry.
     if (paused) record_play_time();
     else if (g_stage_session->param == 0) g_play_time_started = play_time_seconds();
     if(paused)g_stage_session->flags|=0x10;else g_stage_session->flags&=~0x10u;
-    if(stage::active_shop)shop_set_paused(stage::active_shop,paused);
+    if(paused && stage::active_shop)shop_set_paused(stage::active_shop,true);
+}
+
+void stage_session_resume_shop() {
+    if(stage::active_shop)shop_set_paused(stage::active_shop,false);
 }
 
 void stage_session_set_wave(int wave) {

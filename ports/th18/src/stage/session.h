@@ -21,6 +21,7 @@ void stage_session_start(StageSession* session);
 bool stage_session_started();
 bool stage_session_can_pause();
 void stage_session_set_paused(bool paused);
+void stage_session_resume_shop(); // 45a24e: selection 0 restarts the existing shop entrance.
 void stage_session_set_wave(int wave);
 void stage_session_request_shop(); // 440d83: MSG36 sets session+0xb0 bit 0x20000.
 void stage_screen_shake(int duration, int from, int to);
