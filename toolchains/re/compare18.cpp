@@ -20,10 +20,11 @@ struct InputStep { uint32_t tick, bits; };
 struct Options {
     std::wstring original, candidate, game, original_user, candidate_user, load, save;
     uint32_t seed = 0x1234, limit = 0;
-    bool batch = false, observe = false;
+    bool batch = false, observe = false, fast = false;
     std::vector<InputStep> steps;
 };
 struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
+constexpr uint32_t kFastPresentParameters = 0x473b98;
 struct Original {
     PROCESS_INFORMATION process{};
     std::map<DWORD, HANDLE> threads;
@@ -148,6 +149,24 @@ void patch(Hook& hook, bool install) {
     const uint8_t byte = install ? 0xcc : hook.byte;
     write(hook.address, &byte, 1);
     FlushInstructionCache(original.process.hProcess, reinterpret_cast<void*>(hook.address), 1);
+}
+void disable_original_pacing_waits() {
+    // 472b50: skip only the fullscreen Sleep/GetRasterStatus wait, then retain
+    // 4731b0, Present, its failure handling, and 4728a0 in their original order.
+    const uint8_t raster_wait[] = {0xe9, 0x99, 0, 0, 0, 0x90, 0x90}; // 472c6b -> 472d09
+    write(0x472c6b, raster_wait, sizeof(raster_wait));
+    const uint8_t adaptive_sleep[] = {0xeb, 0x22}; // 472d8b -> 472daf, past the sleep budget.
+    write(0x472d8b, adaptive_sleep, sizeof(adaptive_sleep));
+    // 472dd0: skip Sleep(1) and the real-time deadline's no-A return. The
+    // original 1/60 deadline increment and the single A/B pass remain intact.
+    const uint8_t deadline_sleep[] = {0xeb, 0x18}; // 472e25 -> 472e3f
+    write(0x472e25, deadline_sleep, sizeof(deadline_sleep));
+    const uint8_t deadline_return[] = {0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    write(0x472e43, deadline_return, sizeof(deadline_return));
+    // 472fd0: skip only its pre-Present sleep, preserving the surrounding clocks.
+    const uint8_t interval_sleep[] = {0xeb, 0x4e}; // 4730c5 -> 473115
+    write(0x4730c5, interval_sleep, sizeof(interval_sleep));
+    FlushInstructionCache(original.process.hProcess, nullptr, 0);
 }
 void seed_original() {
     const uint32_t state[2] = {options.seed & 0xffffu, 0};
@@ -503,6 +522,10 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
                 native_homing.angle_after = word(ctx.Esp + 8);
             }
         }
+    } else if (address == kFastPresentParameters) {
+        // 473b20: the local parameter block is complete, before every
+        // CreateDevice/Reset attempt. Success copies it back for direct Reset.
+        put(ctx.Ebp - 0xc, 0x80000000u); // D3DPRESENT_INTERVAL_IMMEDIATE
     } else if (address == 0x471c86) {
         std::printf("ORIGINAL_DEVICE_REBUILD after_tick=%u cooperative=%08x platform_flags=%08x app_flags=%08x\n",
             original.tick, ctx.Eax, word(0x56ac70), word(0x4cd624));
@@ -617,7 +640,7 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            original.hooks.reserve(23);
+            original.hooks.reserve(24);
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -628,6 +651,12 @@ bool next_original() {
             add_hook(kResourcePollBegin);
             add_hook(kResourcePollEnd);
             add_hook(0x471c86);
+            if (options.fast) {
+                disable_original_pacing_waits();
+                add_hook(kFastPresentParameters);
+                std::puts("FAST original pacing waits disabled; Present=IMMEDIATE; A/B and strict comparisons retained");
+                std::fflush(stdout);
+            }
         } else if (e.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateThread.hThread;
         } else if (e.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT) {
@@ -1199,13 +1228,14 @@ int wmain(int argc, wchar_t** argv) {
             std::puts("compare18 [--original EXE] [--candidate EXE]\n"
                 "  [--original-user-dir DIR] [--candidate-user-dir DIR]\n"
                 "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N]\n"
-                "  [--limit FRAMES] [--batch] [--observe]\n"
+                "  [--limit FRAMES] [--batch] [--observe] [--fast]\n"
                 "Defaults: toolchains/game18/th18.exe and ports/th18/build/native/th18.exe;\n"
                 "separate compare-original/compare-candidate profiles beneath build/native.\n"
                 "Commands: s=one frame, c=continue until next difference, n N=run N frames,\n"
                 "u HEX=set input from next frame, p=current/previous, q=close both processes.\n"
                 "Input recipe: seed HEX; at TICK HEX (tick 1 follows title readiness).\n"
                 "--batch exits on first difference; default mode keeps both stopped.\n"
+                "--fast removes original pacing waits and forces immediate Present without skipping A/B or comparisons.\n"
                 "--observe continues after differences, printing the first raw difference and paired progress;\n"
                 "exact fields and pre-restore observations are retained. Exit 1 means a raw difference occurred.");
             return 0;
@@ -1220,10 +1250,11 @@ int wmain(int argc, wchar_t** argv) {
         else if (arg == L"--limit") options.limit = wcstoul(argv[++i], nullptr, 10);
         else if (arg == L"--batch") options.batch = true;
         else if (arg == L"--observe") options.observe = true;
+        else if (arg == L"--fast") options.fast = true;
     }
     if (options.original.empty() || options.candidate.empty() || options.original_user.empty() || options.candidate_user.empty()) {
         std::puts("compare18 --original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR\n"
-                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch]");
+                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch] [--fast]");
         return 2;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
