@@ -49,6 +49,7 @@ Player* g_player = nullptr;           // DAT_004cf410
 int32_t g_player_character = 0;       // DAT_004cccf4  pl00..pl03
 int32_t g_player_shot_type = 0;       // DAT_004cccf8  与角色相加选 SHT 条目
 GameStatusBlock g_status = {.difficulty = 1}; // Original image: DAT_004ccd00 starts at Normal.
+int32_t g_continue_credits = 0;       // DAT_004cccd0
 
 namespace {
 int32_t player_bullet_alloc(const float* pos,float angle,int32_t life,int32_t damage,
@@ -61,6 +62,7 @@ const char* const kPlayerAnmNames[4] = {"pl00.anm", "pl01.anm", "pl02.anm", "pl0
 AnmVm* g_option_vm[4] = {};
 AnmVm* g_option_max_vm[4] = {};
 AnmVm* g_focus_vm;
+uint8_t* g_retained_sht; // DAT_00570920: 45b13e retains it for the next Player.
 
 inline AnmResource* player_anm(Player* p) {
     return reinterpret_cast<AnmResource*>(
@@ -415,30 +417,56 @@ void player_shot_area_init(Player* p) {
 }
 
 int32_t player_init_from_sht(Player* p) {
-    // 行 35–51：FUN_00486880(9, plXX.anm) 写 +0xC/+0x10；行 74–84 初始化 +0x14 的自机 ANM VM。
+    // 45a7b8/45a809: both resource failures precede task registration and ANM execution.
     AnmResource* anm = anm_get(9, kPlayerAnmNames[g_player_character]);
     p->anm_player = static_cast<int32_t>(reinterpret_cast<uintptr_t>(anm));
+    if (anm == nullptr) return -1;
     p->anm_player2 = p->anm_player;
-    AnmVm* vm = player_anm_vm(p);
-    anm_vm_bind_script(vm, anm, 0);
-    anm_vm_update(vm);
-
-    uint8_t* sht = static_cast<uint8_t*>(
-        file_read(kPlayerShtNames[g_player_shot_type + g_player_character], nullptr, false));
-    if (sht == nullptr) {
-        return -1;
-    }
-    p->sht = sht;
-
-    // 子程序表：sht+0xE0 每 4 字节一项，值 = 相对偏移 + 0x180，改写成绝对地址。
-    const uint16_t sub_count = *reinterpret_cast<uint16_t*>(sht + 2);
-    for (uint16_t i = 0; i < sub_count; ++i) {
-        uint32_t* slot = reinterpret_cast<uint32_t*>(sht + 0xe0 + i * 4);
-        *slot = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(sht) + *slot + 0x180);
+    uint8_t* sht = g_retained_sht;
+    if (sht != nullptr) {
+        p->sht = sht;
+        g_retained_sht = nullptr; // 45a7cf..45a7df skips relocation of the retained SHT.
+    } else {
+        sht = static_cast<uint8_t*>(
+            file_read(kPlayerShtNames[g_player_shot_type + g_player_character], nullptr, false));
+        p->sht = sht;
+        if (sht == nullptr) return -1;
+        // 子程序表：sht+0xE0 每 4 字节一项，值 = 相对偏移 + 0x180，改写成绝对地址。
+        const uint16_t sub_count = *reinterpret_cast<uint16_t*>(sht + 2);
+        for (uint16_t i = 0; i < sub_count; ++i) {
+            uint32_t* slot = reinterpret_cast<uint32_t*>(sht + 0xe0 + i * 4);
+            *slot = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(sht) + *slot + 0x180);
+        }
     }
     // 原版此处把每条指令 +0x2C/+0x30/+0x34/+0x38 的处理函数索引换成
     // 0x4B4230/0x4B4210/0x4CF414/0x4B41F0 四张原版代码地址表；重建版 SHT VM
     // 落地时换成重建版处理函数表，见 player_sht.h。
+
+    // 45a89e..45a8d2: enqueue disabled A17/B1d, then publish their handles.
+    Thread* t = thread_create(player_logic_task);
+    t->flags &= ~2u;
+    thread_set_ctx(t, p);
+    thread_set_priority(t, 0x17);
+    thread_enqueue_logic(t);
+    p->thread_logic = t;
+    Thread* r = thread_create(player_render_task);
+    r->flags &= ~2u;
+    thread_set_ctx(r, p);
+    thread_set_priority(r, 0x1d);
+    thread_enqueue_render(r);
+    p->thread_render = r;
+
+    // 45a8e3..45a92e: template copy, clear parent/root, first execution, then position.
+    AnmVm* vm = player_anm_vm(p);
+    anm_vm_bind_script(vm, anm, 0);
+    vm->root = nullptr;
+    vm->parent = nullptr;
+    anm_vm_update_self(vm);
+    p->x_sub = 0;
+    p->y_sub = 0xc800;
+    p->x = 0.0f;
+    p->y = 400.0f;
+    player_reset(p);
 
     // SHT 字节 0x10..0x1C 的四个 float 是移动速度，×128 写成定点。
     for (int32_t off = 0x10; off < 0x20; off += 4) {
@@ -500,11 +528,7 @@ int32_t player_init_from_sht(Player* p) {
     for (int32_t i = 0; i < 0x400; ++i) {
         put_i32(p, 0x1574 + i * 0xf8, i);
     }
-    // 45a7a0 的构造位置；正式开局由 45abb0 切到正常状态，复活另走 state 0。
-    p->x_sub = 0;
-    p->y_sub = 0xc800;
-    p->x = 0.0f;
-    p->y = 400.0f;
+    // 正式开局由 45abb0 切到正常状态，复活另走 state 0。
     p->state = 0;
     p->shot_angle=-1.57079637f;
     p->shot_offset=0;
@@ -512,23 +536,22 @@ int32_t player_init_from_sht(Player* p) {
     put_f32(p,0x47988,5);put_f32(p,0x4798c,30);
     put_f32(p,0x47990,70);put_f32(p,0x47994,70);put_f32(p,0x47998,128);
     player_shot_area_init(p);
-    player_reset(p);
     for (int i = 0; i < 33; ++i) { p->trail[i][0] = p->x_sub; p->trail[i][1] = p->y_sub; }
     return 0;
 }
 
-Player* player_create() {
+Player* player_create(uint32_t load_flags) {
     // FUN_0045af20：分配后整个对象清零，再载 SHT。
     Player* p = new Player{};
     g_player = p;
     if (player_init_from_sht(p) != 0) {
-        player_destroy(p);
+        player_destroy(p, load_flags);
         return nullptr;
     }
     return p;
 }
 
-void player_destroy(Player* p) {
+void player_destroy(Player* p, uint32_t load_flags) {
     // FUN_0045b020
     if (p->thread_logic != nullptr) {
         thread_remove(static_cast<Thread*>(p->thread_logic));
@@ -536,21 +559,31 @@ void player_destroy(Player* p) {
     if (p->thread_render != nullptr) {
         thread_remove(static_cast<Thread*>(p->thread_render));
     }
-    for(int i=0;i<4;++i){if(g_option_vm[i])anm_vm_free(g_option_vm[i]);if(g_option_max_vm[i])anm_vm_free(g_option_max_vm[i]);g_option_vm[i]=g_option_max_vm[i]=nullptr;}
-    if(g_focus_vm)anm_vm_free(g_focus_vm);
-    g_focus_vm=nullptr;
-    g_player = nullptr;
-    // 攻击对象各自的子弹 ANM VM 由 anm_vm_alloc 分配，销毁前归还。
+    g_player = nullptr; // 45b0f6, before resource/VM/SHT teardown.
+    // Detach port owner slots; native queued slot-9 VMs retire at A0b/A22.
+    for(int i=0;i<4;++i) {
+        if(g_option_vm[i])anm_manage_vm(g_option_vm[i],nullptr);
+        if(g_option_max_vm[i])anm_manage_vm(g_option_max_vm[i],nullptr);
+    }
+    if(g_focus_vm)anm_manage_vm(g_focus_vm,nullptr);
+    // These queued attack VMs have owner pointers inside Player; detach before deleting it.
     AttackObject* pool = player_attack_pool(p);
     for (int32_t i = 0; i < kAttackObjectCount; ++i) {
         if (pool[i].anm_vm != nullptr) {
-            anm_vm_free(pool[i].anm_vm);
+            anm_manage_vm(pool[i].anm_vm,nullptr);
         }
     }
-    // 45b115: release the shared player slot only at actual Player teardown.
-    // Stage transfers preserve this Player and never enter this destructor.
-    anm_release_resource(9);
-    std::free(p->sht);
+    if((load_flags&1u)!=0) {
+        // 45b102 -> 488da0 marks both queues without freeing resource 9.
+        if(anm_manager()->resources[9]!=nullptr)
+            anm_mark_resource_vms(9);
+        g_retained_sht=static_cast<uint8_t*>(p->sht);
+    } else {
+        anm_release_resource(9);
+        std::free(p->sht);
+        p->sht=nullptr;
+        g_retained_sht=nullptr;
+    }
     delete p;
 }
 
@@ -2034,48 +2067,74 @@ void player_stage_start() {
     card_manager_shop_exit();
 }
 
-void player_system_init(uint32_t difficulty, uint32_t stage,bool new_run) {
+bool player_system_init(uint32_t difficulty, uint32_t stage, uint32_t load_flags) {
     // 4424e0: original mode bits 0x10/0x20 also survive in replay flags.
     const bool playback = replay_mode() == ReplayMode::Playback;
     const bool practice = session().mode == GameMode::Practice ||
         (playback && (replay_info().mode_flags & 1) != 0);
     const bool spell_practice = session().mode == GameMode::SpellPractice ||
         (playback && (replay_info().mode_flags & 2) != 0);
-    if(new_run) {
-    g_status = GameStatusBlock{};
     g_status.current_stage=int32_t(stage);
-    g_status.start_stage=int32_t(app_context()->start_stage);
-    g_status.player=app_context()->selected_player;
-    g_status.shot=0;g_status.score=0;g_status.difficulty=int32_t(difficulty);
-    g_status.spell_id=-1;
-    g_player_character = app_context()->selected_player;
-    g_player_shot_type = 0;
-    g_status.money = 0;
-    g_status.power = 0;
-    g_status.power_step = 1;
-    g_status.lives_max = 7;
-    g_status.unk_07c = spell_practice ? 0 : 3;
-    g_status.unk_088 = 7;
-    g_status.lives = spell_practice ? 0 : practice ?
-        (app_context()->practice_lives == 0 ? 7 : app_context()->practice_lives - 1) : 2;
-    g_status.unk_084 = 3;
-    static constexpr int max_point_value[]={200000,500000,700000,1000000,500000};
-    g_status.extend_score_2=1000000;
-    g_status.extend_score_3=max_point_value[difficulty]*100;
-    g_status.extend_score_1=g_status.extend_score_2;
-    }
-    g_status.current_stage=int32_t(stage);
-    g_status.counter_00c=g_status.counter_010=g_status.counter_014=0;
     g_player_character=g_status.player;g_player_shot_type=g_status.shot;
 
     // 442647 -> 442a68 skips Player/SHT construction on stage transfer.
     // Its A17/B1d tasks, position, options and attacks remain owned by it.
-    if(!new_run)return;
+    if((load_flags&2u)!=0)return true;
 
-    g_player = player_create();
+    // 442726..4428de reset individual fields; E preserves continues with mask 0x8.
+    // The selection, second graze counter (+34), other timer flags and latches survive.
+    auto* status=reinterpret_cast<int32_t*>(&g_status);
+    status[0x30/4]=0;
+    if((load_flags&8u)==0)g_status.continues=0;
+    g_status.score=0;
+    status[0x54/4]=0;
+    g_status.money=0;
+    status[0x44/4]=0;
+    g_status.power=0;
+    g_status.power_step=1;
+    g_status.unk_084=3;
+    g_status.unk_07c=std::min(3,g_status.unk_088);
+    if(stage::g_stage)stage::hud_refresh_bombs(); // 4427a5, before pieces/cap reset.
+    g_status.unk_080=0;
+    g_status.unk_070=0;
+    g_status.unk_074=0;
+    g_status.miss=0;
+    status[0x94/4]=0;
+    if((status[0xd4/4]&1)==0){status[0xd4/4]|=1;status[0xd0/4]=0;}
+    status[0xc8/4]=0;
+    status[0xcc/4]=0;
+    status[0xc4/4]=-1;
+    if((status[0xe8/4]&1)==0){status[0xe8/4]|=1;status[0xe4/4]=0;}
+    status[0xdc/4]=0;
+    status[0xe0/4]=0;
+    status[0xd8/4]=-1;
+    static constexpr int max_point_value[]={200000,500000,700000,1000000,500000};
+    g_status.extend_score_2=1000000;
+    status[0xec/4]=0;
+    status[0xf0/4]=0;
+    status[0xf4/4]=0;
+    g_status.extend_score_3=max_point_value[difficulty]*100;
+    const int point_value=int((float(g_status.extend_score_2)/100.0f)*100.0f);
+    g_status.extend_score_1=std::clamp(point_value,
+        g_status.extend_score_2,g_status.extend_score_3);
+    static constexpr int continue_credits[]={5,5,5,5,0}; // 4b663c -> 4428d9.
+    g_continue_credits=continue_credits[difficulty];
+    g_status.lives_max=7;
+    if(spell_practice) {
+        g_status.unk_088=7;g_status.lives=0;g_status.unk_07c=0;
+        if(stage::g_stage)stage::hud_refresh_bombs();
+    } else if(!practice) {
+        g_status.unk_088=7;g_status.lives=2;g_status.unk_07c=3;
+        if(stage::g_stage)stage::hud_refresh_bombs();
+    } else if(app_context()->practice_lives==0) {
+        g_status.unk_088=7;g_status.lives=7;
+    } else {
+        g_status.lives=app_context()->practice_lives-1;
+    }
+
+    if(player_create(load_flags)==nullptr)return false; // 44297d -> 442b63.
 
     // Spell Practice always starts at four power steps, including stages 1/7.
-    if(new_run) {
     const int32_t st = static_cast<int32_t>(stage);
     int32_t power = g_status.power_step * ((spell_practice || (1 < st && st != 7)) ? 4 : 1);
     if (g_status.power_max < power) {
@@ -2084,29 +2143,12 @@ void player_system_init(uint32_t difficulty, uint32_t stage,bool new_run) {
         power = g_status.power_step;
     }
     g_status.power = power;
-    }
 
-    // 行 199–203：stage == 7 且未持有 MAGATAMA2 时加卡（卡管理器实例接入后在此调
-    // card_manager_owns(CardId::Magatama2) / card_manager_add(...) 与 FUN_004094c0）。
-
-    // 原版 0x45A7A0 载入 SHT 时注册两个线程（0x17 逻辑 / 0x1D 渲染）；
-    // 渲染线程要画 +0x14 的 ANM VM，等 A 的 anm 运行时实装后再注册。
-    Thread* t = thread_create(player_logic_task);
-    t->flags &= ~2u;
-    thread_set_ctx(t, g_player);
-    thread_set_priority(t, 0x17);
-    thread_enqueue_logic(t);
-    g_player->thread_logic = t;
-    Thread* r = thread_create(player_render_task);
-    r->flags &= ~2u;
-    thread_set_ctx(r, g_player);
-    thread_set_priority(r, 0x1D);
-    thread_enqueue_render(r);
-    g_player->thread_render = r;
+    return true;
 }
 
-void player_system_shutdown() {
+void player_system_shutdown(uint32_t load_flags) {
     if (g_player != nullptr) {
-        player_destroy(g_player);
+        player_destroy(g_player,load_flags);
     }
 }

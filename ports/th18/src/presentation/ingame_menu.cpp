@@ -344,7 +344,11 @@ void ingame_menu_open(IngameMenu* menu, IngameMenuReason reason,
         menu->root = nullptr;
     }
     if (menu->background != nullptr) anm_vm_free(menu->background);
-    menu->background = create_vm(menu->text, 0x3b, &menu->background);
+    menu->background=nullptr;
+    // 458cb5: PracticeClear creates/captures text59 only with mode bits 30 clear.
+    if(reason!=IngameMenuReason::PracticeClear || session().mode==GameMode::Full ||
+       (replay_mode()==ReplayMode::Playback && (replay_info().mode_flags&3)==0))
+        menu->background = create_vm(menu->text, 0x3b, &menu->background);
     menu->saved_frame_wait_slot=platform_frame_wait_slot();
     platform_set_frame_wait_slot(reason==IngameMenuReason::Pause ||
         reason==IngameMenuReason::ReplayEnd ? 0:1); // 4586d7/4588d1/458b9f/458de5

@@ -41,6 +41,7 @@
 static void draw_clear_bonus();
 static volatile bool g_stage_loaded;
 static bool g_stage_started;
+static uint32_t g_stage_load_flags; // DAT_004cccc8 masks 0x1/0x2/0x8: restart/transfer/continue.
 
 namespace stage {
 static Shop* active_shop;
@@ -48,6 +49,7 @@ static Thread* shop_task;
 bool shop_active() {return active_shop!=nullptr;}
 
 Stage* g_stage = nullptr;
+static void* g_cached_msg; // DAT_00570918, retained by 43b350 when load flags &9.
 uint32_t g_hud_high_score;
 int32_t g_hud_high_score_continues;
 float g_speed_scale = 1.0f;
@@ -178,36 +180,56 @@ void ecl_resource_destroy(void* ecl_resource) {
 // 0x0043a730：关卡数据载入。原版顺序：
 //   1) ANM 0x00486880(6, DAT_004cf428[9]) → stage+0x160（st0Nlogo.anm，A 队 ANM 运行时）
 //   2) 对话 .msg：DAT_004cf428[5 + (DAT_004cccf8 + DAT_004cccf4)] 读入 → stage+0x1b4
-//   3) 清 stage+0x14c bit0；+0x140/+0x144/+0x148 = 0；+0x13c = -1；
+//   3) 置 stage+0x14c bit0；仅旧 bit0 为 0 时清 +0x148；+0x140/+0x144 = 0；+0x13c = -1；
 //      +0x158 = DAT_004cccfc；+0x1b8 / +0x1c0 = -1。
 // 端口：msg 名按角色编号在 msg_a..d 里选（原版用 DAT_004cccf4/cccf8 两个索引相加）。
 int32_t stage_load_data(Stage& stage) {
     const StageResources& res = stage_resources(static_cast<StageId>(session().stage));
     stage.logo_anm = anm_get(6, res.logo_anm);
+    if(stage.logo_anm==nullptr)return -1;
+    stage.msg_data=g_cached_msg;g_cached_msg=nullptr;
+    if(stage.msg_data==nullptr) {
+        size_t msg_size=0;
+        const char* msg_name=(&res.msg_a)[session().player];
+        stage.msg_data=file_read(msg_name,&msg_size,false);
+        if(stage.msg_data==nullptr)return -1;
+    }
     stage.field13c = -1;
     stage.field140 = 0;
     stage.field144 = 0;
-    stage.field148 = 0;
-    stage.flags14c &= ~1u;
+    if((stage.flags14c&1u)==0)stage.field148=0;
+    stage.flags14c |= 1u;
     stage.displayed_score = g_status.score;
     stage.field1b8 = -1;
     stage.field1c0 = -1;
 
-    size_t msg_size = 0;
-    const char* msg_name = (&res.msg_a)[session().player];
-    stage.msg_data = file_read(msg_name, &msg_size, false);
     return 0;
+}
+
+// 43b350: release per-stage GUI data while preserving the GUI owner on transfers.
+static void stage_unload_data(Stage& stage) {
+    if((g_stage_load_flags&9)==0)anm_release_resource(6);
+    else anm_mark_resource_vms(6);
+    stage.logo_anm=nullptr;
+    msg_unload();stage.dialog_active=0;
+    if((g_stage_load_flags&9)==0) {free(stage.msg_data);stage.msg_data=nullptr;}
+    g_cached_msg=stage.msg_data;
+    if(stage.task_logic)stage.task_logic->flags&=~2u;
+    stage.flags|=0xe0u;
 }
 
 // 0x0043b800：关卡对象构造。原版顺序：分配 0x2cc + *flags0 |= 2 → 等资源 →
 // 0x00486880(5, "fronttr.anm") → +0x2c0 → 0x0043a730 载入数据 → 挂三线程。
-// 端口暂无 ANM 运行时（A 队 P1），fronttr.anm 句柄留空。
 Stage* stage_create() {
     auto* stage = new Stage{};
     stage->flags0 = 2;
     g_stage = stage;
     title_wait_foreground(); // 43b800 waits for 43a870 before using slot 5.
-    stage_load_data(*stage);
+    stage->front_anm=anm_get(5,"fronttr.anm");
+    if(stage->front_anm==nullptr || stage_load_data(*stage)!=0) {
+        stage_destroy(stage);
+        return nullptr;
+    }
     msg_load(stage->msg_data,static_cast<AnmResource*>(stage->logo_anm));
 
     stage->task_logic = thread_create(stage_logic);
@@ -231,13 +253,14 @@ Stage* stage_create() {
 
 // 0x0043b560：关卡对象析构（线程 + ANM/表现句柄 + msg 数据）。
 void stage_destroy(Stage* stage) {
+    stage_unload_data(*stage);
+    hud_destroy(); // 43b350 owns the GUI VMs, before Player and slot9 are destroyed.
     thread_remove(stage->task_logic);
     thread_remove(stage->task_bg);
     thread_remove(stage->task_hud);
     if (stage->clear_vm) anm_vm_free(stage->clear_vm);
     if (stage->clear_secondary_vm) anm_vm_free(stage->clear_secondary_vm);
-    if (stage->logo_anm) anm_release_resource(6);
-    free(stage->msg_data);
+    anm_mark_resource_vms(5);
     g_stage = nullptr;
     delete stage;
 }
@@ -330,9 +353,7 @@ struct StageSession {
 static_assert(sizeof(StageSession) == 0xd8);
 
 static StageSession* g_stage_session = nullptr;
-static Thread* g_session_dispatcher;
 static Thread* g_input_dispatcher;
-static bool g_stage_transfer;
 static Thread* g_clear_fade_logic;
 static Thread* g_clear_fade_render;
 static float g_clear_fade_time;
@@ -503,6 +524,7 @@ static ThreadStatus clear_fade_render(void*) {
 StageSession* stage_session() {
     return g_stage_session;
 }
+uint32_t stage_load_flags(){return g_stage_load_flags;}
 uint32_t stage_session_flags(){return g_stage_session->flags;}
 void stage_session_fps_window_end() {
     if(g_stage_session!=nullptr)g_stage_session->flags&=~0x80u;
@@ -592,7 +614,6 @@ void stage_finish() {
     if (stage < 6) {
         if (!playback)
             score_data().character[session().player][0x12ef4 + (difficulty * 9 + stage) * 8] = 1;
-        g_stage_transfer = true;
         // 444650 updates the stage before the following MSG 22 selects its fade.
         session().stage = g_status.current_stage = stage + 1;
         app_advance_stage(stage + 1);
@@ -756,20 +777,27 @@ ThreadStatus session_update(void* ctx) {
     return THREAD_CONTINUE;
 }
 
-static ThreadStatus session_dispatch(void*) {
-    if(g_stage_loaded && !g_stage_started) {
-        auto* s=g_stage_session;
+static ThreadStatus session_dispatch(void* context) {
+    auto* s=static_cast<StageSession*>(context);
+    if((g_stage_loaded || (s->flags&8)!=0) && !g_stage_started) {
         auto& st=*stage::g_stage;
         // 443860: the retained GUI clock gates the new session's time-zero entry.
         if((st.flags&0x100)!=0 && st.wave_current<120 && (s->flags&0x10)==0)
             return THREAD_CONTINUE;
         if(s->event_timer==0) {
-            stage_background_create_depth();
             // 443e8e/443e9b: release both waiting scripts; their alpha still draws.
             if(st.clear_vm)anm_set_label(st.clear_vm,1);
             if(st.clear_secondary_vm)anm_set_label(st.clear_secondary_vm,1);
             st.flags&=~0x100u;
             st.wave_prev=-1;st.wave_current=0;st.wave_frac=0;
+            if(s->flags&8) {
+                // 443e60's failed-load entry joins the worker and requests
+                // state 3 normally, or state 2 when runtime bit800 is set.
+                app_join_worker();
+                app_context()->next_state=((~app_context()->runtime_flags>>11)&1u)|2u;
+                return THREAD_CONTINUE;
+            }
+            stage_background_create_depth();
             stage_background_initialize_quads();
             if(stage_background_has_previous()) {
                 stage_background_begin_transition();
@@ -783,7 +811,7 @@ static ThreadStatus session_dispatch(void*) {
         }
         stage_session_start(s);
     }
-    return g_stage_started?session_update(g_stage_session):THREAD_CONTINUE;
+    return g_stage_started?session_update(s):THREAD_CONTINUE;
 }
 static ThreadStatus battle_input_dispatch(void*) {
     // 462940 / 462a50 survive session replacement. The old replay cursor
@@ -811,36 +839,50 @@ static ThreadStatus battle_input_dispatch(void*) {
 void stage_dispatchers_init() {
     QueryPerformanceFrequency(&g_play_time_frequency);
     QueryPerformanceCounter(&g_play_time_origin);
-    g_session_dispatcher=thread_create(session_dispatch);thread_set_priority(g_session_dispatcher,0x10);thread_enqueue_logic(g_session_dispatcher);
-    g_input_dispatcher=thread_create(battle_input_dispatch);thread_set_priority(g_input_dispatcher,0x11);thread_enqueue_logic(g_input_dispatcher);
 }
-void stage_dispatchers_shutdown() {thread_remove(g_session_dispatcher);thread_remove(g_input_dispatcher);}
+void stage_dispatchers_shutdown() {stage_replay_input_destroy();}
 
-// 0x004437b0 / 0x4424e0：创建会话，按顺序建关卡对象、敌机管理器、对象管理器（0x7c4），
-// 最后注册 A 队会话任务（0x443d70 prio 0x10）与 B 队会话任务（0x443d80 prio 2）。
-// stage_index 是 0 起的关卡编号（6 = Extra，对应资源 st07）。
+void stage_replay_input_create() {
+    Thread* task=thread_create(battle_input_dispatch);task->flags&=~2u;
+    thread_set_priority(task,0x11);thread_enqueue_logic(task);
+    g_input_dispatcher=task;
+}
+void stage_replay_input_destroy() {
+    thread_remove(g_input_dispatcher);g_input_dispatcher=nullptr;
+}
+void stage_replay_input_start() {if(g_input_dispatcher)g_input_dispatcher->flags|=2;}
+
+// 4437b0 publishes an empty session. Its 4424e0 worker registers A10/B2
+// before constructing or reusing the per-stage managers. Stage IDs are 1..7.
 static unsigned __stdcall stage_loader(void* context) {
-    if (compare_stage_load_enter()) stage_session_load(static_cast<StageSession*>(context));
+    int32_t result=0;
+    if (compare_stage_load_enter()) result=stage_session_load(static_cast<StageSession*>(context));
     compare_stage_load_leave();
-    return 0;
+    return static_cast<unsigned>(result);
 }
 StageSession* stage_session_create(uint32_t stage_index,uint32_t flags) {
-    auto* s=new StageSession{};g_stage_session=s;g_stage_loaded=false;g_stage_started=false;
+    auto* s=new StageSession{};g_stage_loaded=false;g_stage_started=false;
     platform_set_frame_wait_slot(0); // 4437df
-    session().stage=int32_t(stage_index);s->param=flags;s->flags=4;s->ending_wait=0x3c;
-    s->task_logic=g_session_dispatcher;
-    s->task_logic->flags&=~2u;
-    g_input_dispatcher->flags&=~2u;
-    s->task_render=thread_create(session_render);s->task_render->flags&=~2u;
-    thread_set_priority(s->task_render,2);thread_set_ctx(s->task_render,s);thread_enqueue_render(s->task_render);
+    session().stage=int32_t(stage_index);s->flags=4;g_stage_session=s;s->param=flags;
+    // 4437b0 publishes the empty session and starts its worker. The old A11
+    // remains enabled on transfers; 442a81 creates the new A10/B2 later.
     app_start_worker(stage_loader, s);
     return s;
 }
-void stage_session_load(StageSession* s) {
+int32_t stage_session_load(StageSession* s) {
+    do {
+    bool stopped=false;
+    while(anm_copy_pending()) {
+        if(app_context()->runtime_flags&0x180u) {stopped=true;break;} // 44254a.
+        Sleep(1);
+    }
+    if(stopped)break;
+    if(app_context()->game_flag==0)Sleep(60); // 44255f/442568: ordinary cross-stage loading wait.
     const uint32_t stage_index=uint32_t(session().stage);
     stage::g_speed_scale=1.0f;
-    while (card_manager()->resources_ready == 0) Sleep(1); // 44258x, manager +c60.
-    const bool new_run=!g_stage_transfer;
+    g_status.counter_00c=g_status.counter_010=g_status.counter_014=0; // 4425ca/4425d4/4425de.
+    while (card_manager()->resources_ready == 0) Sleep(1); // 4425e8..4425fe, manager +c60.
+    const bool new_run=(g_stage_load_flags&2)==0;
     if (new_run) app_context()->run_cleared = false;
 
     session().stage = static_cast<int32_t>(stage_index);
@@ -849,14 +891,12 @@ void stage_session_load(StageSession* s) {
     session().logic_frame = 0;
     session().score = 0;
     if(replay_mode()==ReplayMode::Playback)session().mode=GameMode::Replay;
-    if(replay_mode()!=ReplayMode::Playback && new_run)replay_begin_record(storage_config());
     if (s->param == 0)
         score_data().character[session().player][0x12ef5 + (app_context()->difficulty * 9 + stage_index) * 8] = 1;
     stage::g_difficulty = app_context()->difficulty;
     if(new_run && replay_mode()==ReplayMode::Playback)card_manager_begin_playback();
-    player_system_init(app_context()->difficulty,stage_index,new_run);
+    if(!player_system_init(app_context()->difficulty,stage_index,g_stage_load_flags))break;
     session().score=g_status.score;
-    replay_begin_stage(stage_index);
     g_status.spell_id = replay_mode() == ReplayMode::Playback ?
         replay_info().spell_id : app_context()->selected_spell;
     // 442647..442a7b: new runs/retries load the selected saved record;
@@ -884,37 +924,46 @@ void stage_session_load(StageSession* s) {
         if (stage_index == 7 && !card_manager_owned(Magatama2))
             card_manager_acquire(Magatama2, 0);
     }
+    // 442a81..442ac4: construct disabled, enqueue, then publish each handle.
+    Thread* logic=thread_create(session_dispatch);logic->flags&=~2u;
+    thread_set_ctx(logic,s);thread_set_priority(logic,0x10);thread_enqueue_logic(logic);
+    s->task_logic=logic;
+    Thread* render=thread_create(session_render);render->flags&=~2u;
+    thread_set_ctx(render,s);thread_set_priority(render,2);thread_enqueue_render(render);
+    s->task_render=render;
+    if(replay_mode()!=ReplayMode::Playback && new_run)replay_begin_record(storage_config());
+    if(!replay_begin_stage(stage_index,new_run))break;
+    g_status.spell_id = replay_mode() == ReplayMode::Playback ?
+        replay_info().spell_id : app_context()->selected_spell;
     replay_prepare_stage_cards();
-    g_input_dispatcher->flags|=2; // 462d4b enables replay input A0x11.
     bomb_begin_run(app_context()->selected_player);
     storage_log("session create: stage_create");
     storage_log("session: stage_create begin");
+    const stage::StageResources& res = stage::stage_resources(static_cast<stage::StageId>(stage_index));
     if(new_run) {
-        stage::stage_create();
-        stage::create_enemy_bullet_manager(); // 442c2b: retained on stage transfers.
+        if(!stage_background_create(res.std))break; // 442c18, before GUI and bullet owners.
+        if(stage::stage_create()==nullptr)break;
+        if(!stage::create_enemy_bullet_manager())break; // 442c32: retained on stage transfers.
+        stage::pickups_create(); // 442c30 -> 445820, also retained on transfers.
+        // 442c6f/442da3: construct these before card stage callbacks.
+        // 4cf3f4 owns the real laser chain; 4cf40c is the Pause/HUD controller.
+        if(laser::create_manager()==nullptr)break; // 442cae: failed manager has destroyed itself.
+        laser::create_laser_manager();
     } else {
         // 4424e0 -> 43a730: keep the GUI, its clear state, and its VM owner slots.
         stage::stage_load_data(*stage::g_stage);
         msg_load(stage::g_stage->msg_data,static_cast<AnmResource*>(stage::g_stage->logo_anm));
+        if(!stage_background_create(res.std))break; // 442f78; 442f63 ignores GUI reload's return.
     }
     storage_log("session: stage_create ok");
     storage_log("session create: resources");
-    const stage::StageResources& res = stage::stage_resources(static_cast<stage::StageId>(stage_index));
-    stage_background_create(res.std);
     card_manager_stage_start();
     storage_log("session create: enemy manager");
     storage_log("session: enemy mgr begin ecl=%s", res.ecl);
-    stage::create_enemy_manager(res.ecl);
+    if(g_stage_load_flags&9)stage::prepare_retained_enemy_manager();
+    else stage::create_enemy_manager(res.ecl);
     spell_create();
     storage_log("session: enemy mgr ok");
-    // 0x4424e0 里敌机管理器之后是 0x7c4 对象管理器（DAT_004cf3f4）与激光管理器
-    // （DAT_004cf40c，0x3f8）；后者构造尚未反编译，先建 0x7c4。
-    storage_log("session create: laser manager");
-    storage_log("session: obj mgr begin");
-    laser::create_manager();
-    storage_log("session: obj mgr ok");
-    laser::create_laser_manager();
-    storage_log("session: laser mgr ok");
     // 443103..44316d: Demo skips music setup; spell practice skips only
     // the ordinary stop, then both native resource slots are registered.
     if(!app_context()->demo_playback) {
@@ -932,13 +981,23 @@ void stage_session_load(StageSession* s) {
     // 44319d -> 45d5e0: refresh after replay/card/resource loading, rather
     // than constructing new options before the 462d20 card boundary.
     player_refresh_power_options();
-    g_stage_transfer=false;g_stage_loaded=true;s->flags&=~4u;
+    s->ending_wait=0x3c; // 4431a8, after Player's final loading refresh.
+    g_stage_loaded=true;s->flags&=~4u;g_stage_load_flags&=~0xbu;
     app_finish_worker();
-    s->task_logic->flags |= 2;
-    s->task_render->flags |= 2; // 4424e0 -> 42a9a0 enables both session tasks.
     // 44327e: every successful live load, including cross-stage/retry, starts
     // a fresh interval. 4432c0 saves accumulated time without settling it.
     if (s->param == 0) g_play_time_started = play_time_seconds();
+    s->task_logic->flags |= 2;
+    s->task_render->flags |= 2; // 44328d -> 42a9a0, after 44327e stores the clock.
+    return 0;
+    } while(false);
+    // 442b63/442bd6..442be8: loading remains set; failure activates only
+    // the Session tasks that were actually registered before the failure.
+    s->flags|=8;
+    app_finish_worker();
+    if(s->task_logic)s->task_logic->flags|=2;
+    if(s->task_render)s->task_render->flags|=2;
+    return -1;
 }
 void stage_session_start(StageSession* s) {
     // 444198 / 4443fa: clear the transfer flag before Player/card callbacks
@@ -983,8 +1042,34 @@ void stage_session_destroy(StageSession* s) {
     platform_set_frame_wait_slot(0); // 443830, including a null session
     if (s == nullptr) return;
     app_join_worker();
-    const bool stop_music=!app_context()->demo_playback && replay_mode()!=ReplayMode::Playback &&
-        session().mode!=GameMode::Replay && session().mode!=GameMode::SpellPractice;
+    // 4432c0 clears bits 1/2, then chooses the destructor's real mode.
+    g_stage_load_flags&=~3u;
+    stage::g_speed_scale=1.0f;
+    switch(app_context()->next_state) {
+    case 0xa:
+    case 0xb:
+        if(app_context()->start_stage==app_context()->current_stage)g_stage_load_flags|=1;
+        break;
+    case 0xc:
+        g_stage_load_flags|=2;
+        break;
+    case 0xe:
+        if(app_context()->start_stage!=app_context()->current_stage) {
+            if(g_status.continues<9)++g_status.continues;
+            g_stage_load_flags|=8;
+        }
+        g_stage_load_flags|=1;
+        break;
+    }
+    const bool carry=(g_stage_load_flags&2)!=0;
+    const bool spell_practice=session().mode==GameMode::SpellPractice ||
+        (replay_mode()==ReplayMode::Playback && (replay_info().mode_flags&2)!=0);
+    const bool stop_music=!app_context()->demo_playback && !carry &&
+        (!spell_practice || (g_stage_load_flags&1)==0); // 44372x: !(flags&42) and (mode!=20 || !bit1).
+    // 443415: a transfer preserves Replay. Ending/return-title retain it for
+    // the result UI; other exits remove all three tasks with the old owner.
+    if(!carry && app_context()->next_state!=0xf && app_context()->next_state!=0x10)
+        replay_release_tasks();
     while (g_bomb_shakes != nullptr) {
         BombShake* shake = g_bomb_shakes;
         g_bomb_shakes = shake->next;
@@ -1004,57 +1089,52 @@ void stage_session_destroy(StageSession* s) {
         thread_remove(g_clear_fade_render);
         g_clear_fade_logic = g_clear_fade_render = nullptr;
     }
-    if(!g_stage_loaded) {
-        card_manager_end_run();g_stage_transfer=false;
-        // A transfer can be abandoned before its loader runs. The retained
-        // Player still owns SHT, both tasks and the plXX.anm VM trees.
-        player_system_shutdown();
-        stage::destroy_enemy_bullet_manager();
-        stage_background_destroy();
-        if(stage::g_stage) {
-            stage::hud_destroy();
-            stage::stage_destroy(stage::g_stage);
-        }
-        thread_remove(s->task_render);g_stage_session=nullptr;g_stage_started=false;
-        if(stop_music){bgm_stop();bgm_clear_stream_name();}
-        delete s;return;
-    }
     if(stage::active_shop) {
         thread_remove(stage::shop_task);stage::shop_task=nullptr;
         shop_destroy(stage::active_shop);stage::active_shop=nullptr;
     }
-    msg_unload();
     score_save();
-    const bool carry=g_stage_transfer && app_context()->next_state==0xc;
     if(!carry) {
-        stage::hud_destroy();
-        g_stage_transfer=false;
         card_manager_end_run();
+        // 443415..4434ad applies the same owner checks to a complete session
+        // and one whose loading worker reached a real failure return.
+        stage_background_destroy();
+        laser::destroy_laser_manager(laser::laser_manager);
+        if(stage::g_stage)stage::stage_destroy(stage::g_stage);
     }
     bomb_end_run();
-    spell_destroy();
     // 443415 selects the retained Player branch for next_state 0xc.
     // Bomb/Enemy/ECL have separate per-stage destruction below.
-    if(!carry)player_system_shutdown();
+    if(!carry)player_system_shutdown(g_stage_load_flags);
     if(!carry)stage::destroy_enemy_bullet_manager(); // 4434d3, before item/laser/enemy teardown.
-    thread_remove(s->task_render);
-    laser::destroy_laser_manager(laser::laser_manager);
-    laser::destroy_manager(laser::manager);
-    stage::destroy_enemy_manager(stage::g_enemy_manager);
+    if(!carry)stage::pickups_destroy();
     if(carry) {
-        // 4432c0 retains the GUI/HUD and old STD, but destroys the enemy manager.
+        // 44355x clears only the dialog/logo/MSG. A21 and the GUI clear clock
+        // remain enabled; this is not the full 43b350 unload operation.
+        msg_unload();stage::g_stage->dialog_active=0;
+        if((g_stage_load_flags&9)==0) {
+            anm_release_resource(6);stage::g_stage->logo_anm=nullptr;
+            free(stage::g_stage->msg_data);stage::g_stage->msg_data=nullptr;
+        }
         stage_background_retain_current();
-        anm_release_resource(6);stage::g_stage->logo_anm=nullptr;
-        free(stage::g_stage->msg_data);stage::g_stage->msg_data=nullptr;
-        stage::g_stage->dialog_active=0;
+        // 4435ac..4435f9: retain the laser pool, Pause owner and old A11; disable
+        // only the pause/HUD controller, bullets, Replay speed and FPS tasks.
+        laser::laser_manager->task_logic->flags&=~2u;
+        laser::laser_manager->task_render->flags&=~2u;
+        stage::bullet_manager_stop();
+        replay_suspend_stage_tasks();
+        stage::pickups_reset(); // 4435fd -> 42aa30 clears the retained item pool.
     } else {
-        stage_background_destroy();
-        stage::stage_destroy(stage::g_stage);
+        if(laser::manager)laser::destroy_manager(laser::manager);
     }
+    if(g_stage_load_flags&9)stage::retain_enemy_manager();
+    else stage::destroy_enemy_manager(stage::g_enemy_manager);
+    anm_mark_resource_vms(8); // 44362b..443646, after Enemy cleanup.
+    anm_mark_resource_vms(7);
+    spell_destroy();
+    thread_remove(s->task_logic);thread_remove(s->task_render);
     if (g_stage_session == s) g_stage_session = nullptr;
-    // 44372x/443762: only ordinary live sessions stop and clear the stream name.
-    // Replay, Demo and the spell-practice retain branch preserve the music owner.
+    // 44372x/443762: Demo/transfers and the spell-practice retain branch keep music.
     if(stop_music){bgm_stop();bgm_clear_stream_name();}
     delete s;g_stage_loaded=g_stage_started=false;
-    if(!carry)stage::g_speed_scale=1.0f;
 }

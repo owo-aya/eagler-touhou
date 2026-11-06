@@ -270,6 +270,7 @@ ReplayMenuResult replay_menu_update(ReplayMenu* menu) {
         if (menu->timer == 2) text_loading_start(480.0f, 392.0f);
         if (menu->timer > 31) {
             g_return_slot = menu->selected_slot;
+            replay_select(*slot_entry(menu,menu->selected_slot),menu->selected_stage+1);
             result = {ReplayMenuAction::Start, slot_entry(menu, menu->selected_slot)->filename,
                       menu->selected_stage + 1};
         }

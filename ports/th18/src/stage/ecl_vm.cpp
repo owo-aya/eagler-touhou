@@ -93,6 +93,7 @@ static volatile int g_effect_resources_ready; // EffectManager +203c.
 static void bullets_update();
 static Thread* g_bullet_logic;
 static Thread* g_bullet_render;
+static bool g_bullet_manager_present; // Published 4cf2bc owner, including construction before A1d/B26.
 static ThreadStatus bullets_logic_task(void*) {
     if(stage_session_started() && !shop_active())bullets_update();
     return THREAD_CONTINUE;
@@ -585,13 +586,7 @@ ThreadStatus enemy_manager_render_noop(void* ctx) {
 static void clear_enemy_bullet_vms() {
     // 488da0 marks both queues; A22/A0b retire them after their traversal.
     // Their owner slots must remain alive until that deferred retirement.
-    auto* manager=anm_manager();
-    for(int queue=0;queue<2;++queue) {
-        auto* vm=static_cast<AnmVm*>(queue?manager->queue_head2:manager->queue_head);
-        for(;vm;vm=static_cast<AnmVm*>(vm->node_next))
-            if(vm->anm_index==7 || vm->anm_table_index==7)
-                vm->flags3=(vm->flags3&~0x100u)|0x80u;
-    }
+    anm_mark_resource_vms(7);
     for(auto* b:g_enemy_bullets)anm_vm_free(b->vm);
     g_enemy_bullets.clear();
 }
@@ -611,21 +606,24 @@ void reset_enemy_bullets() {
     clear_enemy_bullet_vms();initialize_enemy_bullet_pool();
 }
 // 423af0 / 423ce0: the ordinary-bullet manager survives stage transfers.
-void create_enemy_bullet_manager() {
+bool create_enemy_bullet_manager() {
+    g_bullet_manager_present=true;
     initialize_enemy_bullet_pool();g_enemy_bullet_count=0;
     g_bullet_spawn_clearance_squared=0;
     g_bullet_anm=anm_get(7,"bullet.anm");
+    if(g_bullet_anm==nullptr) {destroy_enemy_bullet_manager();return false;}
     g_bullet_logic=thread_create(bullets_logic_task);g_bullet_logic->flags&=~2u;
     thread_set_priority(g_bullet_logic,0x1d);thread_enqueue_logic(g_bullet_logic);
     g_bullet_render=thread_create(bullets_render_task);g_bullet_render->flags&=~2u;
     thread_set_priority(g_bullet_render,0x26);thread_enqueue_render(g_bullet_render);
+    return true;
 }
 void destroy_enemy_bullet_manager() {
-    if(g_bullet_logic==nullptr)return; // 4434c6: no manager before the first load.
+    if(!g_bullet_manager_present)return; // 4434c6 tests the published manager, not its task.
     thread_remove(g_bullet_logic);thread_remove(g_bullet_render);
     g_bullet_logic=g_bullet_render=nullptr;
     clear_enemy_bullet_vms();g_enemy_bullet_free_head=-1;
-    g_bullet_anm=nullptr;
+    g_bullet_anm=nullptr;g_bullet_manager_present=false;
 }
 
 // 424ad0: retirement returns the same slot to the free head and unlinks it
@@ -669,7 +667,6 @@ EnemyManager* create_enemy_manager(const char* ecl_name) {
     manager->ecl_resource = ecl_resource_create(ecl_name);
     g_effect_anm=anm_get(8,"effect.anm");
     extra_effects_start();
-    pickups_create();
 
     manager->task_logic = thread_create(enemy_manager_update);
     manager->task_logic->flags &= ~2u;
@@ -688,13 +685,37 @@ void bullet_manager_start() {
     g_bullet_logic->flags |= 2;
     g_bullet_render->flags |= 2;
 }
+void bullet_manager_stop() {
+    g_bullet_logic->flags &= ~2u;
+    g_bullet_render->flags &= ~2u;
+}
+
+void retain_enemy_manager() {
+    // 42ab40: retain ECL/resources and IDs, retire independent ANM, delete
+    // every live Enemy, clear +48..87, and disable the two manager tasks.
+    for(int i=10;i<18;++i)anm_mark_resource_vms(i);
+    auto* manager=g_enemy_manager;
+    while(manager->enemy_head)delete_enemy(manager->enemy_head->self);
+    std::memset(reinterpret_cast<uint8_t*>(manager)+0x48,0,0x40);
+    manager->task_logic->flags&=~2u;
+    manager->task_render->flags&=~2u;
+}
+
+void prepare_retained_enemy_manager() {
+    // 442fde..443029: reload only the wave clock/list, preserving next_id/ECL.
+    auto* manager=g_enemy_manager;
+    if((manager->flags_a8&1)==0) {
+        manager->field_a4=0;manager->flags_a8|=1;
+    }
+    manager->field98=-1;manager->wave_index=0;manager->wave_frac=0;
+    manager->enemy_head=manager->enemy_tail=nullptr;
+}
 
 // 0x0042d210：销毁敌机管理器（停任务线程、释放全部敌机与 ECL 资源）。
 void destroy_enemy_manager(EnemyManager* manager) {
     if (manager == nullptr) return;
     while (manager->enemy_head != nullptr) delete_enemy(manager->enemy_head->self);
     extra_effects_stop();
-    pickups_destroy();
     thread_remove(manager->task_logic);
     thread_remove(manager->task_render);
     ecl_resource_destroy(manager->ecl_resource);
@@ -2933,9 +2954,13 @@ static void open_menu(IngameMenuReason reason) {
         if(reason==IngameMenuReason::GameOver){g_game_over_track=bgm_current_track();g_game_over_position=bgm_position();bgm_play(17);}
     }
     if(msg_active())msg_set_paused(true);
-    const int credits=session().difficulty==::Difficulty::Extra?0:std::max(0,5-g_status.continues);
+    const int credits=g_continue_credits; // 4cccd0, initialized by 4428d9 and consumed at 45a38a.
     ingame_menu_open(g_ingame_menu,reason,credits,-1);
-    anm_copy_game_region(ingame_menu_background(g_ingame_menu));
+    if(reason==IngameMenuReason::PracticeClear) {
+        if(session().mode==GameMode::Full ||
+           (replay_mode()==ReplayMode::Playback && (replay_info().mode_flags&3)==0))
+            anm_queue_game_region(ingame_menu_background(g_ingame_menu));
+    } else anm_copy_game_region(ingame_menu_background(g_ingame_menu));
 }
 void open_game_over() {open_menu(IngameMenuReason::GameOver);}
 void open_replay_end() {open_menu(IngameMenuReason::ReplayEnd);}
@@ -3006,10 +3031,23 @@ ThreadStatus laser_update_task(void* ctx) {
         const auto action=ingame_menu_update(g_ingame_menu);
         if(action==IngameMenuAction::Resume)resume_menu();
         else if(action==IngameMenuAction::Continue) {
-            g_status.lives=2;g_status.unk_070=0;g_status.unk_07c=std::min(3,g_status.unk_084);g_status.unk_080=0;
-            g_status.power=g_status.power_step;status_add_power(&g_status,g_status.power_step<<2);player_refresh_power_options();
-            if(g_status.continues<9)++g_status.continues;session().score=g_status.score=0;
-            resume_menu();
+            // 45a2af/45a2c7 select whole-session retry before the ordinary
+            // in-place Continue writes or decrementing the credit counter.
+            if(g_menu_reason==IngameMenuReason::PracticeClear)
+                app_context()->next_state=0xa;
+            else if(session().stage==7)app_context()->next_state=0xe;
+            else {
+                g_status.lives=2;g_status.unk_070=0;
+                g_status.unk_07c=std::min(3,g_status.unk_088);stage::hud_refresh_bombs();
+                g_status.unk_080=0;
+                g_status.power=g_status.power_step;status_add_power(&g_status,g_status.power_step<<2);
+                player_refresh_power_options();stage::hud_refresh_lives();stage::hud_refresh_bombs();
+                const int continues=g_status.continues;
+                session().score=g_status.score=0;
+                const int next_continues=continues<9?continues+1:continues;
+                --g_continue_credits;g_status.continues=next_continues;
+                resume_menu();
+            }
         } else if(action==IngameMenuAction::ReturnTitle || action==IngameMenuAction::RestartRun) {
             sound_resume_se();stage::g_speed_scale=g_pause_speed;
             app_context()->next_state=action==IngameMenuAction::ReturnTitle?0x10:(replay_mode()==ReplayMode::Playback?0xb:0xa);

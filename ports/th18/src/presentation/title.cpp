@@ -714,7 +714,6 @@ void update_replay_page(TitleMenu* menu)
             set_substate(menu, 0);
         }
     } else if (result.action == ReplayMenuAction::Start) {
-        replay_load(result.filename.c_str(), false);
         auto* app = app_context();
         app->start_stage = app->current_stage = result.stage;
         // 467f94..468025 publishes the selection before requesting the session;

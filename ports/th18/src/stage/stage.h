@@ -88,8 +88,8 @@ struct Stage {
     int32_t field13c;  // +0x13c 载入时 -1
     int32_t field140;  // +0x140 载入时 0
     int32_t field144;  // +0x144 载入时 0
-    int32_t field148;  // +0x148 载入时 0
-    uint32_t flags14c;  // +0x14c 载入时清 bit0
+    int32_t field148;  // +0x148 仅首次载入（flags14c bit0 原为 0）时清零
+    uint32_t flags14c;  // +0x14c 载入成功置 bit0
     Thread* task_hud;   // +0x150 B 队 0x31 → 0x0043cd00
     uint8_t pad154[0x158 - 0x154];
     int32_t displayed_score; // +0x158: A0x10 advances this towards the real score.

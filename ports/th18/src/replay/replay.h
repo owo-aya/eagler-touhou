@@ -73,6 +73,7 @@ struct ReplayEntry {
     std::string filename;
     ReplayInfo info;
     bool stage_present[8]{};
+    ReplayStageHeader stage_headers[8]{}; // Mode-2 owners retain the preview used by selection.
     uint32_t stage_scores[8]{};
     int32_t stage_continues[8]{};
 };
@@ -80,10 +81,14 @@ struct ReplayEntry {
 enum class ReplayMode { None, Record, Playback };
 
 std::vector<ReplayEntry> replay_list();
-// from_dat selects demo1.rpy..demo4.rpy; other names are below user-dir/replay.
+// Menu mode-2 preview/selection. The loading worker rereads the selected file
+// to construct its actual Playback owner. from_dat selects the demo resources.
 bool replay_load(const char* name, bool from_dat);
+void replay_select(const ReplayEntry& entry,int32_t stage); // Select an already loaded mode-2 row without file I/O.
 void replay_begin_record(const ConfigBlob& config);
 void replay_close();
+void replay_release_tasks(); // 461ad0 removes the old Replay owner's A11/A23/B4d.
+void replay_suspend_stage_tasks(); // 4435de retains A11, disabling only A23/B4d.
 ReplayMode replay_mode();
 // A0x11 readiness is independent of the session's GUI/STD start clock.
 bool replay_stage_ready();
@@ -94,7 +99,7 @@ const ReplayStageHeader& replay_stage_header(int32_t stage);
 
 // After player construction, before cards/stage scripts consume random numbers.
 // Playback restores status early only for its first stage (004615e0).
-void replay_begin_stage(int32_t stage);
+bool replay_begin_stage(int32_t stage,bool new_run); // False is the actual Playback file-read failure.
 const int32_t* replay_stage_cards();
 int32_t replay_stage_card_count();
 // 00462d20: observe the existing deck first, before STD/card stage callbacks.

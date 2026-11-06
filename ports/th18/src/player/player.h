@@ -266,18 +266,20 @@ void player_motion_init(Motion* m); // FUN_00402BF0
 void player_motion_step(Motion* m); // FUN_00402CC0
 
 // 生命周期（FUN_0045af20 / FUN_0045a7a0 / FUN_0045b020）。
-Player* player_create();
+Player* player_create(uint32_t load_flags);
 int32_t player_init_from_sht(Player* p); // 非 0 = 失败
-void player_destroy(Player* p);
+void player_destroy(Player* p, uint32_t load_flags);
 void player_reset(Player* p);            // FUN_0045a600
 void player_shot_area_init(Player* p);   // FUN_0045a690（参数为 p+0x620 的内部数组）
 
-// 会话初始化/结束（FUN_004442e0 行 100–203 的顺序）：
+// 会话初始化/结束（FUN_004424e0）：
 //   difficulty = DAT_004ccd00，stage = DAT_004cccdc；角色/机种由菜单设置
 //   g_player_character / g_player_shot_type。
-void player_system_init(uint32_t difficulty, uint32_t stage,bool new_run);
+// load_flags = 4cccc8: 0x2 retains Player, 0x8 preserves continues; shutdown 0x1 retains SHT.
+// false is the original slot-9/SHT initialization failure.
+bool player_system_init(uint32_t difficulty, uint32_t stage, uint32_t load_flags);
 void player_stage_start(); // 45abb0：正式开局的自机重置，先于 main ECL 与首帧移动
-void player_system_shutdown();
+void player_system_shutdown(uint32_t load_flags);
 
 // 帧更新。
 void player_update(Player* p);        // FUN_0045be90 主状态机
@@ -328,6 +330,7 @@ struct GameStatusBlock {
 };
 
 extern GameStatusBlock g_status; // 0x4cccdc 固定地址
+extern int32_t g_continue_credits; // 0x4cccd0; initialized per run, decremented at 45a38a.
 
 bool status_add_power(GameStatusBlock* s, int32_t value); // FUN_004573f0 @ 0x4573f0
 bool status_sub_power(GameStatusBlock* s, int32_t value); // FUN_00457480 @ 0x457480

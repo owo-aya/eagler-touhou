@@ -406,6 +406,7 @@ int platform_run(HINSTANCE hinst) {
                     }
                     before_present=seconds();
                 }
+                anm_process_copy_requests(); // 472d18/472f57/473124: all three Present branches.
                 gfx_present();
                 if(interval_one)last_present=seconds();
                 // 4728a0 counts the logical frames represented by a presentation.

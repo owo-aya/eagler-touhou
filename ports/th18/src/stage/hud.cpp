@@ -62,7 +62,11 @@ AnmVm* create(AnmResource* resource, int script, bool second_queue) {
 void clear_card_icons() {
     for (int i = 0; i < g_card_count; ++i) {
         if (g_card_objects[i]->id == Mukade) g_card_objects[i]->extra_58 = 0;
-        anm_vm_free(g_cards[i]);
+        // 408d20..408d67 marks each icon tree; A0b/A22 reclaim it later.
+        if(g_cards[i]) {
+            anm_vm_delete(g_cards[i]);
+            anm_manage_vm(g_cards[i],nullptr);
+        }
         g_card_objects[i] = nullptr;
     }
     g_card_count = 0;
@@ -411,10 +415,16 @@ void hud_create(int difficulty, int player) {
 }
 
 void hud_start_cards() {
-    static_cast<Thread*>(card_manager()->thread_a)->flags |= 2; // 407f10 enables A16.
+    static_cast<Thread*>(card_manager()->thread_a)->flags |= 2; // 407f10 enables A16/B33.
+    static_cast<Thread*>(card_manager()->thread_b)->flags |= 2;
     // 407f10 creates a fresh script0, retaining manager +40 and its clock.
     // This stage-entry action is not repeated after Blank clears the HUD.
-    hud_clear_cards();
+    // 407f30: retire only the old active VM here. 408d00 retires the icons
+    // after the new script0 has executed its first tick.
+    if(g_active) {
+        anm_vm_delete(g_active);
+        anm_manage_vm(g_active,nullptr);
+    }
     g_active = create(anm_get(0x1f, "abcard.anm"), 0, false);
     anm_manage_vm(g_active, &g_active);
     hud_select_card();
@@ -422,9 +432,20 @@ void hud_start_cards() {
 }
 
 void hud_clear_cards() {
-    anm_vm_free(g_active);
-    g_active = nullptr;
-    clear_card_icons();
+    // 407da0 has destroyed the Card instances before clearing their handles.
+    if(g_active) {
+        anm_vm_delete(g_active);
+        anm_manage_vm(g_active,nullptr);
+    }
+    if(anm_manager()->resources[31]!=nullptr)anm_mark_resource_vms(31);
+    for(int i=0;i<g_card_count;++i) {
+        if(g_cards[i]) {
+            anm_vm_delete(g_cards[i]);
+            anm_manage_vm(g_cards[i],nullptr);
+        }
+        g_card_objects[i]=nullptr;
+    }
+    g_card_count=0;
 }
 
 void hud_refresh_cards(bool animate) {

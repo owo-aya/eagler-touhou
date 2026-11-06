@@ -4,7 +4,7 @@ struct AnmVm;
 struct GfxAnmCamera;
 
 // Original STD object/instance/camera runtime (0041b850, 0041d260, 0041cee0).
-void stage_background_create(const char* std_name);
+bool stage_background_create(const char* std_name); // 41bf90: false after STD/ANM load failure cleanup.
 void stage_background_initialize_quads(); // 443e60, after GUI wait and before STD transition.
 void stage_background_destroy();
 // B0x05/layer0 and B0x09/layer2 keep the STD view/projection.

@@ -8,11 +8,15 @@
 
 struct StageSession;
 
-// 创建会话并完成原版 0x4424e0 的初始化。
+// 4437b0: publish the loading session and start 4424e0 asynchronously.
+// Its A10/B2 handles remain empty until the worker reaches 442a81.
 // stage：原版关卡编号（1..6，7=Extra）；flags：0=实际游玩，1=录像播放。
-// 失败返回 nullptr（原版置 session+0xb0 |= 8）。
 StageSession* stage_session_create(uint32_t stage, uint32_t flags);
-void stage_session_load(StageSession* session);
+int32_t stage_session_load(StageSession* session); // 4424e0 returns 0 or -1 with Session bit8.
+// 4615e0/461ad0 own A11; 462d4b enables it after stage-card observation.
+void stage_replay_input_create();
+void stage_replay_input_destroy();
+void stage_replay_input_start();
 void stage_session_start(StageSession* session);
 bool stage_session_started();
 bool stage_session_can_pause();
@@ -28,5 +32,6 @@ void stage_session_destroy(StageSession* session);
 // 会话全局访问器（原版全局 DAT_004cf2e4）：create 赋值、destroy 清空；
 // 其他模块要用会话数据时调这个，不要各自存副本。
 StageSession* stage_session();
+uint32_t stage_load_flags(); // DAT_004cccc8, used by retained-resource destructors.
 uint32_t stage_session_flags();
 void stage_session_fps_window_end(); // 472970 clears session +b0 bit80 after sampling.

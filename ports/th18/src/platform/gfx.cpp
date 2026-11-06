@@ -319,11 +319,9 @@ void gfx_present() {
     }
 }
 
-void gfx_copy_game_surface(IDirect3DSurface9* destination, const RECT& rectangle) {
-    // 458480的源RECT；原调用两处右/下端都减1，D3DX过滤参数为2(POINT)。
-    const RECT source{LONG(32 * g_render_scale), LONG(16 * g_render_scale),
-                      LONG(416 * g_render_scale) - 1, LONG(464 * g_render_scale) - 1};
-    g_load_surface(destination, nullptr, &rectangle, g_scene_surface, nullptr, &source, 2, 0);
+HRESULT gfx_copy_game_surface(IDirect3DSurface9* destination, const RECT& rectangle, const RECT& source) {
+    // 487580's immediate copy and 4731b0's queued copy supply distinct RECTs.
+    return g_load_surface(destination, nullptr, &rectangle, g_scene_surface, nullptr, &source, 2, 0);
 }
 
 IDirect3DTexture9* gfx_sample_scene() {

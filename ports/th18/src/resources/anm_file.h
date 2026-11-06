@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
 
 // ANM 资源文件（.anm，TH18 为 version 8）。
 // 二进制布局由 thtk/thanm 的 format 定义 + 原版加载器 sub_4865b0 双方确认。
@@ -97,6 +98,8 @@ struct AnmSegment {
     const AnmScriptOffset* script_offsets; // sprite 偏移表之后，header->scripts 项
     const uint8_t* thtx;            // base + header->thtx_offset，0 则 nullptr
     const char* name;               // base + header->name_offset 的 NUL 串
+    void* external_data;           // 4865b0 CPU-read image, retained until resource destruction
+    std::size_t external_size;
 
     const AnmSpriteDef* sprite(uint32_t index) const {
         return reinterpret_cast<const AnmSpriteDef*>(base + sprite_offsets[index]);

@@ -174,7 +174,6 @@ void card_manager_begin_playback() {
 void card_manager_end_run() {
     g_task->flags &= ~2u;
     card_manager_clear_cards();
-    anm_delete_independent(0x1e);
     reset_run_fields();
     g_player_attached = false;
     g_count = 0;
@@ -266,7 +265,6 @@ AbilityCard* card_manager_find(CardId id) {
 CardManager* card_manager() { return &g_cards; }
 
 void card_manager_clear_cards() {
-    stage::hud_clear_cards(); // 00407da0 clears both card HUDs along with the instances.
     for (int i = 0; i < g_instance_count; ++i) {
         card_options_unload(g_instances[i]);
         card_passive_unload(g_instances[i]);
@@ -278,6 +276,11 @@ void card_manager_clear_cards() {
     g_cards.count = g_cards.count_kind8 = g_cards.count_kind40 = g_cards.count_other = 0;
     g_cards.special = nullptr;
     g_cards.lily_multiplier = 1.0f;
+    // 407e16 marks all ability VMs, including card shots owned by Player.
+    if(anm_manager()->resources[30]!=nullptr)anm_mark_resource_vms(30);
+    // 407e21..407ea3: active-card handle, resource 31, then the icon handles.
+    // Card instances are already destroyed; this path only retires VM references.
+    stage::hud_clear_cards();
     // 原407da0(0)不清+c84的本局取得记录；只有新一局创建才清。
 }
 

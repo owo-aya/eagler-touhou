@@ -224,9 +224,18 @@ static_assert(offsetof(AnmVm, scale_extra_y) == 0x45c, "AnmVm::scale_extra_y");
 static_assert(offsetof(AnmVm, parent) == 0x5c0, "AnmVm::parent");
 static_assert(offsetof(AnmVm, extra_x) == 0x5f0, "AnmVm::extra_x");
 
+struct AnmCopyRequest {
+    volatile int32_t resource_index; // -1 = empty; 458d86 publishes a copy request.
+    uint32_t segment_index;
+    int32_t source_x,source_y,source_width,source_height;
+    int32_t destination_x,destination_y,destination_width,destination_height;
+};
+static_assert(sizeof(AnmCopyRequest)==0x28);
+
 // 全局 ANM 管理器（原版 DAT_0051f65c 是包含它的大对象，字段按字节偏移给出）。
 struct AnmManager {
-    uint8_t  pad_000[0x0c0];
+    uint8_t  pad_000[0x20];
+    AnmCopyRequest copy_requests[4]; // +20/+48/+70/+98; 4731b0 consumes before Present.
     uint32_t raw_script_count;   // +0x0c0 incremented by 477d60
     uint8_t  pad_0c4[0x1c];
     uint32_t draw_count;         // +0x0e0 本帧绘制数
@@ -267,8 +276,9 @@ AnmResource* anm_get(int index, const char* name);
 AnmResource* anm_load_resource(int index, const char* name);
 // 所有引用VM由各拥有者销毁后卸载该资源，并清管理器的index缓存。
 void anm_release_resource(int index);
+void anm_mark_resource_vms(int index); // 488da0: mark matching anm/table indices in both queues.
 // sub_4865b0: 解析 ANM 文件。
-void anm_load_file(AnmResource* res, const char* name);
+int32_t anm_load_file(AnmResource* res, const char* name);
 // sub_486920: 推进一段贴图上传。
 void anm_upload_step(AnmManager* mgr, AnmResource* res);
 // 4860c0 / 4858e0：在既有动态贴图中载入DAT图片，并填充透明边缘RGB。
@@ -363,6 +373,9 @@ void anm_vm_update_self(AnmVm* vm); // 478580, without the port owner's child-tr
 void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id);
 // 原458480→487580：取text59当前精灵区域，复制场景游戏区并将alpha置255。
 void anm_copy_game_region(AnmVm* target);
+void anm_queue_game_region(AnmVm* target); // 458bd0/458d86: PracticeClear's deferred copy.
+bool anm_copy_pending(); // 442539 waits only for the first request slot.
+void anm_process_copy_requests(); // 4731b0, after EndScene and before Present.
 
 // 设脚本时立即执行第 0 帧。以后每帧推进根 VM 一次，子 VM 由此递归推进；
 // anm_set_label / anm_vm_free 同样作用于它用 op500 创建的子 VM。

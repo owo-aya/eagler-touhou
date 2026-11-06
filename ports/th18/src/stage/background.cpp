@@ -40,6 +40,7 @@ struct Background {
     bool retiring = false;
     bool incoming = false;
     float transition_time = 0;
+    uint8_t* raw_data = nullptr;
     uint8_t* data = nullptr;
     const uint8_t* script = nullptr;
     const StdFace* instances = nullptr;
@@ -624,20 +625,30 @@ static ThreadStatus background_upper_task(void* context) {
     return THREAD_CONTINUE;
 }
 
-void stage_background_create(const char* std_name) {
-    g_background = new Background;
+static void destroy_background(Background*& background);
+
+bool stage_background_create(const char* std_name) {
+    g_background = new Background{};
     Background& bg = *g_background;
-    // 41b850 copies the current camera3, including its native viewports.
-    bg.anm_camera=gfx_screen_anm_camera(3);
-    bg.direction = normalized(add(bg.look, bg.look_offset));
+    // 41b850 publishes the STD and records its stage before reading either file.
+    bg.resource_index = 3 + (session().stage & 1);
     size_t size;
-    bg.data = static_cast<uint8_t*>(dat_read(std_name, &size));
+    bg.raw_data = static_cast<uint8_t*>(file_read(std_name, &size, false));
+    if (bg.raw_data == nullptr) {
+        destroy_background(g_background);
+        return false;
+    }
+    bg.data = static_cast<uint8_t*>(std::malloc(size));
+    std::memcpy(bg.data, bg.raw_data, size);
     const auto& header = *reinterpret_cast<const StdHeader*>(bg.data);
+    // 41b850 uses (stage & 1) + 3: two slots keep the outgoing STD alive.
+    bg.anm = anm_get(bg.resource_index, header.anm_name);
+    if (bg.anm == nullptr) {
+        destroy_background(g_background);
+        return false;
+    }
     bg.script = bg.data + header.script_offset;
     bg.instances = reinterpret_cast<const StdFace*>(bg.data + header.faces_offset);
-    // 41b850 uses (stage & 1) + 3: two slots keep the outgoing STD alive.
-    bg.resource_index = 3 + (session().stage & 1);
-    bg.anm = anm_get(bg.resource_index, header.anm_name);
     const auto* offsets = reinterpret_cast<const uint32_t*>(bg.data + sizeof(StdHeader));
     bg.objects.resize(header.nb_objects);
     for (int object_index = 0; object_index < header.nb_objects; ++object_index) {
@@ -653,6 +664,9 @@ void stage_background_create(const char* std_name) {
             definition = reinterpret_cast<const StdQuad*>(reinterpret_cast<const uint8_t*>(definition) + definition->size);
         }
     }
+    // 41b850 copies the current camera3, including its native viewports.
+    bg.anm_camera=gfx_screen_anm_camera(3);
+    bg.direction = normalized(add(bg.look, bg.look_offset));
     // 41b850: each STD owns all three tasks; the previous STD keeps its tasks.
     bg.logic = thread_create(background_update_task);
     bg.logic->flags &= ~2u;
@@ -669,6 +683,7 @@ void stage_background_create(const char* std_name) {
     thread_set_ctx(bg.render_upper, &bg);
     thread_set_priority(bg.render_upper, 6);
     thread_enqueue_render(bg.render_upper);
+    return true;
 }
 
 void stage_background_initialize_quads() {
@@ -697,15 +712,16 @@ static void destroy_background(Background*& background) {
         for (BackgroundQuad& quad : object.quads) anm_vm_free(quad.vm);
     for (BackgroundOverlay& overlay : background->overlays)
         if (overlay.vm != nullptr) anm_vm_free(overlay.vm);
-    anm_release_resource(background->resource_index);
+    std::free(background->data);
+    std::free(background->raw_data);
     // 显示设备正在重置时，深度面已经释放。
     if (background->depth != nullptr) background->depth->Release();
-    std::free(background->data);
-    delete background;
+    if ((stage_load_flags() & 1u) == 0) anm_release_resource(background->resource_index);
     // 41bb50 clears either global reference that still names this STD.
     if (g_background == destroyed) g_background = nullptr;
     if (g_previous == destroyed) g_previous = nullptr;
     if (g_render_background == destroyed) g_render_background = nullptr;
+    delete destroyed;
     background = nullptr;
 }
 

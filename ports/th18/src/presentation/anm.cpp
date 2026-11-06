@@ -476,7 +476,7 @@ void fill_transparent_rgb(IDirect3DTexture9* texture)
 
 // sub_486bc0：单段贴图上传。原版走 D3DXCreateTexture + D3DXLoadSurfaceFromMemory，
 // 字节流布局相同（thtx 头 +0x10 起像素数据，行跨度 = w * bpp）。
-void upload_segment(AnmResource* res, uint32_t index)
+int32_t upload_segment(AnmResource* res, uint32_t index)
 {
     const AnmSegment& segment = res->segments[index];
     const AnmHeader* header = segment.header;
@@ -493,12 +493,10 @@ void upload_segment(AnmResource* res, uint32_t index)
             library, "D3DXCreateTextureFromFileInMemoryEx"));
         const auto copy = reinterpret_cast<LoadSurface>(GetProcAddress(
             library, "D3DXLoadSurfaceFromSurface"));
-        size_t size;
-        void* data = file_read(segment.name, &size, true);
         IDirect3DTexture9* source;
-        create(gfx_device(), data, static_cast<UINT>(size), 0, 0, 0, 0, format.d3d,
+        const HRESULT created=create(gfx_device(), segment.external_data, static_cast<UINT>(segment.external_size), 0, 0, 0, 0, format.d3d,
             D3DPOOL_MANAGED, 1, 0xffffffffu, 0, nullptr, nullptr, &source);
-        std::free(data);
+        if(created!=D3D_OK) {storage_log("anm: image upload failed %s",segment.name);return -1;} // 486196 -> 486c06.
         fill_transparent_rgb(source);
         D3DSURFACE_DESC description;
         source->GetLevelDesc(0, &description);
@@ -527,14 +525,15 @@ void upload_segment(AnmResource* res, uint32_t index)
         }
         fill_transparent_rgb(texture);
         res->segment_textures[index] = texture;
-        return;
+        return 0;
     }
 
     IDirect3DTexture9* texture = nullptr;
-    gfx_device()->CreateTexture(header->width, header->height, 1, 0, format.d3d,
+    const HRESULT created=gfx_device()->CreateTexture(header->width, header->height, 1, 0, format.d3d,
                                 D3DPOOL_MANAGED, &texture, nullptr);
-    if (texture == nullptr)
-        return;
+    // 48648e propagates THTX creation failure; the @ empty-texture branch
+    // at 486cc5 does not inspect HRESULT.
+    if(header->has_data!=0 && created!=D3D_OK) {storage_log("anm: texture upload failed %s",segment.name);return -1;}
 
     const AnmThxHeader* thx = reinterpret_cast<const AnmThxHeader*>(segment.thtx);
     D3DLOCKED_RECT locked;
@@ -553,6 +552,7 @@ void upload_segment(AnmResource* res, uint32_t index)
     }
     texture->UnlockRect(0);
     res->segment_textures[index] = texture;
+    return 0;
 }
 
 void build_segment_sprites(AnmResource* res, uint32_t index)
@@ -621,7 +621,10 @@ AnmResource* load_resource(int index, const char* name)
     storage_log("anm: res ok name_off=%d", static_cast<int>(offsetof(AnmResource, name)));
     manager->resources[index] = res;
 
-    anm_load_file(res, name);
+    if (anm_load_file(res, name) != 0) {
+        std::free(res); // 4867e0 leaves the published slot unchanged on CPU-load failure.
+        return nullptr;
+    }
     storage_log("anm: load_file ok segs=%u sprites=%u scripts=%u", res->segment_count,
                 res->sprite_count, res->script_count);
     return res;
@@ -656,6 +659,7 @@ AnmManager* anm_manager()
     g_anm_lock_enabled = true;
     g_manager = static_cast<AnmManager*>(calloc(1, sizeof(AnmManager)));
     g_manager->resources = static_cast<AnmResource**>(calloc(kResourceSlots, sizeof(AnmResource*)));
+    for(auto& request:g_manager->copy_requests)request.resource_index=-1; // 483b29..483b3e.
     g_manager->queue_id = 1;
     g_manager->color_r = 0x80;
     g_manager->color_g = 0x80;
@@ -698,16 +702,24 @@ void anm_set_screen(float width, float height)
     g_screen_h = height;
 }
 
-void anm_load_file(AnmResource* res, const char* name)
+int32_t anm_load_file(AnmResource* res, const char* name)
 {
     size_t size = 0;
     res->file_data = static_cast<uint8_t*>(file_read(name, &size, false));
     if (res->file_data == nullptr)
-        return;
+        return -1;
 
     res->segment_count = anm_count_segments(res->file_data);
     res->segments = static_cast<AnmSegment*>(malloc(res->segment_count * sizeof(AnmSegment)));
     anm_parse_segments(res->file_data, res->segments, res->segment_count);
+    for(uint32_t i=0;i<res->segment_count;++i) {
+        AnmSegment& segment=res->segments[i];
+        segment.external_data=nullptr;segment.external_size=0;
+        if(segment.header->has_data==0 && segment.name[0]!='@') {
+            segment.external_data=file_read(segment.name,&segment.external_size,true);
+            if(segment.external_data==nullptr)storage_log("anm: image read failed %s",segment.name);
+        }
+    }
 
     uint32_t sprites = 0;
     uint32_t scripts = 0;
@@ -730,6 +742,7 @@ void anm_load_file(AnmResource* res, const char* name)
         if (vm_count <= static_cast<uint32_t>(res->scripts[i].id))
             vm_count = static_cast<uint32_t>(res->scripts[i].id) + 1;
     res->vms = static_cast<uint8_t*>(calloc(vm_count, sizeof(AnmVm)));
+    return 0;
 }
 
 AnmResource* anm_load_resource(int index, const char* name)
@@ -744,6 +757,7 @@ AnmResource* anm_get(int index, const char* name)
     if (res != nullptr)
         return res;
     res = load_resource(index, name);
+    if (res == nullptr) return nullptr;
     res->upload_state = 1;
     while (!(app_context()->runtime_flags & 0x180)) {
         Sleep(1);
@@ -755,7 +769,7 @@ AnmResource* anm_get(int index, const char* name)
 void anm_upload_step(AnmManager* manager, AnmResource* res)
 {
     const uint32_t segment = res->upload_state - 1;
-    upload_segment(res, segment);
+    if(upload_segment(res, segment)<0) {res->upload_state=0;return;} // 4869c1, no Session failure.
     build_segment_sprites(res, segment);
     if (segment + 1 == res->segment_count) {
         initialize_templates(res);
@@ -1850,19 +1864,66 @@ void anm_copy_game_region(AnmVm* target)
     const RECT destination{static_cast<LONG>(sprite.x0), static_cast<LONG>(sprite.y0),
         static_cast<LONG>(sprite.x1 - 1), static_cast<LONG>(sprite.y1 - 1)};
     auto* texture = static_cast<IDirect3DTexture9*>(resource->segment_textures[sprite.segment_index]);
+    if(texture==nullptr)return; // 4875ab.
     IDirect3DSurface9* surface;
-    texture->GetSurfaceLevel(0, &surface);
-    gfx_copy_game_surface(surface, destination);
+    if(texture->GetSurfaceLevel(0,&surface)!=D3D_OK)return; // 4875d3.
+    const RECT source{LONG(32*gfx_render_scale()),LONG(16*gfx_render_scale()),
+                      LONG(416*gfx_render_scale())-1,LONG(464*gfx_render_scale())-1};
+    const HRESULT copied=gfx_copy_game_surface(surface, destination, source);
     // 487580: copied pixels become opaque without changing the shared sprite geometry.
-    D3DLOCKED_RECT locked;
-    surface->LockRect(&locked, &destination, 0);
-    for (LONG y = 0; y < destination.bottom - destination.top; ++y) {
-        auto* row = static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch;
-        for (LONG x = 0; x < destination.right - destination.left; ++x)
-            row[x * 4 + 3] = 255;
+    if(copied==D3D_OK) {
+        D3DLOCKED_RECT locked;
+        surface->LockRect(&locked, &destination, 0);
+        for (LONG y = 0; y < destination.bottom - destination.top; ++y) {
+            auto* row = static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch;
+            for (LONG x = 0; x < destination.right - destination.left; ++x)
+                row[x * 4 + 3] = 255;
+        }
+        surface->UnlockRect();
     }
-    surface->UnlockRect();
     surface->Release();
+}
+
+void anm_queue_game_region(AnmVm* target) {
+    auto* resource=anm_manager()->resources[target->anm_table_index];
+    const auto& sprite=resource->sprites[target->sprite_id];
+    for(auto& request:anm_manager()->copy_requests) {
+        if(request.resource_index>=0)continue;
+        request.resource_index=target->anm_table_index;
+        request.segment_index=sprite.segment_index;
+        request.source_x=int32_t(32*gfx_render_scale());
+        request.source_y=int32_t(16*gfx_render_scale());
+        request.source_width=int32_t(384*gfx_render_scale());
+        request.source_height=int32_t(448*gfx_render_scale());
+        request.destination_x=int32_t(sprite.x0);request.destination_y=int32_t(sprite.y0);
+        request.destination_width=int32_t(sprite.width);request.destination_height=int32_t(sprite.height);
+        break;
+    }
+}
+
+bool anm_copy_pending() {return anm_manager()->copy_requests[0].resource_index>=0;}
+
+void anm_process_copy_requests() {
+    for(auto& request:anm_manager()->copy_requests) {
+        if(request.resource_index<0)continue;
+        auto* resource=anm_manager()->resources[request.resource_index];
+        auto* texture=static_cast<IDirect3DTexture9*>(resource->segment_textures[request.segment_index]);
+        // 4731fe/473237: empty texture or GetSurfaceLevel failure still clears this slot.
+        if(texture) {
+            anm_end_batch();
+            IDirect3DSurface9* surface;
+            if(texture->GetSurfaceLevel(0,&surface)==D3D_OK) {
+                const RECT source{request.source_x,request.source_y,
+                    request.source_x+request.source_width,request.source_y+request.source_height};
+                const RECT destination{request.destination_x,request.destination_y,
+                    request.destination_x+request.destination_width,request.destination_y+request.destination_height};
+                if(gfx_copy_game_surface(surface,destination,source)==D3D_OK)
+                    texture->AddDirtyRect(nullptr); // 4732ba..4732d8.
+                surface->Release();
+            }
+        }
+        request.resource_index=-1;
+    }
 }
 
 // sub_488be0：设置要等待的 label（脚本流里的 type 5 指令）。
@@ -3412,23 +3473,28 @@ void anm_execute_script(AnmVm* vm)
     }
 }
 
-void anm_release_resource(int index)
+void anm_mark_resource_vms(int index)
 {
-    AnmResource* resource = anm_manager()->resources[index];
-    if (resource == nullptr) return; // 486fe0: fixed-slot release includes empty slots.
-    // 488da0 marks both queues before 486fc0 frees the resource payload.
-    // A0b/A22 retire these VMs without executing another script instruction.
+    // 488da0 marks both queues; A0b/A22 retire them in their normal traversal.
     for (void* head : {anm_manager()->queue_head, anm_manager()->queue_head2})
         for (auto* vm = static_cast<AnmVm*>(head); vm != nullptr;
              vm = static_cast<AnmVm*>(vm->node_next))
             if (vm->anm_index == index || vm->anm_table_index == index)
                 vm->flags3 = (vm->flags3 & ~0x100u) | 0x80u;
+}
+
+void anm_release_resource(int index)
+{
+    AnmResource* resource = anm_manager()->resources[index];
+    if (resource == nullptr) return; // 486fe0: fixed-slot release includes empty slots.
+    anm_mark_resource_vms(index);
     for (uint32_t i = 0; i < resource->segment_count; ++i)
         if (resource->segment_textures[i])
             static_cast<IDirect3DTexture9*>(resource->segment_textures[i])->Release();
     std::free(resource->segment_textures);
     std::free(resource->sprites);
     std::free(resource->scripts);
+    for(uint32_t i=0;i<resource->segment_count;++i)std::free(resource->segments[i].external_data);
     std::free(resource->segments);
     std::free(resource->vms);
     std::free(resource->file_data);

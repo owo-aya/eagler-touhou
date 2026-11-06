@@ -348,14 +348,17 @@ void spawn_item(int32_t kind,const float* position,float angle,float speed,int32
     }
     free_head[pool]=p.next;p.next=-1;
 }
-void pickups_create() {
+void pickups_reset() {
     free_head[0]=free_head[1]=-1;created=onscreen=cancel_density=cancel_value=0;movement_factor=1;
     for(int i=0;i<int(items.size());++i) {
+        anm_vm_free(items[i].card);
         items[i]=Pickup{};
         const int pool=i<600?0:1;items[i].next=free_head[pool];free_head[pool]=i;
     }
-    // Original 442e53 creates popups before card slot13/slot0 at 442f98/442fb7.
-    // Our card callbacks run earlier; keep their entries until drawing starts.
+}
+void pickups_create() {
+    pickups_reset();
+    // 442e53 creates popups before card slot13/slot0 at 442f98/442fb7.
     bullets=anm_get(7,"bullet.anm");cards=anm_get(31,"abcard.anm");ascii=anm_get(2,"ascii.anm");
     anm_vm_reset(&popup_font);popup_font.anm_index=popup_font.anm_table_index=2;
     anm_set_sprite(&popup_font,ascii,289);popup_font.flags3=(popup_font.flags3&~0x1100000u)|0xe00000u;
@@ -378,6 +381,7 @@ void pickup_popups_start() {
 void pickups_destroy() {
     thread_remove(logic);thread_remove(drawing);thread_remove(drawing_early);
     thread_remove(popup_logic);thread_remove(popup_drawing);
+    logic=drawing=drawing_early=popup_logic=popup_drawing=nullptr;
     popups={};popup_cursor=0;
     for(auto& p:items){anm_vm_free(p.card);p.card=nullptr;p.state=0;}
     for(auto* vm:flashes)anm_vm_free(vm);

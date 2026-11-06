@@ -32,8 +32,15 @@ struct ReplayStage {
 ReplayMode g_mode = ReplayMode::None;
 ReplayInfo g_info{};
 ReplayStage g_stages[8];
+ReplayInfo g_preview_info{}; // 4615e0 mode 2 does not publish a live Replay owner.
+ReplayStageHeader g_preview_headers[8]{};
+bool g_preview_present[8]{};
+std::string g_selected_file;
+bool g_selected_from_dat;
+bool g_owner_present;
 std::vector<uint8_t> g_decoded;
 int32_t g_stage = 0;
+int32_t g_prepared_stage = 0; // Next header is prepared before 462da2/462df5 switches the live owner.
 uint32_t g_frame = 0;
 uint32_t g_input_cursor = 0; // Per-stage +0xd8, separate from replay +0x20c.
 Thread* g_speed_task = nullptr;
@@ -78,12 +85,15 @@ ThreadStatus replay_draw_fps(void*) {
     return THREAD_CONTINUE;
 }
 
-void create_speed_task() {
+void create_replay_tasks() {
+    stage_replay_input_create();
     g_speed_task = thread_create(replay_speed_step);
+    g_speed_task->flags &= ~2u;
     thread_set_priority(g_speed_task, 0x23);
     thread_enqueue_logic(g_speed_task);
     // 4615e0 creates this for Record and Playback; its callback gates mode=1.
     g_display_task=thread_create(replay_draw_fps);
+    g_display_task->flags&=~2u;
     thread_set_priority(g_display_task,0x4d);
     thread_enqueue_render(g_display_task);
 }
@@ -192,6 +202,7 @@ void add_entry(std::vector<ReplayEntry>& entries, int32_t slot, const char* file
     char path[600];
     size_t size;
     void* file = file_read(replay_path(path, sizeof(path), filename), &size, true);
+    if(file==nullptr)return; // 461cf0: an external mode-2 owner can fail its actual read.
     std::vector<uint8_t> data = decode(file);
     std::free(file);
     ReplayEntry entry;
@@ -203,6 +214,7 @@ void add_entry(std::vector<ReplayEntry>& entries, int32_t slot, const char* file
         ReplayStageHeader header;
         std::memcpy(&header, cursor, sizeof(header));
         entry.stage_present[header.stage] = true;
+        entry.stage_headers[header.stage] = header;
         entry.stage_scores[header.stage] = static_cast<uint32_t>(status_int(header.initial_status, 0x20));
         entry.stage_continues[header.stage] = status_int(header.initial_status, 0x28);
         cursor += 0x126c + header.data_size;
@@ -242,22 +254,39 @@ std::vector<ReplayEntry> replay_list() {
     return entries;
 }
 
-void replay_close() {
+void replay_release_tasks() {
+    stage_replay_input_destroy();
     if (g_speed_task != nullptr) thread_remove(g_speed_task);
     g_speed_task = nullptr;
     if(g_display_task!=nullptr)thread_remove(g_display_task);
     g_display_task=nullptr;
     g_fast_forward = false;
+    g_ready = g_started = false;
+    g_owner_present=false;
+}
+
+void replay_suspend_stage_tasks() {
+    // 4435de..4435f9 preserve the input task and its old-stage cursor.
+    g_speed_task->flags &= ~2u;
+    g_display_task->flags &= ~2u;
+}
+
+void replay_close() {
+    replay_release_tasks();
     for (auto& stage : g_stages) stage = ReplayStage{};
     g_decoded.clear();
     g_info = ReplayInfo{};
-    g_stage = 0;
+    g_stage = g_prepared_stage = 0;
     g_frame = g_input_cursor = g_fps_cursor = 0;
     g_display_offset = 0;
     g_display_fps = 0;
     g_ready = g_finished = g_started = false;
     g_saved = false;
     g_mode = ReplayMode::None;
+    g_preview_info={};
+    for(auto& header:g_preview_headers)header={};
+    std::memset(g_preview_present,0,sizeof(g_preview_present));
+    g_selected_file.clear();g_selected_from_dat=false;
 }
 
 bool replay_load(const char* name, bool from_dat) {
@@ -265,45 +294,52 @@ bool replay_load(const char* name, bool from_dat) {
     size_t size;
     void* file = from_dat ? dat_read(name, &size)
                          : file_read(replay_path(path, sizeof(path), name), &size, true);
-    if (file == nullptr) return false;
+    if (!from_dat && file == nullptr) return false;
     std::vector<uint8_t> data = decode(file);
     std::free(file);
     replay_close();
-    g_decoded = std::move(data);
-    std::memcpy(&g_info, g_decoded.data(), sizeof(g_info));
-    const uint8_t* cursor = g_decoded.data() + 0xc8;
-    for (uint32_t i = 0; i < g_info.stage_count; ++i) {
+    g_selected_file=name;g_selected_from_dat=from_dat;
+    std::memcpy(&g_preview_info, data.data(), sizeof(g_preview_info));
+    const uint8_t* cursor = data.data() + 0xc8;
+    int32_t first_stage=0;
+    for (uint32_t i = 0; i < g_preview_info.stage_count; ++i) {
         ReplayStageHeader header;
         std::memcpy(&header, cursor, sizeof(header));
-        auto& stage = g_stages[header.stage];
-        stage.header = header;
-        stage.present = true;
-        stage.frames.resize(header.frame_count);
-        std::memcpy(stage.frames.data(), cursor + 0x126c,
-                    header.frame_count * sizeof(ReplayFrame));
-        const uint8_t* fps = cursor + 0x126c + header.frame_count * sizeof(ReplayFrame);
-        stage.fps_offset = static_cast<size_t>(fps - g_decoded.data());
-        stage.fps.assign(fps, cursor + 0x126c + header.data_size);
-        if (i == 0) g_stage = header.stage;
+        g_preview_headers[header.stage]=header;
+        g_preview_present[header.stage]=true;
+        if(i==0)first_stage=header.stage;
         cursor += 0x126c + header.data_size;
     }
     g_mode = ReplayMode::Playback;
-    create_speed_task();
     auto* app = app_context();
-    app->selected_player = g_info.player;
-    app->difficulty = g_info.difficulty;
-    app->start_stage = static_cast<uint32_t>(g_stage);
+    app->selected_player = g_preview_info.player;
+    app->difficulty = g_preview_info.difficulty;
+    app->start_stage = static_cast<uint32_t>(first_stage);
     session().mode = GameMode::Replay;
-    session().player = g_info.player;
-    session().difficulty = static_cast<Difficulty>(g_info.difficulty);
-    session().stage = g_stage;
+    session().player = g_preview_info.player;
+    session().difficulty = static_cast<Difficulty>(g_preview_info.difficulty);
+    session().stage = first_stage;
     return true;
+}
+
+void replay_select(const ReplayEntry& entry,int32_t stage) {
+    // 467fbd..468025 consumes the existing mode-2 row; only 462680 in the
+    // loading worker rereads the selected file for the live Playback owner.
+    replay_close();g_mode=ReplayMode::Playback;
+    g_selected_file=entry.filename;g_selected_from_dat=false;g_preview_info=entry.info;
+    for(int i=0;i<8;++i) {
+        g_preview_headers[i]=entry.stage_headers[i];
+        g_preview_present[i]=entry.stage_present[i];
+    }
+    auto* app=app_context();app->selected_player=entry.info.player;
+    app->difficulty=entry.info.difficulty;app->start_stage=stage;
+    session().mode=GameMode::Replay;session().player=entry.info.player;
+    session().difficulty=static_cast<Difficulty>(entry.info.difficulty);session().stage=stage;
 }
 
 void replay_begin_record(const ConfigBlob& config) {
     replay_close();
     g_mode = ReplayMode::Record;
-    create_speed_task();
     // 4615e0(Record) initializes +20c to -1; 462d20 resets it only after
     // the stage-card observation/capture, before the first recorded frame.
     g_frame = 0xffffffffu;
@@ -319,21 +355,56 @@ void replay_begin_record(const ConfigBlob& config) {
 
 ReplayMode replay_mode() { return g_mode; }
 bool replay_stage_ready() { return g_ready; }
-const ReplayInfo& replay_info() { return g_info; }
-bool replay_has_stage(int32_t stage) { return g_stages[stage].present; }
-const ReplayStageHeader& replay_stage_header(int32_t stage) { return g_stages[stage].header; }
+const ReplayInfo& replay_info() { return g_mode==ReplayMode::Playback && !g_owner_present?g_preview_info:g_info; }
+bool replay_has_stage(int32_t stage) { return g_mode==ReplayMode::Playback && !g_owner_present?g_preview_present[stage]:g_stages[stage].present; }
+const ReplayStageHeader& replay_stage_header(int32_t stage) { return g_mode==ReplayMode::Playback && !g_owner_present?g_preview_headers[stage]:g_stages[stage].header; }
 
-void replay_begin_stage(int32_t stage_index) {
-    g_stage = stage_index;
-    g_ready = false;
-    g_fps_cursor = 0;
-    g_finished = false;
-    auto& stage = g_stages[g_stage];
-    g_display_offset = stage.fps_offset;
+bool replay_begin_stage(int32_t stage_index,bool new_run) {
+    if(new_run) {
+        g_owner_present=true;g_stage=0;g_ready=false;g_finished=false;
+        g_started=false;g_frame=g_mode==ReplayMode::Record?0xffffffffu:0;
+        g_input_cursor=g_fps_cursor=0;g_display_fps=0;g_display_offset=0;
+        g_fast_forward=false;g_saved=false;
+        if(g_mode==ReplayMode::Playback) {
+            // 442b41 -> 4615e0(1) -> 462680: read the selected file again in
+            // the loading worker. Menu mode-2 data is only a preview.
+            for(auto& stage:g_stages)stage=ReplayStage{};
+            g_decoded.clear();g_info={};
+            char path[600];size_t size;
+            void* file=g_selected_from_dat?dat_read(g_selected_file.c_str(),&size):
+                file_read(replay_path(path,sizeof(path),g_selected_file.c_str()),&size,true);
+            if(!g_selected_from_dat && file==nullptr) {
+                replay_release_tasks();
+                return false;
+            }
+            g_decoded=decode(file);std::free(file);
+            std::memcpy(&g_info,g_decoded.data(),sizeof(g_info));
+            const uint8_t* cursor=g_decoded.data()+0xc8;
+            for(uint32_t i=0;i<g_info.stage_count;++i) {
+                ReplayStageHeader header;
+                std::memcpy(&header,cursor,sizeof(header));
+                auto& stage=g_stages[header.stage];
+                stage.header=header;stage.present=true;
+                stage.frames.resize(header.frame_count);
+                std::memcpy(stage.frames.data(),cursor+0x126c,header.frame_count*sizeof(ReplayFrame));
+                const uint8_t* fps=cursor+0x126c+header.frame_count*sizeof(ReplayFrame);
+                stage.fps_offset=static_cast<size_t>(fps-g_decoded.data());
+                stage.fps.assign(fps,cursor+0x126c+header.data_size);
+                cursor+=0x126c+header.data_size;
+            }
+        }
+        // 442ad9 -> 4615e0: a new Replay owner creates A11/A23/B4d disabled;
+        // transfers retain the existing tasks and the old A11 enable state.
+        create_replay_tasks();
+    }
+    // 442f1a..442f2f prepares only the next stage's cursors. The retained
+    // A11 still consumes the previous stage until 462d20 reaches +214.
+    g_prepared_stage=stage_index;
+    auto& stage = g_stages[stage_index];
     if (g_mode == ReplayMode::Record) {
         stage = ReplayStage{};
         stage.present = true;
-        stage.header.stage = static_cast<uint16_t>(g_stage);
+        stage.header.stage = static_cast<uint16_t>(stage_index);
         stage.header.seed = rng().state;
         stage.header.flags = g_started ? 0 : 1;
         for (uint32_t i = 0; i < 20; ++i)
@@ -348,6 +419,7 @@ void replay_begin_stage(int32_t stage_index) {
     rng().counter = 0;
     if (g_started) card_rng().state = stage.header.seed;
     g_started = true;
+    return true;
 }
 
 const int32_t* replay_stage_cards() { return g_stages[g_stage].header.initial_cards; }
@@ -355,9 +427,14 @@ int32_t replay_stage_card_count() { return card_count(replay_stage_cards()); }
 
 void replay_prepare_stage_cards() {
     compare_checkpoint(StageCards);
+    stage_replay_input_start(); // 462d4b, before input reset or card callbacks.
+    if(g_speed_task)g_speed_task->flags |= 2;
+    if(g_display_task)g_display_task->flags |= 2;
     input_battle_reset();
+    g_stage=g_prepared_stage; // 462da2 (Record) / 462df5 (Playback).
     g_ready = false;
-    g_speed_task->flags |= 2; // 462d20: join the pausable gameplay tasks.
+    g_input_cursor=g_fps_cursor=0;g_finished=false;
+    g_display_offset=g_stages[g_stage].fps_offset;
     auto& header = g_stages[g_stage].header;
     if (g_mode == ReplayMode::Record) {
         capture_cards(header.initial_cards, header.initial_values, header.initial_selected);
@@ -483,7 +560,7 @@ uint32_t replay_spell_time(int32_t index, uint32_t value) {
     return g_mode == ReplayMode::Playback ? stored : value;
 }
 
-uint32_t replay_compare_frame() { return g_frame; }
+uint32_t replay_compare_frame() { return g_owner_present?g_frame:0; }
 
 void replay_reset_slow_rate() {
     // 44313a: every stage load, including retained-replay stage transfers.

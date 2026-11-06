@@ -22,6 +22,9 @@ namespace stage {
 void effect_manager_load(); // 42ac70: bullet/effect resources, then +203c=1.
 void effect_manager_wait(); // 443180 waits for that readiness before completing load.
 void bullet_manager_start(); // 443e60/4443c0 enable A1d/B26 after main/HUD creation.
+void bullet_manager_stop(); // 4435c2..4435da retain the pool but disable A1d/B26.
+void retain_enemy_manager(); // 42ab40: reset instances but retain manager/ECL on flags&9.
+void prepare_retained_enemy_manager(); // 442fde: reset its wave clock for the new session.
 
 void laser_cancel_animation(float x,float y,float z,int type,int color,bool rectangle);
 
@@ -29,7 +32,7 @@ struct Enemy;
 
 // 4297a0 / 430710: MSG construction and ECL retain separate cleanup calls.
 void clear_all_enemy_bullets();
-void create_enemy_bullet_manager();
+bool create_enemy_bullet_manager();
 void destroy_enemy_bullet_manager();
 // 423980: reset the 2000 ordinary-bullet slots before Player/replay stage entry.
 void reset_enemy_bullets();
