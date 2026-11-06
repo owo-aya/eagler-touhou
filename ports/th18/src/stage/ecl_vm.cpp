@@ -995,6 +995,9 @@ void cancel_bullet_point(float x,float y,int kind) {
 }
 void laser_cancel_effect(float x,float y,int kind,int type,int color,bool rectangle) {
     cancel_bullet_point(x,y,kind);
+    laser_cancel_animation(x,y,type,color,rectangle);
+}
+void laser_cancel_animation(float x,float y,int type,int color,bool rectangle) {
     int script=-1;
     if(type<0x12 || type==0x22 || type==0x26)script=209+color*2;
     else if(type>=18 && type<(rectangle?31:32))script=257+color*2;

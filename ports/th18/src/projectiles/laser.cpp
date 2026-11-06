@@ -1,6 +1,7 @@
 #include "projectiles/laser.h"
 
 #include <algorithm>
+#include "stage/ecl_vm.h"
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -141,30 +142,69 @@ void line_extras(Laser& l) {
     }while(completed);
 }
 
+// 452c90 as used by the four axis cancellation callbacks, always radius 8.
+void cancel_offset(float angle,float* destination) {
+    const float radius=8.0f;
+    __asm {
+        mov eax,destination
+        fld angle
+        fsincos
+        fmul radius
+        fstp dword ptr [eax]
+        fmul radius
+        fstp dword ptr [eax+4]
+    }
+}
+
 int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect) {
     if(respect && l.immune!=0)return 0;
     const bool line=l.kind==Type::Line;
     if(line?l.length<16:rectangle?l.length<16:l.length<=16)return 0;
     std::vector<bool> hit;
-    const float c=std::cos(l.angle),s=std::sin(l.angle),rc=std::cos(angle),rs=std::sin(angle);
+    const float old_x=l.x,old_y=l.y;
+    float offset[2];cancel_offset(l.angle,offset);
+    float px=old_x+offset[0],py=old_y+offset[1];
+    const float step_x=offset[0]+offset[0],step_y=offset[1]+offset[1];
+    float rect_x=0,rect_y=0,rect_step_x=0,rect_step_y=0;
+    if(rectangle) {
+        // 44aca0/44d0f0 transform the origin once, then advance a second axis
+        // in rectangle-local coordinates; they do not retransform world points.
+        const float negative_angle=-angle;
+        const float sine=float(std::sin(double(negative_angle)));
+        const float cosine=float(std::cos(double(negative_angle)));
+        const float dx=old_x-x,dy=old_y-y;
+        rect_x=cosine*dx-sine*dy;
+        rect_y=sine*dx+cosine*dy;
+        cancel_offset(wrap(l.angle-angle),offset);
+        rect_x=offset[0]+rect_x;rect_y=offset[1]+rect_y;
+        rect_step_x=offset[0]+offset[0];rect_step_y=offset[1]+offset[1];
+    }
     for(float step=8;rectangle?step+8<=l.length:line?step-8<16*std::floor(l.length/16):step+8<l.length;step+=16) {
-        const float px=l.x+c*step,py=l.y+s*step,dx=px-x,dy=py-y;
-        const bool inside=rectangle?std::fabs(rc*dx+rs*dy)<=a*0.5f && std::fabs(rc*dy-rs*dx)<=b*0.5f:dx*dx+dy*dy<=a*a;
+        const float dx=x-px,dy=y-py;
+        const bool inside=rectangle? -a*0.5f<=rect_x && rect_x<=a*0.5f && -b*0.5f<=rect_y && rect_y<=b*0.5f:dx*dx+dy*dy<=a*a;
         hit.push_back(inside);
-        if(inside)stage::laser_cancel_effect(px,py,kind,l.type,l.color,rectangle);
+        if(inside) {
+            if(!line && !rectangle) {
+                // 44e050 requests the reward before testing the animation bounds.
+                stage::cancel_bullet_point(px,py,kind);
+                if(px>-224 && px<224 && py>-32 && py<480)
+                    stage::laser_cancel_animation(px,py,l.type,l.color,false);
+            } else stage::laser_cancel_effect(px,py,kind,l.type,l.color,rectangle);
+        }
+        px+=step_x;py+=step_y;
+        if(rectangle){rect_x+=rect_step_x;rect_y+=rect_step_y;}
     }
     const int count=int(std::count(hit.begin(),hit.end(),true));if(count==0)return 0;
     size_t first=0;while(first<hit.size() && hit[first])++first;
     if(line && first!=0) {
         if(first==hit.size()){l.flags=(l.flags&~4u)|2;return count;}
-        l.x+=c*float(first*16);l.y+=s*float(first*16);l.length-=float(first*16);
+        l.x=step_x*float(first)+old_x;l.y=step_y*float(first)+old_y;l.length-=float(first*16);
         if(l.length<=24){l.flags=(l.flags&~4u)|2;return count;}
         l.line.max_length=l.length;l.traveled=float(first*16);
     }
     if(!line)first=0;
     size_t run=first;while(run<hit.size() && !hit[run])++run;
     if(!line || run<hit.size()) {
-        const float old_x=l.x-c*float(first*16),old_y=l.y-s*float(first*16);
         const float retained=float((run-first)*16);
         if(line) {
             l.line.max_length-=l.length-retained;
@@ -177,7 +217,7 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
             if(line && (i-begin)*16<=24)continue;
             LineArgs part{};
             if(line)part=l.line;
-            part.pos[0]=old_x+c*float(begin*16);part.pos[1]=old_y+s*float(begin*16);part.pos[2]=l.z;
+            part.pos[0]=float(begin)*step_x+old_x;part.pos[1]=old_y+step_y*float(begin);part.pos[2]=l.z;
             part.max_length=part.start_length=float((i-begin)*16);
             if(!line) {
                 part.angle=l.angle;part.end_travel=l.infinite.max_length-float(begin*16);part.width=l.width;part.speed=8;part.type=l.type;part.color=l.color;
