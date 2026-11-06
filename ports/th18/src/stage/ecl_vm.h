@@ -20,6 +20,7 @@
 namespace stage {
 
 void effect_manager_load(); // 42ac70: bullet/effect resources, then +203c=1.
+bool effect_manager_ready(); // EffectManager +203c, read without waiting.
 void effect_manager_wait(); // 443180 waits for that readiness before completing load.
 void bullet_manager_start(); // 443e60/4443c0 enable A1d/B26 after main/HUD creation.
 void bullet_manager_stop(); // 4435c2..4435da retain the pool but disable A1d/B26.

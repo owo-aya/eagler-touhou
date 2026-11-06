@@ -662,6 +662,10 @@ void effect_manager_load() {
     g_effect_resources_ready = 1;
 }
 
+bool effect_manager_ready() {
+    return g_effect_resources_ready != 0;
+}
+
 void effect_manager_wait() {
     while (g_effect_resources_ready == 0) Sleep(1);
 }

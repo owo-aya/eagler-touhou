@@ -1107,20 +1107,21 @@ void update_stage_practice(TitleMenu* menu)
         if (movement & ACTION_DOWN) menu->practice_selection = (menu->practice_selection + 1) % 6;
         if (menu->practice_selection != previous) sound_play_se(10);
         if (input.pressed & (ACTION_BOMB | ACTION_MENU_CANCEL)) {
-            g_practice_selection = menu->practice_selection;
-            sound_play_se(9);
             set_substate(menu, 4);
+            sound_play_se(9);
+            g_practice_selection = menu->practice_selection;
         } else if (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) {
-            const uint8_t* record = score_data().character[menu->player_selection] + 0x12ef0 +
-                (menu->rank_selection * 9 + menu->practice_selection + 1) * 8;
+            const uint8_t* record = score_data().character[g_status.player + g_status.shot] + 0x12ef0 +
+                (g_status.difficulty * 9 + menu->practice_selection + 1) * 8;
             // 467320 tests the reached-stage byte, distinct from the clear byte.
             if (record[5] == 0) {
                 sound_play_se(16);
                 break;
             }
-            g_practice_selection = menu->practice_selection;
+            set_substate(menu, 3);
             sound_play_se(7);
             sound_play_se(50);
+            g_practice_selection = menu->practice_selection;
             app_context()->practice_lives = 0;
             uint8_t keys[256];
             GetKeyboardState(keys);
@@ -1131,13 +1132,19 @@ void update_stage_practice(TitleMenu* menu)
                 }
             }
             bgm_fade(0.05f);
-            set_substate(menu, 3);
         }
         break;
     }
     case 3:
+        if (!stage::effect_manager_ready()) {
+            menu->timer = 0;
+            break;
+        }
         if (menu->timer == 10) app_begin_stage_loading();
         if (menu->timer > 39) {
+            // The separate Practice field retains 402940's saved stage selector.
+            menu->state = 2;
+            set_substate(menu, 0); // 467672: leave stage selection before requesting play.
             AppContext* app = app_context();
             app->selected_player = menu->player_selection;
             app->difficulty = menu->rank_selection;
@@ -1151,13 +1158,22 @@ void update_stage_practice(TitleMenu* menu)
             replay_close();
             session().mode = GameMode::Practice;
             app->next_state = 7;
+            menu->return_reason = 4; // 4676ac.
+            g_practice_selection = menu->practice_selection; // 4676be repeats the early write.
+            if (menu->cards != nullptr) {
+                card_select_destroy(menu->cards); // 4676c8: before this frame's common tail.
+                menu->cards = nullptr;
+            }
         }
         break;
     case 4:
         if (menu->timer > 5) {
             anm_set_label(menu->practice_heading, 1);
-            card_select_destroy(menu->cards);
-            menu->cards = nullptr;
+            menu->practice_heading = nullptr; // 4676f6 releases the handle; ANM runs its exit.
+            if (menu->cards != nullptr) {
+                card_select_destroy(menu->cards);
+                menu->cards = nullptr;
+            }
             // 46770e changes state before 402990 restores the saved player selector.
             // player_selection stays separate from practice_selection in this port.
             menu->state = 6;
