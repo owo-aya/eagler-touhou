@@ -560,6 +560,7 @@ void create_laser(int32_t type,const void* args) {
     l->outside=30;l->delay=3;
     if(l->kind==Type::Line) {
         l->line=*static_cast<const LineArgs*>(args);auto& a=l->line;l->type=a.type;l->color=a.color;l->cursor=a.cursor;
+        compare_laser_birth(l,&a);
         l->angle=a.angle;l->speed=a.speed;l->length=a.start_length;l->width=a.width;
         l->x=a.pos[0]+std::cos(l->angle)*a.offset;l->y=a.pos[1]+std::sin(l->angle)*a.offset;l->z=a.pos[2];
         l->vx=std::cos(l->angle)*l->speed;l->vy=std::sin(l->angle)*l->speed;
@@ -597,6 +598,16 @@ void create_laser(int32_t type,const void* args) {
         if(a.se>=0)sound_play_se_at(a.se,0);
     } else if(l->kind==Type::Curve) {
         l->curve=*static_cast<const CurveArgs*>(args);init_curve(*l);
+    }
+}
+void compare_lines() {
+    for(Object* n=manager->head;n;n=n->next) {
+        const auto& l=*static_cast<const Laser*>(n);
+        if(l.kind!=Type::Line)continue;
+        // Line has no Infinite state clock. Its private elapsed clock (+48)
+        // advances with the manager's +20 clock on every surviving update.
+        const float timers[]={l.outside,l.delay,l.immune,0,l.graze_time,l.wave_frac};
+        compare_laser_line(n,&l.line,l.cursor,l.effects,timers);
     }
 }
 Object* find(int32_t id){for(auto* n=manager->head;n;n=n->next)if(n->label==id)return n;return nullptr;}

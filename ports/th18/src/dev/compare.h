@@ -25,3 +25,8 @@ void compare_cancel_point(uint32_t caller, float x, float y, int32_t kind);
 bool compare_cancel_boundary(uint32_t boundary);
 void compare_cancel_line(uint32_t boundary, int32_t label, uint32_t flags, int32_t state,
                          const float* motion, float max_length, float immune);
+namespace laser { struct Object; struct LineArgs; }
+bool compare_laser_window();
+void compare_laser_birth(const laser::Object*, const laser::LineArgs*);
+void compare_laser_line(const laser::Object*, const laser::LineArgs*,
+                        int32_t cursor, uint32_t effects, const float* timers);

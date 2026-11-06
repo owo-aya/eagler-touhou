@@ -112,6 +112,7 @@ void create_curve_laser(void* self);
 // 激光创建分发：0x00449e00（按类型调 0x00448920 等构造）。ECL 702/703/711/713 走这里。
 void create_laser(int32_t type,const void* args);
 Object* find(int32_t id);
+void compare_lines();
 int sprite_for_vm(const AnmVm* vm,int script_sprite);
 void set_origin(int32_t id,float x,float y);
 void set_position_step(int32_t id,float x,float y);

@@ -100,6 +100,40 @@ struct CompareCancel {
     CompareCancelPoint points[1024];
     CompareCancelLine lines[64];
 };
+// st03bs BossCard3_at: begins before phase120's ET-to-Line source bullets.
+inline constexpr uint32_t kCompareLaserFirstFrame = 13300;
+inline constexpr uint32_t kCompareLaserLastFrame = 13482;
+inline constexpr const char* kCompareLaserParameterNames[] = {
+    "origin.x", "origin.y", "origin.z", "angle", "max_length", "start_length", "end_travel",
+    "width", "speed", "type", "color", "offset", "cursor", "flags", "se", "transform_se"
+};
+struct CompareLaserParameters {
+    uint32_t fields[16];
+    uint32_t extra_count, extra_index[24], extra_type[24], extra_async[24];
+    uint32_t extra_i0[24], extra_i1[24]; // Actual wait/jump operands in this program only.
+};
+struct CompareLaserBirth {
+    uint32_t tick;
+    CompareLaserParameters parameters;
+};
+inline constexpr const char* kCompareLaserLineNames[] = {
+    "label", "flags", "state", "wave.previous", "wave.current", "wave.float_bits",
+    "x", "y", "z", "vx", "vy", "vz", "angle", "length", "width", "speed", "traveled",
+    "ET.cursor", "ET.effects", "outside", "delay", "immune", "stateTime", "graze", "elapsed"
+};
+struct CompareLaserLine {
+    uint32_t label, flags, state;
+    uint32_t wave_previous, wave_current, wave_fraction;
+    uint32_t motion[10], traveled, cursor, effects;
+    uint32_t timers[6]; // outside, delay, immune (int -> float), stateTime(0), graze, elapsed.
+    uint32_t birth_present;
+    CompareLaserBirth birth;
+    CompareLaserParameters parameters;
+};
+struct CompareLaser {
+    uint32_t active, count;
+    CompareLaserLine lines[64];
+};
 inline constexpr const char* kCompareShotNames[] = {
     "slot", "flags", "x_bits", "y_bits", "z_bits", "angle_bits", "width_bits", "height_bits",
     "life_previous", "life", "life_float_bits", "damage", "damage_accum", "damage_max",
@@ -114,6 +148,7 @@ struct Snapshot {
     CompareVisualRng visual_rng; // One known first-difference window; p only.
     CompareBoss boss;
     CompareCancel cancel; // Only stage3 tick33921 -> 33922; p observation.
+    CompareLaser laser; // Current frame only; previous snapshot retains the preceding frame.
     uint32_t breakwave_count;
     CompareBreakwave breakwaves[1024];
     CompareCard cards[256];

@@ -5,11 +5,13 @@
 #include <cstring>
 #include <vector>
 #include <algorithm>
+#include <map>
 #include "core/app.h"
 #include "core/input.h"
 #include "core/rng.h"
 #include "player/player.h"
 #include "player/bomb.h"
+#include "projectiles/laser.h"
 #include "gameplay/spell.h"
 #include "cards/card_manager.h"
 #include "stage/session.h"
@@ -30,6 +32,10 @@ CompareVisualRng visual_rng;
 CompareCancel cancel_trace;
 bool cancel_trace_active;
 bool cancel_trace_bomb;
+bool laser_active;
+CompareLaser* laser_frame;
+struct LaserBirth { CompareLaserBirth value; uint32_t seen; };
+std::map<uintptr_t, LaserBirth> laser_births;
 bool visual_rng_active;
 uint32_t visual_rng_phase, visual_rng_float_caller;
 void visual_rng_boundary(int index) {
@@ -44,6 +50,20 @@ uint32_t float_bits(float value) {
     std::memcpy(&bits, &value, 4);
     return bits;
 }
+void laser_parameters(CompareLaserParameters& out, const laser::LineArgs& a) {
+    for (int i = 0; i < 3; ++i) out.fields[i] = float_bits(a.pos[i]);
+    out.fields[3] = float_bits(a.angle); out.fields[4] = float_bits(a.max_length);
+    out.fields[5] = float_bits(a.start_length); out.fields[6] = float_bits(a.end_travel);
+    out.fields[7] = float_bits(a.width); out.fields[8] = float_bits(a.speed);
+    out.fields[9] = a.type; out.fields[10] = a.color; out.fields[11] = float_bits(a.offset);
+    out.fields[12] = a.cursor; out.fields[13] = a.flags; out.fields[14] = a.se; out.fields[15] = a.transform_se;
+    for (uint32_t i = uint32_t(a.cursor); i < 24 && a.extras[i].type; ++i) {
+        const uint32_t n = out.extra_count++;
+        out.extra_index[n] = i; out.extra_type[n] = a.extras[i].type; out.extra_async[n] = a.extras[i].async;
+        if (a.extras[i].type == 0x10000 || a.extras[i].type == 0x80000000) out.extra_i0[n] = a.extras[i].i[0];
+        if (a.extras[i].type == 0x10000) out.extra_i1[n] = a.extras[i].i[1];
+    }
+}
 void publish(ComparePhase phase) {
     if (quitting) return;
     bool initialized;
@@ -55,6 +75,16 @@ void publish(ComparePhase phase) {
     if (homing.tick == out.tick) out.homing = homing;
     if (visual_rng.tick == out.tick) out.visual_rng = visual_rng;
     if (cancel_trace.tick == out.tick) out.cancel = cancel_trace;
+    if (phase == FrameEnd && g_status.current_stage == 3 &&
+        replay_compare_frame() >= kCompareLaserFirstFrame && replay_compare_frame() <= kCompareLaserLastFrame) {
+        out.laser.active = 1;
+        laser_frame = &out.laser;
+        laser::compare_lines();
+        laser_frame = nullptr;
+        for (auto it = laser_births.begin(); it != laser_births.end();) {
+            if (it->second.seen != out.tick) it = laser_births.erase(it); else ++it;
+        }
+    }
     auto* f = out.fields;
     const auto& app = *app_context();
     f[FieldState] = app.state;
@@ -247,6 +277,9 @@ void compare_end_frame() {
         publish(MenuReady);
     } else {
         ++tick;
+        if (g_status.current_stage == 3 && replay_compare_frame() == kCompareLaserFirstFrame - 1) {
+            laser_births.clear(); laser_active = true;
+        }
         if (tick == 33921 && g_status.current_stage == 3 && replay_compare_frame() == 13481) {
             cancel_trace = {};
             cancel_trace.tick = 33922;
@@ -264,6 +297,7 @@ void compare_end_frame() {
             visual_rng_active = false;
         }
         publish(FrameEnd);
+        if (g_status.current_stage == 3 && replay_compare_frame() == kCompareLaserLastFrame) laser_active = false;
     }
 }
 void compare_checkpoint(uint32_t phase) {
@@ -334,4 +368,25 @@ void compare_cancel_line(uint32_t boundary, int32_t label, uint32_t flags, int32
     line.boundary = boundary; line.label = label; line.flags = flags; line.state = state;
     std::memcpy(line.motion, motion, sizeof(line.motion));
     line.max_length = float_bits(max_length); line.immune = float_bits(immune);
+}
+bool compare_laser_window() { return laser_active; }
+void compare_laser_birth(const laser::Object* object, const laser::LineArgs* args) {
+    if (!laser_active) return;
+    auto& birth = laser_births[reinterpret_cast<uintptr_t>(object)];
+    birth = {}; birth.value.tick = tick + 1;
+    laser_parameters(birth.value.parameters, *args);
+}
+void compare_laser_line(const laser::Object* object, const laser::LineArgs* args,
+                        int32_t cursor, uint32_t effects, const float* timers) {
+    auto& line = laser_frame->lines[laser_frame->count++];
+    line.label = object->label; line.flags = object->flags; line.state = object->state;
+    line.wave_previous = object->wave0; line.wave_current = object->wave1;
+    line.wave_fraction = float_bits(object->wave_frac);
+    std::memcpy(line.motion, &object->x, sizeof(line.motion));
+    line.traveled = float_bits(object->traveled); line.cursor = cursor; line.effects = effects;
+    std::memcpy(line.timers, timers, sizeof(line.timers));
+    laser_parameters(line.parameters, *args);
+    if (auto it = laser_births.find(reinterpret_cast<uintptr_t>(object)); it != laser_births.end()) {
+        line.birth_present = 1; line.birth = it->second.value; it->second.seen = tick;
+    }
 }

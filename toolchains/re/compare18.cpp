@@ -61,6 +61,10 @@ bool cancel_armed, cancel_active;
 uint32_t cancel_source = 1;
 constexpr uint32_t cancel_sites[] = {0x4290e0, 0x4212ec, 0x421333, 0x449010, 0x44907d};
 void cancel_lines(uint32_t boundary);
+struct NativeLaserBirth { CompareLaserBirth value; uint32_t seen; };
+std::map<uint32_t, NativeLaserBirth> native_laser_births;
+bool laser_birth_armed, laser_birth_active;
+constexpr uint32_t laser_birth_site = 0x4490d0;
 FILE* recording;
 volatile LONG interrupted;
 
@@ -70,6 +74,41 @@ void read(uint32_t address, void* data, size_t size) {
         throw std::runtime_error("ReadProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
 }
 uint32_t word(uint32_t address) { uint32_t result; read(address, &result, 4); return result; }
+void laser_parameters(CompareLaserParameters& out, uint32_t args) {
+    read(args, out.fields, 14 * sizeof(uint32_t));
+    out.fields[14] = word(args + 0x458); out.fields[15] = word(args + 0x45c);
+    for (uint32_t i = out.fields[12]; i < 24; ++i) {
+        const uint32_t extra = args + 0x38 + i * 0x2c, type = word(extra + 0x20);
+        if (!type) break;
+        const uint32_t n = out.extra_count++;
+        out.extra_index[n] = i; out.extra_type[n] = type; out.extra_async[n] = word(extra + 0x24);
+        if (type == 0x10000 || type == 0x80000000) out.extra_i0[n] = word(extra + 0x10);
+        if (type == 0x10000) out.extra_i1[n] = word(extra + 0x14);
+    }
+}
+void laser_lines(Snapshot& out) {
+    out.laser.active = 1;
+    const uint32_t manager = word(0x4cf3f4);
+    for (uint32_t object = word(manager + 0x14); object; object = word(object + 8)) {
+        if (word(object) != 0x4b687c) continue; // LaserLineInf only.
+        auto& line = out.laser.lines[out.laser.count++];
+        line.label = word(object + 0x80); line.flags = word(object + 0xc); line.state = word(object + 0x10);
+        read(object + 0x18, &line.wave_previous, 3 * sizeof(uint32_t));
+        read(object + 0x54, line.motion, sizeof(line.motion));
+        line.traveled = word(object + 0x7c); line.cursor = word(object + 0x744); line.effects = word(object + 0x748);
+        line.timers[0] = word(object + 0x75c); line.timers[1] = word(object + 0x770);
+        const float immune = float(int32_t(word(object + 0x77c)));
+        std::memcpy(&line.timers[2], &immune, sizeof(immune));
+        line.timers[3] = 0; line.timers[4] = word(object + 0x34); line.timers[5] = word(object + 0x48);
+        laser_parameters(line.parameters, object + 0x788);
+        if (auto it = native_laser_births.find(object); it != native_laser_births.end()) {
+            line.birth_present = 1; line.birth = it->second.value; it->second.seen = out.tick;
+        }
+    }
+    for (auto it = native_laser_births.begin(); it != native_laser_births.end();) {
+        if (it->second.seen != out.tick) it = native_laser_births.erase(it); else ++it;
+    }
+}
 void cancel_lines(uint32_t boundary) {
     auto& line = native_cancel.lines[native_cancel.line_count++];
     line.boundary = boundary; line.call = ++native_cancel.boundary_calls[boundary];
@@ -218,6 +257,8 @@ void capture(Snapshot& out, ComparePhase phase) {
     f[FieldSessionFlags] = session ? word(session + 0xb0) : 0;
     uint32_t replay = word(kReplayPointer);
     if (replay && session) f[FieldReplayFrame] = word(replay + 0x20c);
+    if (phase == FrameEnd && f[FieldStage] == 3 && f[FieldReplayFrame] >= kCompareLaserFirstFrame &&
+        f[FieldReplayFrame] <= kCompareLaserLastFrame) laser_lines(out);
     if (f[FieldStage] == 2 && f[FieldReplayFrame] >= 6853 && f[FieldReplayFrame] <= 7217) {
         out.boss.active = 1;
         auto* b = out.boss.fields;
@@ -396,7 +437,13 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     ComparePhase phase = hook->phase;
     const bool visual_site = std::find(std::begin(visual_rng_sites), std::end(visual_rng_sites), address) != std::end(visual_rng_sites);
     const bool cancel_site = std::find(std::begin(cancel_sites), std::end(cancel_sites), address) != std::end(cancel_sites);
-    if (cancel_site) {
+    if (address == laser_birth_site) {
+        if (laser_birth_active) {
+            auto& birth = native_laser_births[ctx.Ecx];
+            birth = {}; birth.value.tick = original.tick + 1;
+            laser_parameters(birth.value.parameters, word(ctx.Esp + 4));
+        }
+    } else if (cancel_site) {
         if (cancel_active) {
             if (address == 0x4290e0) {
                 auto& point = native_cancel.points[native_cancel.count++];
@@ -570,7 +617,7 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            original.hooks.reserve(22);
+            original.hooks.reserve(23);
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -662,12 +709,34 @@ bool next_candidate() {
     }
     return false;
 }
+void print_laser_parameters(const char* name, const CompareLaserParameters& parameters) {
+    std::printf("      %s:", name);
+    for (uint32_t i = 0; i < 16; ++i) std::printf(" %s=%08x", kCompareLaserParameterNames[i], parameters.fields[i]);
+    std::puts("");
+    for (uint32_t i = 0; i < parameters.extra_count; ++i)
+        std::printf("        ET[%u] type=%08x async=%u i0=%08x i1=%08x\n", parameters.extra_index[i],
+            parameters.extra_type[i], parameters.extra_async[i], parameters.extra_i0[i], parameters.extra_i1[i]);
+}
 void print_pair(const Snapshot& a, const Snapshot& b) {
     std::printf("tick=%u/%u phase=%s/%s\n", a.tick, b.tick,
         kComparePhaseNames[a.phase], kComparePhaseNames[b.phase]);
     for (size_t i = 0; i < kCompareFieldCount; ++i)
         std::printf("  %-25s %08x  %08x%s\n", kCompareFieldNames[i], a.fields[i], b.fields[i],
             a.fields[i] == b.fields[i] ? "" : " *");
+    for (const auto* snapshot : {&a, &b}) {
+        const auto& frame = snapshot->laser;
+        if (!frame.active) continue;
+        std::printf("  finite G11 Lines %s count=%u\n", snapshot == &a ? "original" : "candidate", frame.count);
+        for (uint32_t i = 0; i < frame.count; ++i) {
+            const auto& line = frame.lines[i];
+            std::printf("    label=%08x birth_present=%u birth_tick=%u\n", line.label, line.birth_present, line.birth.tick);
+            const auto* values = &line.label;
+            for (uint32_t j = 1; j < sizeof(kCompareLaserLineNames) / sizeof(*kCompareLaserLineNames); ++j)
+                std::printf("      %s=%08x\n", kCompareLaserLineNames[j], values[j]);
+            if (line.birth_present) print_laser_parameters("birth", line.birth.parameters);
+            print_laser_parameters("parameters", line.parameters);
+        }
+    }
     if (a.boss.active || b.boss.active) {
         std::printf("  finite Boss0xa9 active=%u/%u\n", a.boss.active, b.boss.active);
         for (size_t i = 0; i < kCompareBossFieldCount; ++i)
@@ -811,6 +880,29 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
             std::printf("    %-23s %08x  %08x%s\n", kCompareShotNames[j], av[j], bv[j], av[j] == bv[j] ? "" : " *");
     }
 }
+bool laser_parameter_difference(const CompareLaserParameters& a, const CompareLaserParameters& b,
+                                 std::string& field, uint32_t& x, uint32_t& y) {
+    for (uint32_t i = 0; i < 16; ++i) if (a.fields[i] != b.fields[i]) {
+        field = kCompareLaserParameterNames[i]; x = a.fields[i]; y = b.fields[i]; return true;
+    }
+    if (a.extra_count != b.extra_count) {
+        field = "ET.count"; x = a.extra_count; y = b.extra_count; return true;
+    }
+    for (uint32_t i = 0; i < a.extra_count; ++i) {
+        const uint32_t av[] = {a.extra_index[i], a.extra_type[i], a.extra_async[i], a.extra_i0[i], a.extra_i1[i]};
+        const uint32_t bv[] = {b.extra_index[i], b.extra_type[i], b.extra_async[i], b.extra_i0[i], b.extra_i1[i]};
+        const char* names[] = {"index", "type", "async", "i0", "i1"};
+        for (uint32_t j = 0; j < 5; ++j) if (av[j] != bv[j]) {
+            field = "ET[" + std::to_string(a.extra_index[i]) + "]." + names[j];
+            x = av[j]; y = bv[j]; return true;
+        }
+    }
+    return false;
+}
+const CompareLaserLine* laser_label(const CompareLaser& frame, uint32_t label) {
+    for (uint32_t i = 0; i < frame.count; ++i) if (frame.lines[i].label == label) return &frame.lines[i];
+    return nullptr;
+}
 bool compare(bool report = true) {
     const auto& a = current_original; const auto& b = current_candidate;
     const char* name = nullptr;
@@ -850,6 +942,35 @@ bool compare(bool report = true) {
         for (size_t i = 0; i < kCompareBossFieldCount; ++i) if (a.boss.fields[i] != b.boss.fields[i]) {
             card_name = "finite_boss0xa9." + std::string(kCompareBossNames[i]);
             name = card_name.c_str(); x = a.boss.fields[i]; y = b.boss.fields[i]; break;
+        }
+    }
+    if (!name && (a.laser.active || b.laser.active)) {
+        if (a.laser.active != b.laser.active) {
+            name = "finite_G11_Line.window"; x = a.laser.active; y = b.laser.active;
+        }
+        for (uint32_t i = 0; !name && i < a.laser.count; ++i) {
+            const auto& av = a.laser.lines[i]; const auto* bv = laser_label(b.laser, av.label);
+            const std::string prefix = "finite_G11_Line[" + std::to_string(av.label) + "].";
+            std::string field;
+            if (!bv) { field = "present"; x = 1; y = 0; }
+            else if (av.birth_present != bv->birth_present) {
+                field = "birth.present"; x = av.birth_present; y = bv->birth_present;
+            } else if (av.birth_present && av.birth.tick != bv->birth.tick) {
+                field = "birth.tick"; x = av.birth.tick; y = bv->birth.tick;
+            } else if (av.birth_present && laser_parameter_difference(av.birth.parameters, bv->birth.parameters, field, x, y)) {
+                field = "birth." + field;
+            }
+            if (bv && field.empty()) {
+                const auto* ap = &av.label; const auto* bp = &bv->label;
+                for (uint32_t j = 0; j < sizeof(kCompareLaserLineNames) / sizeof(*kCompareLaserLineNames); ++j)
+                    if (ap[j] != bp[j]) { field = kCompareLaserLineNames[j]; x = ap[j]; y = bp[j]; break; }
+                if (field.empty() && laser_parameter_difference(av.parameters, bv->parameters, field, x, y)) field = "parameters." + field;
+            }
+            if (!field.empty()) { card_name = prefix + field; name = card_name.c_str(); }
+        }
+        for (uint32_t i = 0; !name && i < b.laser.count; ++i) if (!laser_label(a.laser, b.laser.lines[i].label)) {
+            card_name = "finite_G11_Line[" + std::to_string(b.laser.lines[i].label) + "].present";
+            name = card_name.c_str(); x = 0; y = 1;
         }
     }
     if (!name) return true;
@@ -991,6 +1112,17 @@ int run() {
             previous_original = current_original; previous_candidate = current_candidate; have_previous = true;
         }
         original.bits = channel->input = bits;
+        if (!laser_birth_armed && current_original.phase == FrameEnd && current_original.fields[FieldStage] == 3 &&
+            current_original.fields[FieldReplayFrame] == kCompareLaserFirstFrame - 1) {
+            native_laser_births.clear();
+            add_hook(laser_birth_site);
+            laser_birth_armed = laser_birth_active = true;
+        }
+        if (laser_birth_active && current_original.phase == FrameEnd && current_original.fields[FieldStage] == 3 &&
+            current_original.fields[FieldReplayFrame] == kCompareLaserLastFrame) {
+            laser_birth_active = false;
+            for (auto& h : original.hooks) if (h.address == laser_birth_site) patch(h, false);
+        }
         if (!cancel_armed && current_original.phase == FrameEnd && current_original.tick == 33921 &&
             current_original.fields[FieldStage] == 3 && current_original.fields[FieldReplayFrame] == 13481) {
             native_cancel = {};
