@@ -944,19 +944,69 @@ void native_sprite_position(const AnmVm* vm,float* position) {
     const uint32_t mode=(vm->flags3>>22)&7;
     const float scale=(mode==1 || mode==3)?gfx_render_scale():
                       (mode==2 || mode==4)?gfx_render_scale()*0.5f:1;
-    for(int i=0;i<3;++i)position[i]*=scale;
+    if(mode>=1 && mode<=4)for(int i=0;i<3;++i)position[i]*=scale;
     if(vm->root && (vm->flags3&0x40000u)==0) {
         if(vm->flags3&0x2000000u) {
-            const float c=std::cos(vm->root->rot_z),s=std::sin(vm->root->rot_z);
+            const float c=float(std::cos(double(vm->root->rot_z)));
+            const float s=float(std::sin(double(vm->root->rot_z)));
             const float x=position[0],y=position[1];
             position[0]=x*c-y*s;position[1]=y*c+x*s;
         }
         float root[3];native_sprite_position(vm->root,root);
         for(int i=0;i<3;++i)position[i]+=root[i];
     } else if(vm->flags3&0x300000u) {
-        position[0]+=320*gfx_render_scale();
+        // 4734e0 stores integer internal dimensions before deriving origins.
+        const int32_t width=int32_t(640.0f*gfx_render_scale());
+        const int32_t height=int32_t(480.0f*gfx_render_scale());
+        position[0]+=float(width/2);
         position[1]+=(vm->flags3&0x300000u)==0x100000u?
-            (480*gfx_render_scale()-448)*0.5f:16*gfx_render_scale();
+            float((height-448)/2):float(int32_t(16.0f*gfx_render_scale()));
+    }
+}
+
+// 47e8f0/47ed50: finish the quad in native pixels, before camera composition.
+void native_planar_corners(AnmVm* vm,bool rotated,float corners[4][3]) {
+    static const uint32_t anchors[7][4]={
+        {0xbf000000,0x3f000000,0xbf000000,0x3f000000},
+        {0,0x3f800000,0,0x3f800000},{0xbf800000,0,0xbf800000,0},
+        {0xbf000000,0xbf000000,0x3f000000,0x3f000000},
+        {0,0,0x3f800000,0x3f800000},{0xbf800000,0xbf800000,0,0},
+        {0,1,3,6}
+    };
+    const unsigned ax=(vm->flags2>>22)&3,ay=(vm->flags2>>24)&3;
+    const unsigned mode=(vm->flags3>>22)&7;
+    const float size=mode==1?gfx_render_scale():mode==2?gfx_render_scale()*0.5f:1;
+    float xs=vm->scale_extra_x*vm->scale_x,ys=vm->scale_extra_y*vm->scale_y;
+    if(vm->parent && !(vm->flags3&0x40000u)) {
+        const auto* parent=static_cast<const AnmVm*>(vm->parent);
+        xs*=parent->scale_extra_x;xs*=parent->scale_x;
+        ys*=parent->scale_extra_y;ys*=parent->scale_y;
+    }
+    if(vm->sprite_callback==1) {const float scale=stage::bullet_scale_for_vm(vm);xs*=scale;ys*=scale;}
+    float c=1,s=0;
+    if(rotated) {
+        const float angle=total_rotation(vm)[2];
+        __asm {
+            fld angle
+            fsincos
+            fstp c
+            fstp s
+        }
+    }
+    float position[3];native_sprite_position(vm,position);
+    const float z=vm->extra_z+vm->pos_z+reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4)[2];
+    for(int i=0;i<4;++i) {
+        float x,y;std::memcpy(&x,&anchors[ax][i],4);std::memcpy(&y,&anchors[3+ay][i],4);
+        x=vm->sprite_w*x-vm->origin_x;y=vm->sprite_h*y-vm->origin_y;
+        if(mode==1 || mode==2){x*=size;y*=size;}
+        if(rotated) {
+            const float dx=xs*x,dy=ys*y;
+            corners[i][0]=(dx*c-dy*s)+position[0];
+            corners[i][1]=(dy*c+dx*s)+position[1];
+        } else {
+            corners[i][0]=x*xs+position[0];corners[i][1]=y*ys+position[1];
+        }
+        corners[i][2]=z;
     }
 }
 
@@ -1098,27 +1148,9 @@ void draw_screen_sprite(AnmVm* vm,uint32_t type) {
     const float scale=gfx_render_scale();
     const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
     if(type<=3) {
-        float position[3];native_sprite_position(vm,position);
-        const uint32_t mode=(vm->flags3>>22)&7;
-        float xs=vm->scale_x*vm->scale_extra_x,ys=vm->scale_y*vm->scale_extra_y;
-        if(vm->parent && (vm->flags3&0x40000u)==0) {
-            const auto* parent=static_cast<const AnmVm*>(vm->parent);
-            xs*=parent->scale_x*parent->scale_extra_x;ys*=parent->scale_y*parent->scale_extra_y;
-        }
-        if(vm->sprite_callback==1) {const float size=stage::bullet_scale_for_vm(vm);xs*=size;ys*=size;}
-        const float size=mode==2?scale*0.5f:mode==1?scale:1;
-        xs*=size;ys*=size;
-        const int ax=(vm->flags2>>22)&3,ay=(vm->flags2>>24)&3;
-        const float left=(ax==1?0:ax==2?-vm->sprite_w:-vm->sprite_w*0.5f)-vm->origin_x;
-        const float top=(ay==1?0:ay==2?-vm->sprite_h:-vm->sprite_h*0.5f)-vm->origin_y;
-        const float x[4]={left,left+vm->sprite_w,left,left+vm->sprite_w};
-        const float y[4]={top,top,top+vm->sprite_h,top+vm->sprite_h};
-        const float angle=(type==1 || type==3)?total_rotation(vm)[2]:0;
-        const float c=std::cos(angle),s=std::sin(angle);
+        float corners[4][3];native_planar_corners(vm,type==1 || type==3,corners);
         for(int i=0;i<4;++i) {
-            g_screen_sprite[i].x=x[i]*xs*c-y[i]*ys*s+position[0];
-            g_screen_sprite[i].y=x[i]*xs*s+y[i]*ys*c+position[1];
-            g_screen_sprite[i].z=vm->extra_z+vm->pos_z+offset[2];
+            g_screen_sprite[i].x=corners[i][0];g_screen_sprite[i].y=corners[i][1];g_screen_sprite[i].z=corners[i][2];
         }
     } else if(type==4 || type==6) {
         if(!billboard_sprite(vm,camera))return;
@@ -1671,60 +1703,11 @@ void anm_vm_scene_position(const AnmVm* vm, float position[3])
 
 void anm_vm_corners(AnmVm* vm, float corners[4][2])
 {
-    const uint32_t coordinate_mode = (vm->flags3 >> 22) & 7;
-    const float size_scale = coordinate_mode == 2 ? 0.5f :
-        coordinate_mode == 1 ? 1.0f : 1.0f / gfx_render_scale();
-    float position[3];
-    scene_position(vm, position);
-    const float center_x = position[0], center_y = position[1];
-    const int anchor_x = (vm->flags2 >> 22) & 3;
-    const int anchor_y = (vm->flags2 >> 24) & 3;
-    const float left = (anchor_x == 1 ? 0.0f : anchor_x == 2 ? -vm->sprite_w : -vm->sprite_w * 0.5f) - vm->origin_x;
-    const float right = left + vm->sprite_w;
-    const float top = (anchor_y == 1 ? 0.0f : anchor_y == 2 ? -vm->sprite_h : -vm->sprite_h * 0.5f) - vm->origin_y;
-    const float bottom = top + vm->sprite_h;
-    const float bases[4][2] = {{left, top}, {right, top}, {left, bottom}, {right, bottom}};
-
-    const uint32_t render_type = (vm->flags2 >> 26) & 0x1f;
-    const float angle = (render_type == 0 || render_type == 2 || render_type == 3)
-        ? vm->rot_z : total_rotation(vm)[2];
-    const float cz = std::cos(angle), sz = std::sin(angle);
-    const float cx = std::cos(vm->rot_a), sx = std::sin(vm->rot_a);
-    const float cy = std::cos(vm->rot_b), sy = std::sin(vm->rot_b);
-    float xx = cy * cz * vm->scale_x;
-    float xy = cy * sz * vm->scale_x;
-    float yx = (sx * sy * cz - cx * sz) * vm->scale_y;
-    float yy = (sx * sy * sz + cx * cz) * vm->scale_y;
-    // 481d20 differs from drawing: type 3 also requests unrotated corners.
-    if (render_type == 0 || render_type == 2 || render_type == 3) {
-        xx=vm->scale_x;xy=0;yx=0;yy=vm->scale_y;
-    } else if (render_type == 1) {
-        xx = cz * vm->scale_x;
-        xy = sz * vm->scale_x;
-        yx = -sz * vm->scale_y;
-        yy = cz * vm->scale_y;
-    }
-    if (render_type<=3) {
-        xx*=vm->scale_extra_x;xy*=vm->scale_extra_x;
-        yx*=vm->scale_extra_y;yy*=vm->scale_extra_y;
-    }
-
-    if (vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0) {
-        const AnmVm* parent = static_cast<const AnmVm*>(vm->parent);
-        xx *= parent->scale_x;
-        xy *= parent->scale_x;
-        yx *= parent->scale_y;
-        yy *= parent->scale_y;
-        if (render_type<=3) {
-            xx*=parent->scale_extra_x;xy*=parent->scale_extra_x;
-            yx*=parent->scale_extra_y;yy*=parent->scale_extra_y;
-        }
-    }
-
-    for (int i = 0; i < 4; ++i) {
-        corners[i][0] = center_x + (bases[i][0] * xx + bases[i][1] * yx) * size_scale;
-        corners[i][1] = center_y + (bases[i][0] * xy + bases[i][1] * yy) * size_scale;
-    }
+    // 481d20 leaves unsupported types untouched; type3 is unrotated here.
+    const uint32_t type=(vm->flags2>>26)&31;
+    if(type>3)return;
+    float native[4][3];native_planar_corners(vm,type==1,native);
+    for(int i=0;i<4;++i){corners[i][0]=native[i][0];corners[i][1]=native[i][1];}
 }
 
 // sub_4781e0：读 VM 脚本变量（id 映射见 anm.h 注释）。

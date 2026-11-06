@@ -14,6 +14,7 @@
 #include "core/game_session.h"
 #include "core/thread.h"
 #include "presentation/anm.h"
+#include "platform/gfx.h"
 #include "resources/dat.h"
 #include "cards/card_manager.h"
 #include "gameplay/spell.h"
@@ -783,10 +784,10 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
             a.half_width = std::fmax(0.0f, float(std::sqrt(double(dx*dx+dy*dy)))-24.0f);
             b.half_width = a.half_width+16.0f;
         } else {
-            int near=0;
+            int near_index=0;
             if (count==2 && (ax-points[1][0])*(ax-points[1][0])+(ay-points[1][1])*(ay-points[1][1]) <=
-                            (ax-points[0][0])*(ax-points[0][0])+(ay-points[0][1])*(ay-points[0][1])) near=1;
-            const float x=points[near][0]-a.motion.x, y=points[near][1]-a.motion.y;
+                            (ax-points[0][0])*(ax-points[0][0])+(ay-points[0][1])*(ay-points[0][1])) near_index=1;
+            const float x=points[near_index][0]-a.motion.x, y=points[near_index][1]-a.motion.y;
             const float angle=std::remainder(std::atan2(y,x)-a.motion.angle,6.28318530718f);
             a.half_width = std::fabs(angle)>=1.57079637f ? 8.0f : float(std::sqrt(double(x*x+y*y)))+8.0f;
             b.half_width = a.half_width;
@@ -1474,10 +1475,14 @@ void player_attack_update(Player* p) {
         bool keep = true;
         if (a->life >= 15.0f && instr->kind != 2) {
             keep = false;
+            // 45edb0 consumes the VM's old extra in the native playfield.
+            const int32_t width=int32_t(640.0f*gfx_render_scale());
+            const int32_t height=int32_t(480.0f*gfx_render_scale());
+            const float left=float((width-384)/2),top=float((height-448)/2);
             anm_vm_corners(a->anm_vm, corners);
             for (const auto& corner : corners) {
-                if (32.0f < corner[0] && corner[0] < 416.0f &&
-                    16.0f < corner[1] && corner[1] < 464.0f) {
+                if (left < corner[0] && corner[0] < left+384.0f &&
+                    top < corner[1] && corner[1] < top+448.0f) {
                     keep = true;
                     break;
                 }

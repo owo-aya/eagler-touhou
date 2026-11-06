@@ -284,7 +284,7 @@ void anm_end_batch();
 void anm_draw_vm(AnmVm* vm);
 // sub_47d910；loading406d00在此之后改独立alpha状态，再画effect194。
 void anm_apply_blend(AnmVm* vm);
-// sub_481d20：攻击精灵四角，按绘制变换换算到640×480画面坐标。
+// 481d20：原生坐标四角，尚未经过Scene裁剪/合成；type0/2/3不旋转、type1旋转。
 void anm_vm_corners(AnmVm* vm, float corners[4][2]);
 // sub_4065a0：脚本位置、调用者位置、附加偏移与根变换合成到640x480场景坐标。
 void anm_vm_scene_position(const AnmVm* vm, float position[3]);
