@@ -88,7 +88,7 @@ CardOption* create_option(AbilityCard* card, int y, int script) {
     option->vm->flags3 = (option->vm->flags3 & ~0x200000u) | 0x101000u;
     anm_vm_update(option->vm);
     option->vm->extra_x = 0.0f;
-    option->vm->extra_y = -1000.0f;
+    option->vm->extra_y = -999.0f; // 40a999: C479C000.
     option->vm->extra_z = 0.0f;
     card->unk_1c = static_cast<int32_t>(anm_queue_add(option->vm));
     anm_manage_vm(option->vm, &option->vm);

@@ -114,7 +114,7 @@ void player_options_rebuild(Player* p) {
         AnmVm* vm=anm_vm_alloc(player_anm(p));
         anm_vm_bind_script(vm,player_anm(p),script);
         vm->draw_layer=14;vm->flags3=(vm->flags3&~0x200000u)|0x101000u;
-        anm_vm_update(vm);vm->extra_x=0;vm->extra_y=-1000;
+        anm_vm_update(vm);vm->extra_x=0;vm->extra_y=-999; // 45d7fd/45daf0: C479C000.
         vm->node_flags=front?2u:0u; // 45d5e0: full-power overlays use 488400, base options use 488350.
         anm_queue_add(vm);return vm;
     };
