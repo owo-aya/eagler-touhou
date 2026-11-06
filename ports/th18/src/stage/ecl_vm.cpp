@@ -58,6 +58,7 @@ struct EnemyBullet {
     BulletExtra extras[24],effects[32];float timers[32],accel[32][3];
     uint32_t effect_flags;int cursor,jump_count,age;bool appearing,removed;
     float vx,vy;
+    float z,vz; // native Bullet+640/+64c; separate from the embedded ANM
     int cancel_state;bool frozen,grazed;
     int delay;
     float turn_speed,turn_angle;int turn_count,transform_se;
@@ -932,6 +933,7 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         g_enemy_bullets.push_front(EnemyBullet{origin_x+std::cos(angle)*radius,
             origin_y+std::sin(angle)*radius,speed,angle,def.radius,type,color,vm});
         EnemyBullet& b=g_enemy_bullets.front();
+        b.z=0.1f; // 425247 initializes native Bullet+640 before ET execution.
         b.cancel_script=bullet_cancel_script(type,color);
         b.transform_se=slot.type;
         b.render_bucket=bullet_render_buckets[type];
@@ -998,7 +1000,7 @@ static void bullet_cancel(EnemyBullet& b,int kind) {
         sound_play_se_at(71,b.x);
         cancel_bullet_point(b.x,b.y,kind);
     }
-    b.cancel_state=4;b.x+=b.vx*g_speed_scale*0.5f;b.y+=b.vy*g_speed_scale*0.5f;
+    b.cancel_state=4;b.x+=b.vx*g_speed_scale*0.5f;b.y+=b.vy*g_speed_scale*0.5f;b.z+=b.vz*g_speed_scale*0.5f;
     b.age=0;b.collision_time=0;
 }
 // 4297a0: unconditional full-field cancellation includes delayed bullets.
@@ -1294,7 +1296,7 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x20000: {
             b.effect_flags|=x.type;b.move_speed=b.speed;
             auto* q=reinterpret_cast<float*>(b.move_interp);auto* clock=reinterpret_cast<int32_t*>(q);
-            q[0]=b.x;q[1]=b.y;q[2]=0;
+            q[0]=b.x;q[1]=b.y;q[2]=b.z;
             q[3]=x.f[0]+((x.i[1]&0x100)?b.x:0);q[4]=x.f[1]+((x.i[1]&0x100)?b.y:0);q[5]=0;
             q[6]=q[7]=q[8]=q[9]=q[10]=q[11]=0;
             clock[15]=-1;clock[16]=0;q[17]=0;clock[18]=0;clock[19]=1;clock[20]=x.i[0];clock[21]=x.i[1]&0xff;
@@ -1331,14 +1333,14 @@ static void bullet_extra_start(EnemyBullet& b) {
             }
             const float speed=x.f[1]<=-999990?b.speed:x.f[1];
             if(x.i[0]==0) {
-                laser::LineArgs a{};a.pos[0]=b.x;a.pos[1]=b.y;a.angle=angle;a.speed=speed;
+                laser::LineArgs a{};a.pos[0]=b.x;a.pos[1]=b.y;a.pos[2]=b.z;a.angle=angle;a.speed=speed;
                 a.start_length=x.f[2];a.max_length=x.f[3];a.end_travel=next.f[0];a.width=next.f[1];a.offset=next.f[2];
                 a.type=x.i[1];a.color=x.i[2];a.cursor=next.i[2];a.flags=1;
                 a.se=next.i[0];a.transform_se=next.i[1];std::memcpy(a.extras,b.extras,sizeof(a.extras));
                 laser::create_laser(0,&a);
                 if(x.i[3]!=0)bullet_cancel(b,0);
             } else {
-                laser::InfiniteArgs a{};a.origin[0]=b.x;a.origin[1]=b.y;a.angle=angle;a.growth=speed;
+                laser::InfiniteArgs a{};a.origin[0]=b.x;a.origin[1]=b.y;a.origin[2]=b.z;a.angle=angle;a.growth=speed;
                 a.start_length=x.f[2];a.max_length=x.f[3];a.max_width=next.f[0];a.axis_offset=next.f[1];
                 a.delay=next.i[0];a.expand=next.i[1];a.hold=next.i[2];a.shrink=next.i[3];
                 a.type=x.i[1];a.color=x.i[2];a.flags=(uint32_t(x.i[3])&0xfdu)|2u;a.cursor=(x.i[3]>>8)&255;
@@ -1356,7 +1358,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             create_enemy(reinterpret_cast<const char*>(x.sub),args);
             break;
         }
-        case 2:b.appearing=true;b.x-=b.vx*4;b.y-=b.vy*4;anm_interrupt(b.vm,7+x.i[0]);break;
+        case 2:b.appearing=true;b.x-=b.vx*4;b.y-=b.vy*4;b.z-=b.vz*4;anm_interrupt(b.vm,7+x.i[0]);break;
         case 0x80:b.delay=x.i[0];break;
         case 0x8000:b.label=x.i[0];break;
         case 0x100:b.effect_flags|=0x100;b.timers[bit]=float(x.i[0]);break;
@@ -1487,6 +1489,7 @@ static void bullet_extra_update(EnemyBullet& b) {
                 const float angle=bullet_turn_angle((dx==0 && dy==0?1.57079637f:std::atan2(dy,dx))+x.f[1]);
                 b.vx+=(std::cos(angle)*x.f[0]-b.vx)*x.f[2];
                 b.vy+=(std::sin(angle)*x.f[0]-b.vy)*x.f[2];
+                b.vz=0; // 4285af
                 b.speed=std::sqrt(b.vx*b.vx+b.vy*b.vy);b.angle=bullet_turn_angle(std::atan2(b.vy,b.vx));
                 time+=g_speed_scale>0.99f && g_speed_scale<1.01f?1.0f:g_speed_scale;break;
             }
@@ -1529,12 +1532,13 @@ static void bullet_extra_update(EnemyBullet& b) {
             }
             case 0x20000: {
                 auto* q=reinterpret_cast<float*>(b.move_interp);
-                if(time>=x.i[0]){b.x=q[3];b.y=q[4];b.speed=b.move_speed;end=true;}
+                if(time>=x.i[0]){b.x=q[3];b.y=q[4];b.z=q[5];b.speed=b.move_speed;b.vz=0;end=true;}
                 else {
-                    if(time==0){q[0]=b.x;q[1]=b.y;}
+                    if(time==0){q[0]=b.x;q[1]=b.y;q[2]=b.z;}
                     float position[3];interp_eval3(b.move_interp,position);
-                    b.vx=position[0]-b.x;b.vy=position[1]-b.y;
+                    b.vx=position[0]-b.x;b.vy=position[1]-b.y;b.vz=position[2]-b.z;
                     if(std::fabs(b.vx)>0.0001f || std::fabs(b.vy)>0.0001f)b.angle=std::atan2(b.vy,b.vx);
+                    b.vz=0; // 4288ca
                     time+=g_speed_scale;
                 }
                 break;
@@ -1629,9 +1633,9 @@ static void bullets_update() {
         }
         if(!b.appearing && b.cancel_state==0)bullet_extra_update(b);
         if(b.removed){anm_vm_free(b.vm);g_enemy_bullets.erase(current);continue;}
-        if(b.cancel_state==3) {b.x+=b.vx*g_speed_scale*0.5f;b.y+=b.vy*g_speed_scale*0.5f;}
+        if(b.cancel_state==3) {b.x+=b.vx*g_speed_scale*0.5f;b.y+=b.vy*g_speed_scale*0.5f;b.z+=b.vz*g_speed_scale*0.5f;}
         else if(b.cancel_state==0 && (b.effect_flags&0x4000000)==0) {
-            b.x+=b.vx*g_speed_scale*(b.appearing?0.5f:1.0f);b.y+=b.vy*g_speed_scale*(b.appearing?0.5f:1.0f);
+            b.x+=b.vx*g_speed_scale*(b.appearing?0.5f:1.0f);b.y+=b.vy*g_speed_scale*(b.appearing?0.5f:1.0f);b.z+=b.vz*g_speed_scale*(b.appearing?0.5f:1.0f);
         }
         int collision=0;
         // State 2's age-8 query ignores bit 0x200; state 1 filters it after ET.
@@ -1642,7 +1646,7 @@ static void bullets_update() {
             b.appearing=false;bullet_extra_update(b);
             // 4245a9: entering state 1 reuses its post-ET movement/collision gate.
             if(!b.suspended) {
-                b.x+=b.vx*g_speed_scale;b.y+=b.vy*g_speed_scale;
+                b.x+=b.vx*g_speed_scale;b.y+=b.vy*g_speed_scale;b.z+=b.vz*g_speed_scale;
                 if(!b.removed)bullet_player_collision(b,false);
             }
         }
@@ -2342,23 +2346,34 @@ static int32_t enemy_exec(void* host) {
     case 702:case 703:case 711:case 713: {
         const int index=arg_int(e,0);const auto& slot=e.bullets[index];const auto* raw=reinterpret_cast<const uint8_t*>(&slot);
         const bool fixed=e.fire_target[index][2]>0.9f;
-        const float x=(fixed?e.fire_target[index][0]:e.x)+e.fire_offset[index][0],y=(fixed?e.fire_target[index][1]:e.y)+e.fire_offset[index][1];const float angle=std::remainder(slot.f014,6.283185307f);
+        float origin[3];
+        if(fixed) {
+            origin[0]=e.fire_offset[index][0]+e.fire_target[index][0];
+            origin[1]=e.fire_offset[index][1]+e.fire_target[index][1];
+            origin[2]=0;
+        } else {
+            // 435156/435310/4354fc/435668 copy all three 42d1e0 axes.
+            origin[0]=op==702?e.x+e.fire_offset[index][0]:e.fire_offset[index][0]+e.x;
+            origin[1]=op==711?e.fire_offset[index][1]+e.y:e.y+e.fire_offset[index][1];
+            origin[2]=op==711?e.fire_offset[index][2]+e.z:e.z+e.fire_offset[index][2];
+        }
+        const float angle=std::remainder(slot.f014,6.283185307f);
         const float width=*reinterpret_cast<const float*>(raw+0x448),offset=*reinterpret_cast<const float*>(raw+0x24);
         const auto flags=*reinterpret_cast<const uint32_t*>(raw+0x468);const int se=int(slot.const478),transform=slot.type;
         if(op==702) {
-            laser::LineArgs a{};a.pos[0]=x;a.pos[1]=y;a.angle=angle;
+            laser::LineArgs a{};std::memcpy(a.pos,origin,sizeof(origin));a.angle=angle;
             a.type=slot.f000;a.color=slot.f004;a.start_length=*reinterpret_cast<const float*>(raw+8);a.max_length=*reinterpret_cast<const float*>(raw+0xc);a.end_travel=*reinterpret_cast<const float*>(raw+0x10);
             a.width=width;a.speed=slot.f01c;a.offset=offset;a.flags=flags|1;a.se=se;a.transform_se=transform;std::memcpy(a.extras,raw+0x28,sizeof(a.extras));laser::create_laser(0,&a);
         } else if(op==703) {
-            laser::InfiniteArgs a{};a.origin[0]=x;a.origin[1]=y;a.angle=angle;a.max_length=*reinterpret_cast<const float*>(raw+0xc);a.start_length=*reinterpret_cast<const float*>(raw+8);
+            laser::InfiniteArgs a{};std::memcpy(a.origin,origin,sizeof(origin));a.angle=angle;a.max_length=*reinterpret_cast<const float*>(raw+0xc);a.start_length=*reinterpret_cast<const float*>(raw+8);
             a.max_width=width;a.growth=slot.f01c;a.delay=*reinterpret_cast<const int32_t*>(raw+0x458);a.expand=*reinterpret_cast<const int32_t*>(raw+0x45c);a.hold=*reinterpret_cast<const int32_t*>(raw+0x460);a.shrink=*reinterpret_cast<const int32_t*>(raw+0x464);
             a.type=slot.f000;a.color=slot.f004;a.axis_offset=offset;a.flags=flags|2;a.se=se;a.transform_se=transform;a.label=arg_int(e,1);
             std::memcpy(a.extras,raw+0x28,sizeof(a.extras));laser::create_laser(1,&a);
         } else if(op==711) {
-            laser::CurveArgs a{};a.pos[0]=x;a.pos[1]=y;a.angle=angle;a.width=width;a.speed=slot.f01c;a.style=slot.f000;a.color=slot.f004;
+            laser::CurveArgs a{};std::memcpy(a.pos,origin,sizeof(origin));a.angle=angle;a.width=width;a.speed=slot.f01c;a.style=slot.f000;a.color=slot.f004;
             a.node_count=*reinterpret_cast<const int32_t*>(raw+0x458);a.offset=offset;a.flags|=1;a.se=se;a.transform_se=transform;std::memcpy(a.extras,raw+0x28,sizeof(a.extras));laser::create_laser(2,&a);
         } else {
-            uint8_t args[0x468]{};*reinterpret_cast<float*>(args)=x;*reinterpret_cast<float*>(args+4)=y;*reinterpret_cast<float*>(args+0x18)=angle;
+            uint8_t args[0x468]{};std::memcpy(args,origin,sizeof(origin));*reinterpret_cast<float*>(args+0x18)=angle;
             *reinterpret_cast<float*>(args+0x20)=*reinterpret_cast<const float*>(raw+0x10);*reinterpret_cast<float*>(args+0x24)=width;
             *reinterpret_cast<int32_t*>(args+0x28)=slot.f004;*reinterpret_cast<float*>(args+0x2c)=offset;*reinterpret_cast<int32_t*>(args+0x30)=*reinterpret_cast<const int32_t*>(raw+0x458);*reinterpret_cast<int32_t*>(args+0x38)=arg_int(e,1);
             std::memcpy(args+0x3c,raw+0x28,0x420);laser::create_laser(3,args);
