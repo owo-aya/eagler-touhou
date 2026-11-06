@@ -101,7 +101,7 @@ CardOption* create_option(AbilityCard* card, int y, int script) {
     anm_manage_vm(option->vm, &option->vm);
     anm_unlock();
     card->unk_1c = static_cast<int32_t>(handle);
-    option->vm->extra_y = -1000.0f; // 40a999: lookup/publication follows unlock.
+    option->vm->extra_y = -999.0f; // 40a999: C479C000, after publication/unlock.
     return option;
 }
 

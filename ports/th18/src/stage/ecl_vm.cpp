@@ -1520,14 +1520,25 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x100:b.effect_flags|=0x100;b.timers[bit]=float(x.i[0]);break;
         case 0x200: {
             b.type=x.i[0];b.color=x.i[1]&0x7fff;const auto& def=kBulletTypes[b.type];b.radius=def.radius;b.render_bucket=bullet_render_buckets[b.type];
-            b.collision_height=def.radius;b.collision_flags|=0x10;
+            b.collision_height=def.radius;
+            // 426440 -> 41b430 clears the embedded VM, retaining only these
+            // fields. The port reset supplies defaults after the full clear.
+            auto* vm=b.vm;
+            const float extra_x=vm->extra_x,extra_y=vm->extra_y,extra_z=vm->extra_z;
+            const int draw_layer=vm->draw_layer;const uint32_t handle_mask=vm->handle_mask;
+            *vm={};anm_vm_reset(vm);
+            vm->extra_x=extra_x;vm->extra_y=extra_y;vm->extra_z=extra_z;
+            vm->draw_layer=draw_layer;vm->handle_mask=handle_mask;vm->node_self=vm;
+            vm->flags2=7;vm->flags3=0x10000;vm->color_alt=0;
+            vm->matrix_src[0]=vm->matrix_src[5]=vm->matrix_src[10]=vm->matrix_src[15]=1;
+            // 42644f..426473 installs the sprite callback before 477d60
+            // executes frame 0, so culling sees the mapped sprite this tick.
+            vm->callback_object=&b;vm->sprite_callback=1;
+            anm_vm_set_script(vm,g_bullet_anm,def.script);
+            b.collision_flags|=0x10;
+            vm->flags3=(vm->flags3&~0x200000u)|0x100000u;
             b.cancel_script=bullet_cancel_script(b.type,b.color);
-            // 425c60 ET200 reloads the template and restores the same
-            // coordinate mode as creation, before the next ANM update.
-            anm_vm_bind_script(b.vm,g_bullet_anm,def.script);
-            b.vm->callback_object=&b;b.vm->sprite_callback=1;
-            b.vm->flags3=(b.vm->flags3&~0x200000u)|0x100000u;
-            if(x.i[1]&0x8000)anm_set_label(b.vm,2);
+            if(x.i[1]&0x8000)anm_set_label(vm,2);
             break;
         }
         case 0x400:if(x.i[0]==1)b.cancel_script=-1;bullet_cancel(b,0);break;

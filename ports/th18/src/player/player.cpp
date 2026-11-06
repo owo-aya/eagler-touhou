@@ -113,7 +113,7 @@ void player_options_rebuild(Player* p) {
         anm_queue_add(vm);
         anm_manage_vm(vm, owner);
         anm_unlock();
-        vm->extra_y=-1000; // 45d7f1/45dae1: after queue publication and unlock.
+        vm->extra_y=-999; // 45d7fd/45daf0: C479C000, after publication/unlock.
         return vm;
     };
     // 0045d5e0 refreshes full-power visuals on every explicit call.
