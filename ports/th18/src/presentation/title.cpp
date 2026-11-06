@@ -1349,6 +1349,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             menu->rank_selection = app->difficulty;
             replay_close();
             session().mode = GameMode::Full;
+            if (g_status.difficulty == 4) menu->selection = 1;
             enter_main_menu(menu);
         } else if(app_context()->return_to_achievements) {
             app_context()->return_to_achievements=false;
@@ -1401,6 +1402,8 @@ ThreadStatus title_menu_logic_step(void* ctx)
             enter_spell_practice(menu, true);
             menu->music_timer = 0;
         } else {
+            // 464ed0 reason 1 restores the Extra row before the short intro.
+            if (!menu->first_entry && g_status.difficulty == 4) menu->selection = 1;
             enter_main_menu(menu);
             menu->music_timer = 0;
         }
@@ -1636,7 +1639,9 @@ TitleMenu* title_menu_create()
     card_manager_restore_deck(0);
     menu->scene = static_cast<TitleScene*>(app_context()->title_obj);
     menu->rank_selection = g_remembered_difficulty;
-    menu->first_entry = true;
+    // 464ed0 sets +5c4c bit2 only for startup reason 0 (App 1 -> 4).
+    // All game/demo returns recreate the menu with the short intro.
+    menu->first_entry = app_context()->prev_state == 1;
     menu->logic_thread = thread_create(title_menu_logic_step);
     menu->logic_thread->flags &= ~2u;
     thread_set_ctx(menu->logic_thread, menu);
