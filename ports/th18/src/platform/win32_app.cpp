@@ -327,7 +327,7 @@ int platform_run(HINSTANCE hinst) {
         const bool raster=!controlled && gfx_raster_wait();
         const bool interval_one=!controlled && gfx_present_interval_one() && skip==0;
         double now=seconds();
-        if(!controlled && !raster && !interval_one) {
+        if(!compare_unpaced() && !raster && !interval_one) {
             // 472dd0: move the deadline past now, execute one logic step.
             if(now<last_clock)deadline=now;
             last_clock=now;

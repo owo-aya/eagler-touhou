@@ -285,6 +285,9 @@ void compare_parse_command_line() {
     LocalFree(argv);
 }
 bool compare_enabled() { return enabled; }
+// Only the main-loop QPC entry reads this; it cannot run again until
+// publish(MenuReady) returns after seed synchronization and the final resume.
+bool compare_unpaced() { return enabled && started; }
 uint32_t compare_input() { return input; }
 bool compare_wait_frame() { return !quitting; }
 void compare_end_frame() {

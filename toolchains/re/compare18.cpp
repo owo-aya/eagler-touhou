@@ -680,10 +680,7 @@ bool next_original() {
             add_hook(kResourcePollEnd);
             add_hook(0x471c86);
             if (options.fast) {
-                disable_original_pacing_waits();
                 add_hook(kFastPresentParameters);
-                std::puts("FAST original pacing waits disabled; Present=IMMEDIATE; A/B and strict comparisons retained");
-                std::fflush(stdout);
             }
         } else if (e.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateThread.hThread;
@@ -1179,6 +1176,12 @@ int run() {
     SetEvent(resume);
     if (!next_candidate()) return process_result;
     channel->initialize = 0;
+    if (options.fast) {
+        // Both processes are still held at MenuReady after seed synchronization.
+        disable_original_pacing_waits();
+        std::puts("FAST original pacing waits disabled; Present=IMMEDIATE; A/B and strict comparisons retained");
+        std::fflush(stdout);
+    }
     capture(current_original, MenuReady);
     previous_original = current_original;
     previous_candidate = current_candidate;
