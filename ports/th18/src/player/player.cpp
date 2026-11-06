@@ -168,6 +168,14 @@ void player_options_rebuild(Player* p) {
         p->unk_476f8=power;
         player_reset(p); // 45dc2c: snap all 4+12 options after a tier rebuild.
     }
+    // 45dc31..45dce5 clears all twelve slots before each card's +18 callback.
+    // The old VM handles stay in the slots until 40a790 reuses them.
+    for(int i=0;i<12;++i) {
+        const int slot=0xa30+i*0xf0;
+        put_i32(p,slot,0);
+        put_i32(p,slot+0xdc,0);
+        put_i32(p,slot+0xd8,get_i32(p,slot+0xd8)&~2);
+    }
     // Native +0x18 card callbacks run even when the main power tier is unchanged.
     card_manager_options_reset();
 }
@@ -564,6 +572,12 @@ void player_destroy(Player* p, uint32_t load_flags) {
     for(int i=0;i<4;++i) {
         if(g_option_vm[i])anm_manage_vm(g_option_vm[i],nullptr);
         if(g_option_max_vm[i])anm_manage_vm(g_option_max_vm[i],nullptr);
+    }
+    // Card-option VM owner slots also lie inside Player; native handles do not
+    // write back when A0b/A22 later retires these VMs.
+    for(int i=0;i<12;++i)for(int j=0;j<2;++j) {
+        AnmVm* vm=*reinterpret_cast<AnmVm**>(reinterpret_cast<uint8_t*>(p)+0xae0+i*0xf0+j*4);
+        if(vm)anm_manage_vm(vm,nullptr);
     }
     if(g_focus_vm)anm_manage_vm(g_focus_vm,nullptr);
     // These queued attack VMs have owner pointers inside Player; detach before deleting it.

@@ -922,7 +922,6 @@ int32_t stage_session_load(StageSession* s) {
     }
     if(stage::g_hud_high_score<g_status.score)stage::g_hud_high_score=g_status.score;
     if(new_run) {
-        if(replay_mode()!=ReplayMode::Playback)card_manager_begin_run(app_context()->initial_cards,app_context()->initial_card_count);
         // 4424e0: Extra's default Magatama2 is added before the replay card
         // checkpoint, before playback replaces the title's equipped deck.
         if (stage_index == 7 && !card_manager_owned(Magatama2))
@@ -1052,7 +1051,13 @@ void stage_session_destroy(StageSession* s) {
     switch(app_context()->next_state) {
     case 0xa:
     case 0xb:
+        card_manager_reset_initial(); // 4433e2 -> 4080e0 preserves the initial instances.
         if(app_context()->start_stage==app_context()->current_stage)g_stage_load_flags|=1;
+        break;
+    case 2:
+    case 4:
+    case 0x10:
+        stage::hud_end_cards(); // 443381/4433db -> 408020 only retires presentation.
         break;
     case 0xc:
         g_stage_load_flags|=2;
@@ -1099,7 +1104,6 @@ void stage_session_destroy(StageSession* s) {
     }
     score_save();
     if(!carry) {
-        card_manager_end_run();
         // 443415..4434ad applies the same owner checks to a complete session
         // and one whose loading worker reached a real failure return.
         stage_background_destroy();

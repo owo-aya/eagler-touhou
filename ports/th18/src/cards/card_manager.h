@@ -66,14 +66,14 @@ void card_manager_refresh(CardManager* manager, int32_t mode); // FUN_00408d00 @
 // 由 id 取卡表行（NULL 行兜底），等价 FUN_00407d70。
 const CardInfo* card_info_by_id(int32_t id); // FUN_00407d70 @ 0x407d70
 
-// 一局的装备与回调。初始卡在自机/SHT 创建后安装，销毁在自机之前。
-void card_manager_begin_run(const int32_t* ids, int count, uint32_t flags = CardAdd_NoImmediate);
+// Record首次加载保留菜单卡实例；StageStart的407f10仅摘除并释放NULL空槽。
+void card_manager_remove_null_cards();
 // 回放首次加载保留菜单卡组，由462d20在卡组观察点之后替换。
 void card_manager_begin_playback();
 int32_t card_manager_acquire(CardId id, uint32_t flags);
 void card_manager_clear_cards(); // 原407da0(0)：保留本局取得记录
 void card_manager_restore_deck(int bank); // 原407da0(1)：重建成绩文件中选中组的装备。
-void card_manager_end_run();
+void card_manager_reset_initial(); // 4080e0：删非初始卡，保留卡调slot19，重计并重选主动卡。
 void card_manager_on_player_move();
 void card_manager_handle_input(); // Player state1，Bomb之后、移动/射击之前
 void card_manager_on_shoot(int timer_a, int timer_b);

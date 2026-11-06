@@ -6,6 +6,8 @@ void hud_create(int difficulty, int player);
 void hud_start_cards(); // 407f10：本关开始、卡效果更新前创建卡HUD
 void hud_refresh_cards(bool animate);
 void hud_clear_cards();
+void hud_end_cards(); // 408020: retire card VMs without destroying the cards.
+void hud_forget_card_icons(); // 4080e0: clear icon handles after resource retirement.
 void hud_select_card();
 void hud_spell_start();
 void hud_spell_end();

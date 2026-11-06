@@ -391,5 +391,13 @@ void card_options_update(AbilityCard* card) {
 }
 
 void card_options_unload(AbilityCard* card) {
-    card_options_reset(card);
+    // Slot19 changes only the card flag, leaving Player's option slots intact.
+    if (has_options(card)) card->flags_50 &= ~2u;
+}
+
+void card_options_destroy(AbilityCard* card) {
+    // Option scalar destructors retire +1c without reading the old Player slots.
+    if (!has_options(card)) return;
+    anm_queue_remove(static_cast<uint32_t>(card->unk_1c));
+    card->unk_1c = 0;
 }

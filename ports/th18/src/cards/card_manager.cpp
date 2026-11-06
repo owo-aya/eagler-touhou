@@ -39,6 +39,27 @@ constexpr uint8_t kCardBytes[57] = {
 };
 constexpr int kActiveLimit[13] = {999,2400,3600,2700,1800,1200,18000,7200,600,1500,0,1200,5400};
 
+void unlink_instance(AbilityCard* card) {
+    if (card->node_prev)
+        card->node_prev->node_next = card->node_next;
+    if (card->node_next)
+        card->node_next->node_prev = card->node_prev;
+    if (g_cards.list.first == card)
+        g_cards.list.first = card->node_next;
+    if (g_cards.list.last == card)
+        g_cards.list.last = card->node_prev;
+    card->node_prev = card->node_next = nullptr;
+}
+
+void destroy_instance(AbilityCard* card) {
+    // Scalar deleting destructor: subtype cleanup, then the base unlink/free.
+    card_options_destroy(card);
+    card_passive_destroy(card);
+    card_active_destroy(card);
+    unlink_instance(card);
+    std::free(card);
+}
+
 AbilityCard* install_instance(CardId id, uint32_t flags) {
     AbilityCard* card = static_cast<AbilityCard*>(std::calloc(1, kCardBytes[id]));
     card->id = id;
@@ -119,19 +140,6 @@ void start_run_tasks() {
     g_cards.thread_b = render_task;
 }
 
-void reset_run_fields() {
-    void* render_task = g_cards.thread_b;
-    const int32_t abcard = g_cards.anm_abcard, abmenu = g_cards.anm_abmenu;
-    std::memset(&g_cards, 0, sizeof(g_cards));
-    g_cards.flags_0 = 2;
-    g_cards.thread_a = g_task;
-    g_cards.thread_b = render_task;
-    g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
-    g_cards.anm_abcard = abcard;
-    g_cards.anm_abmenu = abmenu;
-    g_cards.resources_ready = 1;
-    g_cards.lily_multiplier = 1.0f;
-}
 } // namespace
 
 CardManager* card_manager_create() {
@@ -145,22 +153,21 @@ CardManager* card_manager_create() {
     return &g_cards;
 }
 
-void card_manager_begin_run(const int32_t* ids, int count, uint32_t flags) {
-    card_manager_clear_cards(); // Release the title's equipped instances before the run setup.
-    reset_run_fields();
-    g_instance_count = 0;
-    g_count = 0;
-    g_ability = anm_get(0x1e, "ability.anm");
-    g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
-    for (int i = 0; i < count; ++i) {
-        const CardId id = static_cast<CardId>(ids[i]);
-        // 0x407f10从人物选择进入游戏时先移除NULL空槽。
-        if (id == Null)
+void card_manager_remove_null_cards() {
+    // 407f10 invokes Null's deleting destructor (411410), without slot19.
+    for (int i = 0; i < g_instance_count;) {
+        AbilityCard* card = g_instances[i];
+        if (card->id != Null) {
+            ++i;
             continue;
-        card_manager_acquire(id, flags);
+        }
+        destroy_instance(card);
+        for (int next = i + 1; next < g_instance_count; ++next)
+            g_instances[next - 1] = g_instances[next];
+        --g_instance_count;
+        --g_cards.count;
+        --g_cards.count_other;
     }
-    card_manager_player_reset();
-    card_manager_options_reset();
 }
 
 void card_manager_begin_playback() {
@@ -171,12 +178,41 @@ void card_manager_begin_playback() {
     g_player_attached = true;
 }
 
-void card_manager_end_run() {
-    g_task->flags &= ~2u;
-    card_manager_clear_cards();
-    reset_run_fields();
-    g_player_attached = false;
+void card_manager_reset_initial() {
+    // 4080e0 retains initial equipment; only retained cards receive slot19.
+    g_cards.count_kind8 = g_cards.count_kind40 = g_cards.count_other = 0;
     g_count = 0;
+    for (int i = 0; i < g_instance_count;) {
+        AbilityCard* card = g_instances[i];
+        if ((card->flags_50 & 1u) == 0) {
+            unlink_instance(card); // 40811b..40813e precedes the scalar destructor.
+            destroy_instance(card);
+            for (int next = i + 1; next < g_instance_count; ++next)
+                g_instances[next - 1] = g_instances[next];
+            --g_instance_count;
+            --g_cards.count;
+            continue;
+        }
+        card_options_unload(card);
+        card_passive_unload(card);
+        card_active_unload(card);
+        if (card->flags_50 & 8u) ++g_cards.count_kind8;
+        else if (card->flags_50 & 0x40u) ++g_cards.count_kind40;
+        else ++g_cards.count_other;
+        if (card->id != Null) g_equipped[g_count++] = card_id(card);
+        ++i;
+    }
+    anm_mark_resource_vms(30);
+    anm_mark_resource_vms(31);
+    g_cards.special = nullptr;
+    for (int i = g_instance_count - 1; i >= 0; --i) {
+        if (g_instances[i]->flags_50 & 8u) {
+            g_cards.special = g_instances[i];
+            break;
+        }
+    }
+    if (g_cards.special != nullptr) stage::hud_select_card();
+    stage::hud_forget_card_icons();
 }
 
 void card_manager_shutdown() {
@@ -265,12 +301,8 @@ AbilityCard* card_manager_find(CardId id) {
 CardManager* card_manager() { return &g_cards; }
 
 void card_manager_clear_cards() {
-    for (int i = 0; i < g_instance_count; ++i) {
-        card_options_unload(g_instances[i]);
-        card_passive_unload(g_instances[i]);
-        card_active_unload(g_instances[i]);
-        std::free(g_instances[i]);
-    }
+    for (int i = 0; i < g_instance_count; ++i)
+        destroy_instance(g_instances[i]);
     g_instance_count = g_count = 0;
     g_cards.list = {};
     g_cards.count = g_cards.count_kind8 = g_cards.count_kind40 = g_cards.count_other = 0;
@@ -281,7 +313,7 @@ void card_manager_clear_cards() {
     // 407e21..407ea3: active-card handle, resource 31, then the icon handles.
     // Card instances are already destroyed; this path only retires VM references.
     stage::hud_clear_cards();
-    // 原407da0(0)不清+c84的本局取得记录；只有新一局创建才清。
+    // 原407da0(0)保留+c84取得记录；407da0(1)才清前56项。
 }
 
 int32_t card_manager_acquire(CardId id, uint32_t flags) {
@@ -320,7 +352,7 @@ void card_manager_player_reset() {
 void card_manager_detach_player() {
     g_player_attached = false;
     for (int i = 0; i < g_instance_count; ++i) {
-        card_options_unload(g_instances[i]);
+        card_options_reset(g_instances[i]);
         card_passive_detach_player(g_instances[i]);
         card_active_detach_player(g_instances[i]);
     }
@@ -347,7 +379,6 @@ void card_manager_shop_exit() {
 }
 
 void card_manager_options_reset() {
-    for (int i = 0; i < g_instance_count; ++i) card_options_reset(g_instances[i]);
     for (int i = 0; i < g_instance_count; ++i) {
         card_options_create(g_instances[i]);
         card_passive_options_reset(g_instances[i]);

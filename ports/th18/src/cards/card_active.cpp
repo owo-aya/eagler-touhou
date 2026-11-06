@@ -500,7 +500,49 @@ void card_active_detach_player(AbilityCard* card) {
 }
 
 void card_active_unload(AbilityCard* card) {
-    card_active_detach_player(card);
+    const CardId id = card_id(card);
+    switch (id) {
+    case Kozuchi: case Kaname: case Moon: case MikoFlash: case Vampire: case Sun:
+    case Bassdrum: case Psyco:
+        card->flags_50 &= ~2u;
+        reset_state_time(card);
+        card->extra_54 = 0;
+        break;
+    case Warp:
+        card->flags_50 &= ~2u;
+        return;
+    case Lily: case Cylinder: case Riceball:
+        card->flags_50 &= ~2u;
+        break;
+    default:
+        return;
+    }
+    // Slot19 initializes the cooldown timer, retaining +40 if its latch is set.
+    if ((card->flags_44 & 1u) == 0) {
+        card->flags_40 = 0;
+        card->flags_44 |= 1u;
+    }
+    card->count = 0;
+    card->count_f = 0.0f;
+    card->unk_34 = -1;
+    if (id == Lily) card->extra_54 = 0;
+    if ((id >= Kozuchi && id <= Sun) || id == Bassdrum || id == Psyco) {
+        anm_queue_remove(static_cast<uint32_t>(card->unk_1c));
+        card->unk_1c = 0;
+    }
+}
+
+void card_active_destroy(AbilityCard* card) {
+    // Slot20 has no active-effect cleanup; subsequent resource marking retires
+    // the native VMs. Only detach the port's card/owner registrations here.
+    anm_lock();
+    for (auto it = g_visuals.begin(); it != g_visuals.end();) {
+        if (it->card == card) {
+            if (it->vm) anm_manage_vm(it->vm, nullptr);
+            it = g_visuals.erase(it);
+        } else ++it;
+    }
+    anm_unlock();
 }
 
 void card_active_on_death(AbilityCard* card) {

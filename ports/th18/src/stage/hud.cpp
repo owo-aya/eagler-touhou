@@ -427,6 +427,7 @@ void hud_start_cards() {
     }
     g_active = create(anm_get(0x1f, "abcard.anm"), 0, false);
     anm_manage_vm(g_active, &g_active);
+    card_manager_remove_null_cards(); // 407f10: after publishing script0, before 408c30/408d00.
     hud_select_card();
     hud_refresh_cards(true);
 }
@@ -443,6 +444,32 @@ void hud_clear_cards() {
             anm_vm_delete(g_cards[i]);
             anm_manage_vm(g_cards[i],nullptr);
         }
+        g_card_objects[i]=nullptr;
+    }
+    g_card_count=0;
+}
+
+void hud_end_cards() {
+    // 408020 retains the card instances, selected card and A16/B33 flags.
+    if(g_active) {
+        anm_vm_delete(g_active);
+        anm_manage_vm(g_active,nullptr);
+    }
+    for(int i=0;i<256;++i) {
+        if(g_cards[i]) {
+            anm_vm_delete(g_cards[i]);
+            anm_manage_vm(g_cards[i],nullptr);
+        }
+        g_card_objects[i]=nullptr;
+    }
+    g_card_count=0;
+    for(int resource:{30,31,32})anm_mark_resource_vms(resource);
+}
+
+void hud_forget_card_icons() {
+    // 4080e0 has already marked resources 30/31 and updated the active icon.
+    for(int i=0;i<256;++i) {
+        if(g_cards[i])anm_manage_vm(g_cards[i],nullptr);
         g_card_objects[i]=nullptr;
     }
     g_card_count=0;
@@ -645,7 +672,7 @@ void hud_destroy() {
         g_lives[i] = g_bombs[i] = nullptr;
     }
     // 4432c0's normal stage transfer retains the card manager and card VMs.
-    // end_run clears them on exit; hud_start_cards replaces them after the
+    // 408020 retires them on title exits; hud_start_cards replaces them after the
     // next stage's background transition, as 443e60/4443c0 -> 407f10 does.
 }
 } // namespace stage

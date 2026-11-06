@@ -527,7 +527,6 @@ void card_passive_reset(AbilityCard* card) {
 void card_passive_stage_start(AbilityCard* card) { immediate(card); }
 
 void card_passive_unload(AbilityCard* card) {
-    remove_visuals(card);
     if (card_id(card) == Extend || card_id(card) == Bomb || card_id(card) == Extend2 ||
         card_id(card) == Bomb2 || card_id(card) == Pendulum || card_id(card) == Dango ||
         card_id(card) == Mokou || card_id(card) == Narumi || card_id(card) == Pache || card_id(card) == PowerMax)
@@ -535,10 +534,25 @@ void card_passive_unload(AbilityCard* card) {
     else if ((card_id(card) >= ItemCatch && card_id(card) <= Money) || card_id(card) == Rokumon || card_id(card) == Mukade)
         card->flags_50 &= ~2u;
     if (card_id(card) == AutoBomb || card_id(card) == Rokumon) {
+        anm_queue_remove(static_cast<uint32_t>(card->extra_58));
         card->extra_54 = card->extra_58 = 0;
         *reinterpret_cast<PlayerBullet**>(reinterpret_cast<uint8_t*>(card) + 0x5c) = nullptr;
     }
+    if (card_id(card) == MagicScroll) card_manager()->lily_multiplier = 0.8f;
     if (card_id(card) == Mukade) card->extra_54 = 0;
+}
+
+void card_passive_destroy(AbilityCard* card) {
+    // The native scalar destructor does not retire these VMs. Release only
+    // port registrations so their owner slots cannot refer to erased entries.
+    anm_lock();
+    for (auto it = g_visuals.begin(); it != g_visuals.end();) {
+        if (it->owner == card) {
+            if (it->vm) anm_manage_vm(it->vm, nullptr);
+            it = g_visuals.erase(it);
+        } else ++it;
+    }
+    anm_unlock();
 }
 
 void card_passive_damage_event() { ++g_damage_events; }
