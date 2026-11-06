@@ -555,6 +555,8 @@ int sprite_for_vm(const AnmVm* vm,int logical) {
 void create_laser(int32_t type,const void* args) {
     if(manager->count>0x1ff)return;
     auto* l=new Laser{};l->kind=static_cast<Type>(type);
+    // 448170: every derived object starts its common clock at -1 / 0 / 0.
+    l->wave0=-1;l->wave_flags=1;
     l->prev=manager->tail;manager->tail->next=l;manager->tail=l;++manager->count;
     manager->field79c=std::max(manager->field79c+1,0x10000u);l->label=int(manager->field79c);
     l->outside=30;l->delay=3;
@@ -583,7 +585,7 @@ void create_laser(int32_t type,const void* args) {
         if(a.se>=0)sound_play_se_at(a.se,0);
     } else if(l->kind==Type::Infinite) {
         l->infinite=*static_cast<const InfiniteArgs*>(args);auto& a=l->infinite;
-        l->type=a.type;l->color=a.color;l->cursor=a.cursor;l->angle=a.angle;l->length=a.start_length;l->width=2;l->speed=a.growth;l->state=3;l->label=a.label;
+        l->type=a.type;l->color=a.color;l->cursor=a.cursor;l->angle=a.angle;l->length=a.start_length;l->width=2;l->speed=a.growth;l->state=3;l->field14=1;l->label=a.label;
         l->x=a.origin[0]+std::cos(a.angle)*a.axis_offset;l->y=a.origin[1]+std::sin(a.angle)*a.axis_offset;l->z=a.origin[2];
         // 44c870 uses the same raw-body/template-start initialization order.
         l->body=new_vm(l,2);
@@ -737,7 +739,13 @@ int32_t update(Manager* m) {
             if(n->flags&8){if(l.kind==Type::Line || l.kind==Type::Infinite)axis_collision(l,true);else if(l.kind==Type::Curve)curve_collision(l,true);}
             else {
                 remove=l.kind==Type::Line?update_line(l):l.kind==Type::Infinite?update_infinite(l):l.kind==Type::Curve?update_curve(l):false;
-                if(!remove){n->field24=0;n->wave0=n->wave1;n->wave_frac+=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;n->wave1=int(n->wave_frac);n->flags|=1;}
+                if(!remove) {
+                    n->field24=0;n->wave0=n->wave1;
+                    const float speed=stage::g_speed_scale;
+                    if(speed>0.99f && speed<1.01f){++n->wave1;n->wave_frac+=1;}
+                    else {n->wave_frac+=speed;n->wave1=int(n->wave_frac);}
+                    n->flags|=1;
+                }
             }
         }
         if(remove) {

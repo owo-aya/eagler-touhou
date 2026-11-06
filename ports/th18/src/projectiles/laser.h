@@ -65,7 +65,8 @@ struct Object {
     int32_t wave1;   // +0x1c 波次计数
     float wave_frac; // +0x20
     int32_t field24; // +0x24
-    uint8_t pad028[0x54-0x28];
+    uint32_t wave_flags; // +0x28, 448170 initializes the common clock's bit0.
+    uint8_t pad02c[0x54-0x2c];
     float x,y,z,vx,vy,vz,angle,length,width,speed,traveled;
     int32_t label;
 };
