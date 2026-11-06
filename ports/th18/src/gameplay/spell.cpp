@@ -290,6 +290,9 @@ void spell_create() {
     g_spell->render = thread_create(render);
     thread_set_priority(g_spell->render, 0xc);
     thread_enqueue_render(g_spell->render);
+    // 4430ce..4430f7: first timer setup, after registering both tasks.
+    g_spell->timer_flags = 1;
+    g_spell->timer_previous = -1;
 }
 
 void spell_destroy() {
