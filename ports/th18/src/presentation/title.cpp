@@ -1540,6 +1540,7 @@ static unsigned __stdcall menu_worker(void* context) {
         anm_release_resource(1);
     }
     menu->logic_thread->flags |= 2;
+    platform_set_frame_wait_slot(1); // 464c6f: publish menu pacing after enabling A8.
     menu->worker.working = 0;
     menu->worker.done = 1;
     return 0;
