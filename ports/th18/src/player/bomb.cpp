@@ -25,8 +25,8 @@ struct ReimuOrb {
     AnmVm* vm;
     PlayerBullet* hitbox;
     float pos[3];
-    float center[2];
-    float velocity[2];
+    float center[3];
+    float velocity[3];
     float angle;
     float radius;
     float radial_speed;
@@ -71,7 +71,7 @@ AnmVm* create_vm(int script, const float* pos, AnmVm** owner) {
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000;
     position_vm(vm, pos);
-    anm_vm_update(vm);
+    anm_vm_update_self(vm);
     anm_queue_add(vm);
     // 488350 -> A22. An earlier Bomb's fading VM keeps its own lifetime when
     // its handle slot is reused; deleting it must not clear the replacement.
@@ -111,9 +111,8 @@ void vm_position(AnmVm* vm, float* pos) {
 void start_orb(int slot, int index, int damage, bool reverse, float angle) {
     ReimuOrb& orb = g_orbs[slot];
     orb = {};
-    std::memcpy(orb.pos, &g_player->x, sizeof(orb.pos));
-    orb.center[0] = g_player->x;
-    orb.center[1] = g_player->y;
+    // 421590/4210f0 initialize the orbital center, not Motion's actual XYZ.
+    std::memcpy(orb.center, &g_player->x, sizeof(orb.center));
     orb.angle = angle;
     orb.radial_speed = reverse ? -0.049087386f : 0.049087386f;
     orb.angular_speed = reverse ? -0.104719758f : 0.104719758f;
@@ -192,34 +191,28 @@ void update_reimu() {
         ReimuOrb& orb = g_orbs[i];
         alive |= orb.vm != nullptr;
         if (!orb.active) continue;
-        const float previous_x = orb.pos[0], previous_y = orb.pos[1];
+        const float previous[3]={orb.pos[0],orb.pos[1],orb.pos[2]};
         const bool changed = orb.timer != orb.previous_timer;
         const int launch = (orb.index + 9) * 10;
         if (orb.timer < launch) {
             if (changed) {
-                orb.center[0] = g_player->x;
-                orb.center[1] = g_player->y;
+                std::memcpy(orb.center, &g_player->x, sizeof(orb.center));
                 if (orb.timer < 90) orb.radius += 1.5f;
                 orb.angle = wrap_angle(orb.angle + orb.angular_speed);
             }
-            orb.radius += orb.radial_speed * stage::g_speed_scale;
-            // 404dd0 retains the trigonometric result through the multiply,
-            // then stores each offset as float before adding the center.
-            const float dx = static_cast<float>(std::cos(double(orb.angle)) * orb.radius);
-            const float dy = static_cast<float>(std::sin(double(orb.angle)) * orb.radius);
-            const float x = orb.center[0] + dx;
-            const float y = orb.center[1] + dy;
-            orb.pos[0] = x;
-            orb.pos[1] = y;
         } else {
             if (changed && orb.timer == launch) {
-                orb.angle = static_cast<float>(std::atan2(double(orb.velocity[1]), double(orb.velocity[0])));
+                orb.angle = wrap_angle(static_cast<float>(std::atan2(double(orb.velocity[1]), double(orb.velocity[0]))));
                 const float speed_squared = orb.velocity[0] * orb.velocity[0] + orb.velocity[1] * orb.velocity[1];
                 orb.speed = static_cast<float>(std::sqrt(double(speed_squared)));
             } else if (changed) {
               if (stage::Enemy* target = nearest_enemy(orb.pos[0], orb.pos[1])) {
                 const float target_angle = static_cast<float>(std::atan2(double(target->y - orb.pos[1]), double(target->x - orb.pos[0])));
-                const float turn = wrap_angle(target_angle - orb.angle);
+                // 421eba: adjust the old angle before subtraction, preserving
+                // the ADDSS/SUBSS intermediate rounding across the branch cut.
+                float turn = target_angle - orb.angle;
+                if (turn > kPi) turn = target_angle - (orb.angle + kTau);
+                else if (orb.angle - target_angle > kPi) turn = target_angle - (orb.angle - kTau);
                 if (std::fabs(turn) < kPi / 4.0f) {
                     if (std::fabs(turn) < 0.261799395f) orb.speed = std::min(8.0f, orb.speed + 0.2f);
                 } else orb.speed = std::max(1.0f, orb.speed - 0.7f);
@@ -229,25 +222,31 @@ void update_reimu() {
                 orb.speed *= 0.9f;
               }
             }
-            const float distance = orb.speed * stage::g_speed_scale;
-            orb.pos[0] += static_cast<float>(std::cos(double(orb.angle)) * distance);
-            orb.pos[1] += static_cast<float>(std::sin(double(orb.angle)) * distance);
         }
-        orb.pos[0] = std::floor(orb.pos[0] * 100.0f) / 100.0f;
-        orb.pos[1] = std::floor(orb.pos[1] * 100.0f) / 100.0f;
-        orb.velocity[0] = orb.pos[0] - previous_x;
-        orb.velocity[1] = orb.pos[1] - previous_y;
+        // 421fb9/421fc0 use the shared Motion helpers for both motion modes.
+        Motion motion{};
+        std::memcpy(&motion.x,orb.pos,sizeof(orb.pos));
+        motion.angle=orb.angle;
+        motion.angle_add=orb.radius;motion.angle_speed=orb.radial_speed;
+        motion.unk_03c=orb.center[2];
+        if(orb.timer<launch) {
+            motion.type_flags=2;
+            motion.vel_x=orb.center[0];motion.vel_y=orb.center[1];
+        } else motion.speed=orb.speed;
+        player_motion_init(&motion);player_motion_step(&motion);
+        std::memcpy(orb.pos,&motion.x,sizeof(orb.pos));
+        orb.angle=motion.angle;orb.radius=motion.angle_add;
         position_vm(orb.vm, orb.pos);
-        std::memcpy(orb.hitbox->motion, orb.pos, sizeof(orb.pos));
+        for(int axis=0;axis<3;++axis)orb.velocity[axis]=orb.pos[axis]-previous[axis];
         orb.previous_timer = orb.timer;
-        orb.time += stage::g_speed_scale;
-        orb.timer = static_cast<int>(orb.time);
+        if(stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f) {++orb.timer;orb.time+=1.0f;}
+        else {orb.time+=stage::g_speed_scale;orb.timer=static_cast<int>(orb.time);}
         if (orb.hitbox->damage_accum >= 400) {
             explode_orb(orb);
             // 422255 issues a second explosion SE before its A14 shake task.
             sound_play_se_at(27,orb.pos[0]);
             stage_screen_shake(8,6,6);
-        }
+        } else std::memcpy(orb.hitbox->motion, orb.pos, sizeof(orb.pos));
     }
     // 4223a0 runs after all orb movement and impact explosions.
     for (int i=0;i<24;++i) {
