@@ -4,9 +4,9 @@
 
 更新于 **2026-11-07**。工具用于原版同输入运行和首差定位。历史ReimuL在f4eecc8上的G01/G02保留，须随最终源码重新运行；首差、调用链和修复入口统一见[总交接](2026-10-29-未解决机制补充与修复交接.md)。
 
-主运行产物为游戏`767b81e`、工具`051c431`，33基础字段及当前启用对象比较，主构建均通过。f3四段同pair的Practice早苗→Normal早苗→Practice魔理沙→Practice咲夜严格0～1815通过，实际移动/自机弹一致，q退出0；输入为`build/native/compare18-practice-selection.input`。G20原小槌输入也严格到4806。旧live动作在f3严格到43551，三次跨关和两次Continue通过，38716激光末位差已关闭；43552发现Card12攻击坐标首差，767恢复共享45DD10算序后正复跑。此前d0fe6d2的N到94934无首差。接续Reimu E/H/L→Sakuya四份且L优先；原始数字/暗码键不在compare动作位中。
+主运行产物为游戏`6c6cc30`、工具`051c431`，33基础字段及当前启用对象比较，主构建均通过。f3四段同pair的Practice早苗→Normal早苗→Practice魔理沙→Practice咲夜严格0～1815通过；G20原小槌输入严格到4806。G24修后f481的四面咲夜4P短输入严格到1914，真实第三子机目标/跟随及77个攻击判定同；输入为`build/native/compare18-sakuya-option-turn.input`。ReimuE旧14552/二面20帧出现damage14/17及20/25，6c6修复Mukade录像缓存误写全局计数后正从头复跑，包含新绘制入口4d0742f。此前d0fe6d2的N到94934无首差。接续E/H/L→Sakuya四份且L优先；原始数字/暗码键不在compare动作位中。
 
-051c431把标题worker加入原加载服务，覆盖旧501的Debugger冻结所有原线程、候只等主线程的不对称；保留真实ready/180门槛，首次MenuReady前不开启，不推进输入/ANM/fade、不新增phase/字段。`compare18-live-stage-entry.input`只保存原操作与种子；比较档写入的解锁进度影响商店抽选，旧用户live携带14、051轮为10、f3首差轮为12，不能把同操作复跑说成初始进度和卡组也已冻结。
+051c431把标题worker加入原加载服务，覆盖旧501的Debugger冻结所有原线程、候只等主线程的不对称；保留真实ready/180门槛，首次MenuReady前不开启，不推进输入/ANM/fade、不新增phase/字段。`compare18-live-stage-entry.input`只保存原操作与种子；比较档进度影响商店抽选，旧用户live携带14、051轮为10、f3首差轮为12。767轮严格至43553但商品已变、旧操作未成交，仍在三面，不能当Card12旧点已复现。原函数及真实编译helper两输入、咲夜短实机的各自范围见主交接G24。
 
 a5448d8把省等待加速限制在两边MenuReady/seed握手之后：原仍在创建设备时准备IMMEDIATE，对齐前保留472DD0的1/60逻辑期限；候compare_unpaced仅握手后省QPC等待。输入和资源泵不变。该项恢复启动边界，尚不宣称原score/WAV共享LZSS窗口及候startup AV已动态关闭。
 
