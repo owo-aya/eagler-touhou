@@ -1087,9 +1087,12 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         // their ANM script does not select a draw layer (304).
         vm->flags3=(vm->flags3&~0x200000u)|0x100000u;
         if(b.extras[b.cursor].type==2) {
-            const int label=b.extras[b.cursor++].i[0];
-            b.appearing=true;b.x-=b.vx*4;b.y-=b.vy*4;
-            if(label!=1)anm_set_label(vm,7+label);
+            const int selector=static_cast<int16_t>(b.extras[b.cursor].i[0]);
+            // 425a11 -> 412f20 sets only this embedded VM's pending label.
+            if(selector!=1)vm->label=7+selector;
+            b.appearing=true;
+            b.x-=b.vx*4;b.y-=b.vy*4;b.z-=b.vz*4;
+            ++b.cursor;
         } else vm->label=2; // 425ab9 writes VM+494; the second ANM tick consumes label 2.
         // 424fe0 runs 425c60 and the second tick before publishing draw position.
         bullet_extra_start(b);anm_vm_update_self(vm);vm->extra_x=b.x;vm->extra_y=b.y;
