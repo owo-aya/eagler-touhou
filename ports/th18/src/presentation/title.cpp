@@ -108,6 +108,7 @@ struct TitleMenu {
 
 namespace {
 
+int g_remembered_player = 0; // DAT_004cf42c, process lifetime.
 int g_practice_selection = 0;
 int g_demo_idle_frames = 0; // DAT_004cccd4; only title state 1 advances it.
 int g_demo_index = 0; // DAT_004cccd8, process lifetime, no RNG consumption.
@@ -334,7 +335,9 @@ void enter_spell_practice(TitleMenu* menu, bool returning_from_game)
     anm_interrupt(menu->title, 3);
     if (menu->ambient == nullptr)
         create_ambient(menu);
-    menu->spell_practice = spell_practice_create(menu->player_selection, returning_from_game);
+    // 4660eb uses the remembered selection; 46bdb7 restores the actual shot on return.
+    const int player = returning_from_game ? g_status.player + g_status.shot : g_remembered_player;
+    menu->spell_practice = spell_practice_create(player, returning_from_game);
     menu->state = 18;
 }
 
@@ -922,6 +925,9 @@ void update_rank_menu(TitleMenu* menu)
         if (menu->timer > 0xd) {
             anm_set_label(menu->rank_heading, 1);
             g_status.difficulty = menu->rank_selection;
+            // 46665d/466669 restore the remembered character before the player page.
+            menu->player_selection = g_remembered_player;
+            g_status.player = g_remembered_player;
             menu->state = 6;
             set_substate(menu, 0);
         }
@@ -1011,6 +1017,9 @@ void update_player_menu(TitleMenu* menu)
     case 3:
         if (menu->timer == 10) {
             if (menu->selection == 2) {
+                // 466b1b/466b26 publish before entering stage selection.
+                g_status.player = menu->player_selection;
+                g_remembered_player = menu->player_selection;
                 app_context()->selected_player = menu->player_selection;
                 app_context()->difficulty = menu->rank_selection;
                 anm_set_label(menu->player_heading, 1);
@@ -1026,6 +1035,7 @@ void update_player_menu(TitleMenu* menu)
             app->start_stage = app->current_stage = menu->rank_selection == 4 ? 7 : 1;
             // 466740 writes these globals before requesting app state 7.
             g_status.player = menu->player_selection;
+            g_remembered_player = menu->player_selection; // 466ba1.
             g_status.spell_id = -1;
             g_status.start_stage = g_status.current_stage = app->current_stage;
             const int bank = menu->rank_selection == 4 ? 1 : 0;
@@ -1046,6 +1056,9 @@ void update_player_menu(TitleMenu* menu)
             anm_set_label(menu->player_heading, 1);
             card_select_destroy(menu->cards);
             menu->cards = nullptr;
+            // 4671c6/467214 retain the current character even on cancellation.
+            g_status.player = menu->player_selection;
+            g_remembered_player = menu->player_selection;
             menu->state = 5;
             set_substate(menu, 0);
         }
@@ -1110,6 +1123,8 @@ void update_stage_practice(TitleMenu* menu)
             app->difficulty = menu->rank_selection;
             app->selected_spell = -1;
             app->start_stage = app->current_stage = menu->practice_selection + 1;
+            g_status.current_stage = app->current_stage; // 46768b.
+            g_status.start_stage = app->start_stage; // 467691.
             app->initial_card_count = card_profile_deck_count(2);
             for (int slot = 0; slot < app->initial_card_count; ++slot)
                 app->initial_cards[slot] = card_profile_deck_id(2, slot);
@@ -1253,7 +1268,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
         else if (app_context()->prev_state == 7 && session().mode == GameMode::Practice) {
             menu->selection = 2;
             menu->rank_selection = menu->normal_rank_selection = app_context()->difficulty;
-            menu->player_selection = app_context()->selected_player;
+            menu->player_selection = g_remembered_player;
             // 464ed0 return reason 4 skips the already confirmed rank/player pages.
             menu->title = create_vm(menu->anm, 7);
             menu->first_entry = false;
@@ -1262,6 +1277,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             anm_interrupt(menu->rank, menu->rank_selection + 7);
             anm_interrupt(menu->rank, 6);
             anm_set_label(menu->rank_heading, 1);
+            g_status.player = g_remembered_player; // 466669 also runs on return reason 4.
             enter_player_menu(menu);
             anm_interrupt(menu->player, menu->player_selection + 7);
             set_child_label(menu->player, menu->player_selection + 9, 6);
@@ -1275,7 +1291,6 @@ ThreadStatus title_menu_logic_step(void* ctx)
             menu->music_timer = 0;
         } else if (app_context()->prev_state == 7 && session().mode == GameMode::SpellPractice) {
             menu->selection = 3;
-            menu->player_selection = app_context()->selected_player;
             // Return reason 5 creates the background root without the main-menu logo.
             menu->title = create_vm(menu->anm, 7);
             menu->first_entry = false;
@@ -1312,7 +1327,6 @@ ThreadStatus title_menu_logic_step(void* ctx)
         }
     } else if (menu->state == 18) {
         if (spell_practice_update(menu->spell_practice)) {
-            menu->player_selection = spell_practice_player(menu->spell_practice);
             spell_practice_destroy(menu->spell_practice);
             menu->spell_practice = nullptr;
             finish_ambient(menu);

@@ -8,6 +8,7 @@
 #include "core/game_session.h"
 #include "core/input.h"
 #include "gameplay/score_data.h"
+#include "player/player.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
@@ -154,12 +155,14 @@ void change_player(SpellPracticeMenu* menu, uint32_t movement) {
         anm_interrupt(menu->character, menu->player + 37);
         menu->player = (menu->player + 3) % 4;
         anm_interrupt(menu->character, menu->player + 17);
+        g_status.player = menu->player; // 46c0da.
     }
     if (movement & ACTION_RIGHT) {
         sound_play_se(10);
         anm_interrupt(menu->character, menu->player + 27);
         menu->player = (menu->player + 1) % 4;
         anm_interrupt(menu->character, menu->player + 7);
+        g_status.player = menu->player; // 46c174.
     }
     if ((movement & (ACTION_LEFT | ACTION_RIGHT)) && menu->page != 0) {
         show_spells(menu);
@@ -273,6 +276,13 @@ bool spell_practice_update(SpellPracticeMenu* menu) {
                 app->selected_spell = menu->spells[menu->selection];
                 app->difficulty = menu->stage == 6 ? 4 : menu->selection;
                 app->start_stage = app->current_stage = menu->stage + 1;
+                // 46cfde..46d033 publish the selected spell and actual shot before state 7.
+                g_status.current_stage = app->current_stage;
+                g_status.start_stage = app->start_stage;
+                g_status.spell_id = app->selected_spell;
+                g_status.player = menu->player;
+                g_status.shot = 0;
+                g_status.difficulty = app->difficulty;
                 app->initial_card_count = card_profile_deck_count(3);
                 for (int i = 0; i < app->initial_card_count; ++i)
                     app->initial_cards[i] = card_profile_deck_id(3, i);
