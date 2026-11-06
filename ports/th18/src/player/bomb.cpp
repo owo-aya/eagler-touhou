@@ -377,7 +377,6 @@ ThreadStatus update(void*) {
     if (!stage_session_started()) return THREAD_CONTINUE;
     if (stage::shop_active()) return THREAD_CONTINUE; // 00420040
     if (g_active) {
-        spell_on_sun_card();
         switch (g_player_id) {
         case 0: update_reimu(); break;
         case 1: update_marisa(); break;
@@ -443,8 +442,8 @@ bool bomb_available() {
 
 static void start_bomb() {
     g_active = true;
+    // 4203bc/410ed3 latch Bomb+68 before the character activation callback.
     if (spell_active_after_grace()) g_spell_penalty = true;
-    spell_on_sun_card();
     g_enhanced = card_manager_owned(MagicScroll);
     card_passive_clear_damage_events();
     ++stage::g_enemy_manager->field40;
@@ -458,11 +457,13 @@ static void start_bomb() {
     switch (g_player_id) {
     case 0:
         sound_play_se(49);
+        spell_on_sun_card(); // 421450..42147e: activation event, not every tick.
         create_vm(37, g_pos, &g_secondary);
         break;
     case 1:
         sound_play_se(49);
         create_vm(g_enhanced ? 29 : 22, g_pos, &g_primary);
+        spell_on_sun_card(); // 42061e..42064c
         stage_bomb_shake(3, 60, g_enhanced ? 420 : 240, 30);
         create_vm(36, g_pos, &g_secondary);
         g_player->flags_4779c |= 4;
@@ -471,6 +472,7 @@ static void start_bomb() {
     case 2: {
         sound_play_se(51);
         const float pos[] = {0, 0, 0};
+        spell_on_sun_card(); // 422621..42266c
         create_vm(g_enhanced ? 25 : 22, pos, &g_primary);
         create_vm(g_enhanced ? 24 : 21, g_pos, &g_secondary);
         invulnerable(g_enhanced ? 300 : 180);
@@ -481,6 +483,7 @@ static void start_bomb() {
         create_vm(g_enhanced ? 21 : 17, g_pos, &g_primary);
         create_vm(25, g_pos, &g_secondary);
         invulnerable(110);
+        spell_on_sun_card(); // 42316a..4231b6
         stage_bomb_shake(3, 60, 240, 30);
         break;
     }
