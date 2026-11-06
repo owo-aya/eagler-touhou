@@ -177,6 +177,9 @@ void resolve_dirs(char* game_dir, size_t game_cap, char* user_dir, size_t user_c
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_ACTIVATEAPP:
+        input_set_application_active(wp != 0); // 4722b7: shared keyboard focus flag.
+        return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_CLOSE:
         if ((app_context()->runtime_flags & 0x180) == 0)
             app_context()->runtime_flags |= 0x80;
@@ -246,7 +249,7 @@ int platform_run(HINSTANCE hinst) {
     gfx_ready(); // Startup preparation precedes App initialization; no Pause.
     storage_log("init: gfx ok");
     input_reset();
-    input_devices_init(hinst,hwnd);
+    input_devices_init(hinst,hwnd); // 471893 ignores 475050's return value.
     thread_manager_init();
     app_context_init();
     stage_dispatchers_init();

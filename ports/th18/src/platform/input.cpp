@@ -5,6 +5,7 @@
 #include <wbemidl.h>
 #include <oleauto.h>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <cwchar>
 
@@ -14,8 +15,10 @@
 
 namespace {
 IDirectInput8W* g_direct_input;
+IDirectInputDevice8W* g_keyboard; // 004cce10: retained for the process lifetime.
 IDirectInputDevice8W* g_joystick;
 HWND g_input_window;
+bool g_application_active; // 00568c40: written only by WM_ACTIVATEAPP.
 int g_device;
 constexpr uint32_t kButtons[] = {0x1000,0x2000,0x4000,0x8000,0x100,0x200,
     0x10000,0x20000,0x40,0x80,0x10,0x20,0,0,0,0,0,0,0,0};
@@ -107,18 +110,72 @@ uint32_t xinput_buttons(const XINPUT_GAMEPAD& pad) {
 }
 }
 
-void input_devices_init(HINSTANCE instance, HWND window) {
+int input_devices_init(HINSTANCE instance, HWND window) {
     g_input_window = window;
-    DirectInput8Create(instance,DIRECTINPUT_VERSION,IID_IDirectInput8W,
-                       reinterpret_cast<void**>(&g_direct_input),nullptr);
-    if (g_direct_input == nullptr) return;
+    HRESULT result = DirectInput8Create(instance,DIRECTINPUT_VERSION,IID_IDirectInput8W,
+                                        reinterpret_cast<void**>(&g_direct_input),nullptr);
+    if (FAILED(result)) {
+        g_direct_input = nullptr;
+        storage_log("DirectInput \x82\xaa\x8e\x67\x97\x70\x82\xc5\x82\xab\x82\xdc\x82\xb9\x82\xf1");
+        return -1;
+    }
+    result = g_direct_input->CreateDevice(GUID_SysKeyboard,&g_keyboard,nullptr);
+    if (FAILED(result)) {
+        if (g_direct_input != nullptr) {
+            g_direct_input->Release();
+            g_direct_input = nullptr;
+        }
+        storage_log("DirectInput \x82\xaa\x8e\x67\x97\x70\x82\xc5\x82\xab\x82\xdc\x82\xb9\x82\xf1");
+        return -1;
+    }
+    result = g_keyboard->SetDataFormat(&c_dfDIKeyboard);
+    if (FAILED(result)) {
+        if (g_keyboard != nullptr) {
+            g_keyboard->Release();
+            g_keyboard = nullptr;
+        }
+        if (g_direct_input != nullptr) {
+            g_direct_input->Release();
+            g_direct_input = nullptr;
+        }
+        storage_log("DirectInput SetDataFormat \x82\xaa\x8e\x67\x97\x70\x82\xc5\x82\xab\x82\xdc\x82\xb9\x82\xf1");
+        return -1;
+    }
+    result = g_keyboard->SetCooperativeLevel(g_input_window,
+        DISCL_NONEXCLUSIVE | DISCL_FOREGROUND | DISCL_NOWINKEY);
+    if (FAILED(result)) {
+        if (g_keyboard != nullptr) {
+            g_keyboard->Release();
+            g_keyboard = nullptr;
+        }
+        if (g_direct_input != nullptr) {
+            g_direct_input->Release();
+            g_direct_input = nullptr;
+        }
+        storage_log("DirectInput SetCooperativeLevel \x82\xaa\x8e\x67\x97\x70\x82\xc5\x82\xab\x82\xdc\x82\xb9\x82\xf1");
+        return -1;
+    }
+    g_keyboard->Acquire(); // 475187: ignore this result and continue discovery.
+    storage_log("DirectInput \x82\xcd\x90\xb3\x8f\xed\x82\xc9\x8f\x89\x8a\xfa\x89\xbb\x82\xb3\x82\xea\x82\xdc\x82\xb5\x82\xbd");
     g_direct_input->EnumDevices(DI8DEVCLASS_GAMECTRL,select_joystick,nullptr,DIEDFL_ATTACHEDONLY);
-    if (g_joystick == nullptr) return;
+    if (g_joystick == nullptr) return 0;
     g_joystick->SetDataFormat(&c_dfDIJoystick2);
     g_joystick->SetCooperativeLevel(g_input_window,DISCL_NONEXCLUSIVE | DISCL_BACKGROUND);
     DIDEVCAPS capabilities{sizeof(DIDEVCAPS)};
     g_joystick->GetCapabilities(&capabilities);
     g_joystick->EnumObjects(set_axis_range,nullptr,DIDFT_ALL);
+    return 0;
+}
+
+void input_set_application_active(bool active) { g_application_active = active; }
+
+int input_read_keyboard(uint8_t* keys) {
+    // 467740: focus selects DI; inactivity returns an empty buffer, not VK input.
+    std::memset(keys,0,256);
+    if (!g_application_active) return 0;
+    const HRESULT result = g_keyboard->GetDeviceState(256,keys);
+    if (result != DI_OK) g_keyboard->Acquire(); // Once, without rereading.
+    return 1;
 }
 
 void input_devices_refresh() {
@@ -202,7 +259,8 @@ uint32_t input_sample_device() {
     }
     if (bits != 0) g_device = 0;
     uint32_t previous = bits;
-    if (GetForegroundWindow() == g_input_window) {
+    // 401c50/401c88: activation gates VK sampling independently of the DI keyboard.
+    if (g_application_active) {
         BYTE keyboard[256]{};
         GetKeyboardState(keyboard);
         for (int j : {0,1,2,3,8,9})

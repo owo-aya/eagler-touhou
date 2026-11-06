@@ -413,6 +413,41 @@ void close_data_vm(AnmVm*& vm)
     if(vm!=nullptr){anm_set_label(vm,1);anm_manage_vm(vm,nullptr);vm=nullptr;}
 }
 
+void data_secret_input()
+{
+    static uint8_t keys[256]{}; // DAT_00570fb0.
+    static int cursor=0,time=0; // DAT_00570b94 / DAT_00570b90.
+    if(input_state().pressed&0x80103u){cursor=0;time=0;}
+    uint8_t previous_keys[256];
+    std::memcpy(previous_keys,keys,sizeof(keys));
+    const int mode=input_read_keyboard(keys); // 46904d.
+    if(mode==2) {
+        // 469052 retains this branch; 467740 currently returns only 0 or 1.
+        constexpr uint8_t scans[]={30,48,46,32,18,33,34,35,23,36,37,38,50,
+                                   49,24,25,16,19,31,20,22,47,17,45,21,44};
+        uint8_t converted[256]{};
+        for(int letter=0;letter<26;++letter)converted[scans[letter]]=keys['A'+letter];
+        std::memcpy(keys,converted,sizeof(keys));
+    }
+    if(mode==1 || mode==2) {
+        uint8_t edges[256];
+        for(int key=0;key<256;++key)edges[key]=keys[key]&~previous_keys[key];
+        constexpr uint8_t sequence[]={46,38,30,31,31,23,46,38,30,34,18,19}; // 4b7a98.
+        if(cursor<12) {
+            if(edges[sequence[cursor]]&0x80) {
+                ++cursor;time=0;
+            } else {
+                uint8_t other_keys=0;
+                for(int key=0;key<0x39;++key)other_keys|=edges[key];
+                if(other_keys&0x80)cursor=0;
+            }
+        } else {
+            achievement_menu_unlock_secret_records();sound_play_se(17);cursor=0;
+        }
+    }
+    if(++time>300)cursor=time=0;
+}
+
 void update_data_records(TitleMenu* menu)
 {
     if(menu->substate==0){enter_data_records(menu);return;}
@@ -443,6 +478,8 @@ void update_data_records(TitleMenu* menu)
         menu->data_spell_page=(menu->data_spell_page+1)%pages;
         refresh_data_spells(menu);sound_play_se(7);
     }
+    // 469005..469011: retain player 7 despite the native four-player range.
+    if(menu->data_difficulty==3 && menu->data_player==7)data_secret_input();
     if(input.pressed&(ACTION_BOMB|ACTION_MENU_CANCEL)) {
         sound_play_se(9);set_substate(menu,3);
         close_data_vm(menu->data_player_vm);close_data_vm(menu->data_difficulty_vm);
@@ -1124,9 +1161,10 @@ void update_stage_practice(TitleMenu* menu)
             g_practice_selection = menu->practice_selection;
             app_context()->practice_lives = 0;
             uint8_t keys[256];
-            GetKeyboardState(keys);
+            const int keyboard_mode = input_read_keyboard(keys); // 4674cd.
             for (int digit = 1; digit <= 9; ++digit) {
-                if (keys['0' + digit] & 0x80) {
+                const int key = keyboard_mode == 0 ? '0' + digit : digit + 1;
+                if (keys[key] & 0x80) {
                     app_context()->practice_lives = digit;
                     break;
                 }

@@ -9,6 +9,7 @@
 #include "core/input.h"
 #include "core/thread.h"
 #include "platform/gfx.h"
+#include "platform/input.h"
 #include "gameplay/score_data.h"
 #include "presentation/anm.h"
 #include "presentation/ending.h"
@@ -32,9 +33,25 @@ struct AchievementMenu {
     float cover_time=0;
 };
 
+// 464860: shared by the MASTERSDREAM and CLASSICLAGER callers.
+void achievement_menu_unlock_secret_records() {
+    auto& score=score_data();
+    std::memset(score.state+0x16,0x11,16);
+    for(int spell=0;spell<97;++spell) {
+        int32_t& attempts=*reinterpret_cast<int32_t*>(score.character[4]+0x998+spell*0xdc);
+        if(attempts<99999)++attempts;
+    }
+    for(int player=0;player<4;++player)for(int rank=0;rank<6;++rank) {
+        ++*reinterpret_cast<int32_t*>(score.character[player]+0x64d0+rank*4);
+        ++*reinterpret_cast<int32_t*>(score.character[player]+0x64ec+rank*4);
+        for(int stage=0;stage<8;++stage)score.character[player][0x12efd+rank*0x48+stage*8]=1;
+    }
+    std::memset(score.state+0xd0,1,56);
+}
+
 namespace {
 int selected_achievement=0; // DAT_004cf430
-uint8_t previous_keys[256]{};
+uint8_t secret_keys[256]{}; // DAT_005711b0, retained across menu visits.
 int secret_cursor=0,secret_time=0; // DAT_00570a84 / DAT_00570a80 persist across menus.
 constexpr char locked_name[]="\x81\x48\x81\x48\x81\x48\x81\x48\x81\x48\x81\x48"
                              "\x81\x48\x81\x48\x81\x48\x81\x48\x81\x48\x81\x48";
@@ -55,41 +72,36 @@ void create_vm(AnmVm*& slot,int script) {
     vm->flags3&=~0x30000u;anm_manage_vm(vm,&slot);
 }
 
-// 464860, reached only by the original MASTERSDREAM sequence at entry 12.
-void unlock_secret_records() {
-    auto& score=score_data();
-    std::memset(score.state+0x16,0x11,16);
-    for(int spell=0;spell<97;++spell) {
-        int32_t& attempts=*reinterpret_cast<int32_t*>(score.character[4]+0x998+spell*0xdc);
-        if(attempts<99999)++attempts;
-    }
-    for(int player=0;player<4;++player)for(int rank=0;rank<6;++rank) {
-        ++*reinterpret_cast<int32_t*>(score.character[player]+0x64d0+rank*4);
-        ++*reinterpret_cast<int32_t*>(score.character[player]+0x64ec+rank*4);
-        for(int stage=0;stage<8;++stage)score.character[player][0x12efd+rank*0x48+stage*8]=1;
-    }
-    std::memset(score.state+0xd0,1,56);
-}
-
 void secret_input() {
     const auto pressed=input_state().pressed;
     if(pressed&0x80103u){secret_cursor=0;secret_time=0;}
-    // The native helper accepts DirectInput scan codes and maps the Win32 path
-    // to the same alphabet. Keep key edges independent of configurable actions.
-    uint8_t keys[256];GetKeyboardState(keys);
-    const char sequence[]="MASTERSDREAM";
-    if(secret_cursor<12) {
-        const int expected=sequence[secret_cursor];
-        if((keys[expected]&0x80) && !(previous_keys[expected]&0x80)) {
-            ++secret_cursor;secret_time=0;
-        } else {
-            for(int key='A';key<='Z';++key)
-                if((keys[key]&0x80) && !(previous_keys[key]&0x80))secret_cursor=0;
-        }
-    } else {
-        unlock_secret_records();sound_play_se(17);secret_cursor=0;
+    uint8_t previous_keys[256];
+    std::memcpy(previous_keys,secret_keys,sizeof(secret_keys));
+    const int mode=input_read_keyboard(secret_keys); // 46d666.
+    if(mode==2) {
+        // 46d66b retains this branch; 467740 currently returns only 0 or 1.
+        constexpr uint8_t scans[]={30,48,46,32,18,33,34,35,23,36,37,38,50,
+                                   49,24,25,16,19,31,20,22,47,17,45,21,44};
+        uint8_t converted[256]{};
+        for(int letter=0;letter<26;++letter)converted[scans[letter]]=secret_keys['A'+letter];
+        std::memcpy(secret_keys,converted,sizeof(secret_keys));
     }
-    std::memcpy(previous_keys,keys,sizeof(keys));
+    if(mode==1 || mode==2) {
+        uint8_t edges[256];
+        for(int key=0;key<256;++key)edges[key]=secret_keys[key]&~previous_keys[key];
+        constexpr uint8_t sequence[]={50,30,31,20,18,19,31,32,19,18,30,50}; // 4b7a48.
+        if(secret_cursor<12) {
+            if(edges[sequence[secret_cursor]]&0x80) {
+                ++secret_cursor;secret_time=0;
+            } else {
+                uint8_t other_keys=0;
+                for(int key=0;key<0x39;++key)other_keys|=edges[key];
+                if(other_keys&0x80)secret_cursor=0;
+            }
+        } else {
+            achievement_menu_unlock_secret_records();sound_play_se(17);secret_cursor=0;
+        }
+    }
     if(++secret_time>300)secret_cursor=secret_time=0;
 }
 
