@@ -144,7 +144,7 @@ void position_compare_windows() {
     }
 }
 void capture(Snapshot& out, ComparePhase phase) {
-    out = {};
+    std::memset(&out, 0, sizeof(out));
     out.tick = original.tick + (phase != FrameEnd && phase != MenuReady);
     out.phase = phase;
     if (native_homing.tick == out.tick) out.homing = native_homing;
@@ -960,7 +960,7 @@ int run() {
     swprintf_s(name, L"Local\\TH18Compare-%lu-State", pid);
     mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(CompareChannel), name);
     channel = static_cast<CompareChannel*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(CompareChannel)));
-    *channel = {};
+    std::memset(channel, 0, sizeof(*channel));
     launch(original.process, options.original, L"", true);
     launch(candidate, options.candidate, L"--compare-ipc " + std::to_wstring(pid) +
         L" --game-dir \"" + options.game + L"\" --user-dir \"" + options.candidate_user + L"\"", false);
