@@ -8,6 +8,10 @@ uint32_t compare_input();
 bool compare_wait_frame();
 void compare_end_frame();
 void compare_checkpoint(uint32_t phase);
+bool compare_stage_load_enter(); // Worker waits until the following A1 service segment.
+void compare_stage_load_leave(); // The loading body has actually returned.
+bool compare_service_stage_loading(); // Main A1: resource/BGM service and worker checkpoint IPC.
+void compare_shutdown(); // After all loading workers have joined.
 void compare_homing_begin(const float* attack, const float* target, float angle, float speed, int32_t life);
 void compare_homing_end(float target_angle, float delta, float step, float angle_after);
 // Only the known 15840 FrameEnd -> 15841 FrameEnd visual-RNG window.

@@ -31,6 +31,7 @@ void move_visual(AnmVm* vm, const float* position) {
 
 AnmVm* create_visual(AbilityCard* card, int script, const float* position) {
     AnmResource* ability = card_manager_ability();
+    anm_lock();
     AnmVm* vm = anm_vm_alloc(ability);
     // Native card constructors bind the frame -1 template before overriding layer.
     anm_vm_bind_script(vm, ability, script);
@@ -44,16 +45,22 @@ AnmVm* create_visual(AbilityCard* card, int script, const float* position) {
     g_visuals.push_back({card, vm, vm->handle});
     // Original effects keep their ANM lifetime while the shop suspends card logic.
     anm_manage_vm(vm, &g_visuals.back().vm);
+    anm_unlock();
     return vm;
 }
 
 void free_visuals(AbilityCard* card) {
+    anm_lock();
     for (auto it = g_visuals.begin(); it != g_visuals.end();) {
         if (it->card == card) {
-            anm_vm_free(it->vm);
+            if (it->vm) {
+                anm_vm_delete(it->vm);
+                anm_manage_vm(it->vm, nullptr);
+            }
             it = g_visuals.erase(it);
         } else ++it;
     }
+    anm_unlock();
     card->unk_1c = 0;
 }
 

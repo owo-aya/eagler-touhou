@@ -97,50 +97,51 @@ inline void put_f32(Player* p, int32_t offset, float value) {
     *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(p) + offset) = value;
 }
 
-// 488d50: replacement hides the old tree now, then A22 frees it in queue order.
-void mark_option_deleted(AnmVm* vm) {
-    if(vm->flags3&0x10000000u)return;
-    vm->flags3=(vm->flags3&~0x100u)|0x80u;
-    for(AnmVm* child=vm->child_head;child;child=child->sibling_next)mark_option_deleted(child);
-}
-
 void player_options_rebuild(Player* p) {
     const int power = g_status.power / g_status.power_step;
     const bool full = g_status.power == g_status.power_max;
     const auto* sht = static_cast<const uint8_t*>(p->sht);
     static constexpr int option_script[] = {15,17,12,10};
     static constexpr int full_script[] = {16,18,13,12};
-    auto create=[&](int script, bool front) {
+    auto create=[&](int script, bool front, AnmVm** owner) {
+        anm_lock();
         AnmVm* vm=anm_vm_alloc(player_anm(p));
         anm_vm_bind_script(vm,player_anm(p),script);
         vm->draw_layer=14;vm->flags3=(vm->flags3&~0x200000u)|0x101000u;
-        anm_vm_update(vm);vm->extra_x=0;vm->extra_y=-1000;
+        anm_vm_update(vm);
         vm->node_flags=front?2u:0u; // 45d5e0: full-power overlays use 488400, base options use 488350.
-        anm_queue_add(vm);return vm;
+        anm_queue_add(vm);
+        anm_manage_vm(vm, owner);
+        anm_unlock();
+        vm->extra_y=-1000; // 45d7f1/45dae1: after queue publication and unlock.
+        return vm;
     };
     // 0045d5e0 refreshes full-power visuals on every explicit call.
     for (int i=0;i<4;++i) {
+        anm_lock();
         if (g_option_max_vm[i]) {
-            if(full)mark_option_deleted(g_option_max_vm[i]);
+            if(full)anm_vm_delete(g_option_max_vm[i]);
             else anm_set_label(g_option_max_vm[i],1);
             anm_manage_vm(g_option_max_vm[i],nullptr);
         }
         g_option_max_vm[i]=nullptr;
+        anm_unlock();
         if(full && i<power) {
-            g_option_max_vm[i]=create(full_script[g_player_character],true);
-            anm_manage_vm(g_option_max_vm[i],&g_option_max_vm[i]);
+            create(full_script[g_player_character],true,&g_option_max_vm[i]);
         }
     }
     // 45d84d compares Player+476f8, which the follow/death paths clear.
     // The same power tier must rebuild options that have already exited.
     if (power != p->unk_476f8) {
         for (int i=0;i<4;++i) {
+            anm_lock();
             if (g_option_vm[i]) {
-                if(i<power)mark_option_deleted(g_option_vm[i]);
+                if(i<power)anm_vm_delete(g_option_vm[i]);
                 else anm_set_label(g_option_vm[i],1);
                 anm_manage_vm(g_option_vm[i],nullptr);
             }
             g_option_vm[i]=nullptr;
+            anm_unlock();
             const int q=0x670+i*0xf0;
             put_i32(p,q,i<power?2:0);
             put_i32(p,q+0xdc,0);
@@ -160,8 +161,7 @@ void player_options_rebuild(Player* p) {
                 put_f32(p,q+0xa8,*reinterpret_cast<const float*>(sht+0x40+slot*8));
                 put_f32(p,q+0xac,*reinterpret_cast<const float*>(sht+0x44+slot*8));
             }
-            g_option_vm[i]=create(option_script[g_player_character],false);
-            anm_manage_vm(g_option_vm[i],&g_option_vm[i]);
+            create(option_script[g_player_character],false,&g_option_vm[i]);
         }
         p->unk_476f8=power;
         player_reset(p); // 45dc2c: snap all 4+12 options after a tier rebuild.
@@ -416,7 +416,7 @@ void player_shot_area_init(Player* p) {
 
 int32_t player_init_from_sht(Player* p) {
     // 行 35–51：FUN_00486880(9, plXX.anm) 写 +0xC/+0x10；行 74–84 初始化 +0x14 的自机 ANM VM。
-    AnmResource* anm = anm_get(40 + g_player_character, kPlayerAnmNames[g_player_character]);
+    AnmResource* anm = anm_get(9, kPlayerAnmNames[g_player_character]);
     p->anm_player = static_cast<int32_t>(reinterpret_cast<uintptr_t>(anm));
     p->anm_player2 = p->anm_player;
     AnmVm* vm = player_anm_vm(p);
@@ -547,9 +547,9 @@ void player_destroy(Player* p) {
             anm_vm_free(pool[i].anm_vm);
         }
     }
-    // 45b115 releases plXX.anm only when Player itself is destroyed. The
-    // port caches that resource, so retire its detached VMs at this boundary.
-    anm_delete_independent(40 + g_player_character);
+    // 45b115: release the shared player slot only at actual Player teardown.
+    // Stage transfers preserve this Player and never enter this destructor.
+    anm_release_resource(9);
     std::free(p->sht);
     delete p;
 }
@@ -2074,11 +2074,13 @@ void player_system_init(uint32_t difficulty, uint32_t stage,bool new_run) {
     // 原版 0x45A7A0 载入 SHT 时注册两个线程（0x17 逻辑 / 0x1D 渲染）；
     // 渲染线程要画 +0x14 的 ANM VM，等 A 的 anm 运行时实装后再注册。
     Thread* t = thread_create(player_logic_task);
+    t->flags &= ~2u;
     thread_set_ctx(t, g_player);
     thread_set_priority(t, 0x17);
     thread_enqueue_logic(t);
     g_player->thread_logic = t;
     Thread* r = thread_create(player_render_task);
+    r->flags &= ~2u;
     thread_set_ctx(r, g_player);
     thread_set_priority(r, 0x1D);
     thread_enqueue_render(r);

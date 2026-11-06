@@ -7,11 +7,9 @@ struct GfxAnmCamera;
 void stage_background_create(const char* std_name);
 void stage_background_initialize_quads(); // 443e60, after GUI wait and before STD transition.
 void stage_background_destroy();
-void stage_background_update();
-void stage_background_render();
-void stage_background_render_upper();
 // B0x05/layer0 and B0x09/layer2 keep the STD view/projection.
 void stage_background_render_anm(int layer);
+bool stage_background_has_render_camera(); // B3 must publish an STD before B5/B9 inherit it.
 const GfxAnmCamera* stage_background_anm_camera();
 // 477ea0 / 478580 read the camera published by the STD A0x12 update.
 float stage_background_anm_value(int variable);

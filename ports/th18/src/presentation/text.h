@@ -154,3 +154,5 @@ void text_set_style(uint32_t style);
 // 而 HUD 字模来自本文件的 ascii.anm）。
 // 对话/场景文字与气泡由 sub_43a8b0 创建 7 个立绘 VM + 7 个名字 VM + 7 个文字 VM，
 // 全部跑 text.anm 风格的逐字脚本。
+
+void text_enable_tasks();

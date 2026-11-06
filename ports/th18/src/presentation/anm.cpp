@@ -13,6 +13,7 @@
 #include "dev/compare.h"
 #include "../platform/gfx.h"
 #include "../core/rng.h"
+#include "../core/app.h"
 #include "../core/thread.h"
 #include "../projectiles/laser.h"
 #include "../resources/dat.h"
@@ -39,7 +40,10 @@ void anm_vm_update_self(AnmVm* vm);
 
 namespace {
 
-constexpr int kResourceSlots = 0x200;
+constexpr int kResourceSlots = 33;
+CRITICAL_SECTION g_anm_lock;
+bool g_anm_lock_enabled;
+uint8_t g_anm_lock_depth;
 AnmVm* g_independent_head;
 AnmVm* g_independent_tail;
 
@@ -83,6 +87,7 @@ ThreadStatus update_managed(void* context)
         const uint32_t flags = stage_session_flags();
         if ((flags & 5u) != 0 && (flags & 2u) != 0) return THREAD_CONTINUE;
     }
+    anm_lock();
     AnmManager* manager = anm_manager();
     std::list<AnmVm*> pending;
     AnmVm* vm = static_cast<AnmVm*>(second ? manager->queue_head2 : manager->queue_head);
@@ -100,6 +105,7 @@ ThreadStatus update_managed(void* context)
         vm = next;
     }
     for (AnmVm* ended : pending) anm_vm_free(ended);
+    anm_unlock();
     return THREAD_CONTINUE;
 }
 
@@ -176,7 +182,7 @@ ThreadStatus draw_managed(void* context)
 {
     const int pass = static_cast<int>(reinterpret_cast<intptr_t>(context));
     const int layer = pass & 255;
-    if ((layer == 0 || layer == 2) && stage::g_stage != nullptr) {
+    if ((layer == 0 || layer == 2) && stage_background_has_render_camera()) {
         stage_background_render_anm(layer);
         return THREAD_CONTINUE;
     }
@@ -618,8 +624,10 @@ AnmResource* load_resource(int index, const char* name)
     anm_load_file(res, name);
     storage_log("anm: load_file ok segs=%u sprites=%u scripts=%u", res->segment_count,
                 res->sprite_count, res->script_count);
-    // 原版贴图上传由独立线程推进（sub_486920），这里加载即同步上传。
-    anm_upload_step(manager, res);
+    return res;
+}
+
+void initialize_templates(AnmResource* res) {
     // 486920: each script has a template advanced through frame -1 once.
     // 407420 copies that state, including its interpolation blocks, on every bind.
     for (uint32_t i = 0; i < res->script_count; ++i) {
@@ -635,8 +643,6 @@ AnmResource* load_resource(int index, const char* name)
         vm->expr_stack_a2 = -1.0f;
         anm_vm_update(vm);
     }
-    storage_log("anm: upload ok");
-    return res;
 }
 
 } // namespace
@@ -646,6 +652,8 @@ AnmManager* anm_manager()
     if (g_manager != nullptr)
         return g_manager;
 
+    InitializeCriticalSection(&g_anm_lock);
+    g_anm_lock_enabled = true;
     g_manager = static_cast<AnmManager*>(calloc(1, sizeof(AnmManager)));
     g_manager->resources = static_cast<AnmResource**>(calloc(kResourceSlots, sizeof(AnmResource*)));
     g_manager->queue_id = 1;
@@ -735,21 +743,53 @@ AnmResource* anm_get(int index, const char* name)
     AnmResource* res = manager->resources[index];
     if (res != nullptr)
         return res;
-    return load_resource(index, name);
+    res = load_resource(index, name);
+    res->upload_state = 1;
+    while (!(app_context()->runtime_flags & 0x180)) {
+        Sleep(1);
+        if (res->upload_state == 0) break;
+    }
+    return res;
 }
 
 void anm_upload_step(AnmManager* manager, AnmResource* res)
 {
-    for (uint32_t i = 0; i < res->segment_count; ++i)
-    {
-        // '@'是原格式声明的空白动态贴图；text59的暂停底图使用其中segment1。
-        if (res->segment_textures[i] == nullptr)
-        {
-            upload_segment(res, i);
-            build_segment_sprites(res, i);
+    const uint32_t segment = res->upload_state - 1;
+    upload_segment(res, segment);
+    build_segment_sprites(res, segment);
+    if (segment + 1 == res->segment_count) {
+        initialize_templates(res);
+        res->upload_state = 0;
+    } else {
+        ++res->upload_state;
+    }
+}
+
+void anm_pump_resources() {
+    for (int i = 0; i < kResourceSlots; ++i) {
+        AnmResource* resource = g_manager->resources[i];
+        if (resource && resource->upload_state != 0) {
+            anm_upload_step(g_manager, resource);
+            break;
         }
     }
-    res->upload_state = 0;
+}
+
+void anm_lock() {
+    if (g_anm_lock_enabled) { EnterCriticalSection(&g_anm_lock); ++g_anm_lock_depth; }
+}
+void anm_unlock() {
+    if (g_anm_lock_enabled) { LeaveCriticalSection(&g_anm_lock); --g_anm_lock_depth; }
+}
+void anm_shutdown() {
+    while (g_manager->queue_head) anm_vm_free(static_cast<AnmVm*>(g_manager->queue_head));
+    while (g_manager->queue_head2) anm_vm_free(static_cast<AnmVm*>(g_manager->queue_head2));
+    for (int i = 0; i < kResourceSlots; ++i) anm_release_resource(i);
+    std::free(g_manager->resources);
+    std::free(g_manager);
+    g_manager = nullptr;
+    g_anm_lock_enabled = false;
+    DeleteCriticalSection(&g_anm_lock);
 }
 
 void anm_load_image(AnmResource* res, uint32_t segment_index, const void* data, size_t size)
@@ -846,6 +886,7 @@ void anm_end_batch() {flush_sprite_batch();g_sprite_batch.active=false;}
 
 void anm_draw_layer(int layer)
 {
+    anm_lock(); // 488260 holds 521738 across the queue traversal and drawing.
     anm_begin_batch();
     AnmManager* manager = anm_manager();
     for (int second = 0; second < 2; ++second)
@@ -868,6 +909,7 @@ void anm_draw_layer(int layer)
         anm_draw_vm(vm);
       }
     anm_end_batch();
+    anm_unlock();
 }
 
 // sub_481210 / sub_480160：单 VM 绘制。这里统一按 type 8 的精灵绘制路径实现，
@@ -1921,6 +1963,7 @@ AnmVm* anm_vm_alloc(AnmResource* res)
 
 void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot)
 {
+    anm_lock(); // Port ownership links share the native VM pool/queue critical section.
     if (vm->owner_slot != nullptr) *vm->owner_slot = nullptr;
     vm->owner_slot = owner_slot;
     if (owner_slot != nullptr) *owner_slot = vm;
@@ -1931,6 +1974,14 @@ void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot)
         else g_independent_head=vm;
         g_independent_tail=vm;
     }
+    anm_unlock();
+}
+
+void anm_vm_delete(AnmVm* vm) {
+    if (vm == nullptr || (vm->flags3 & 0x10000000u)) return;
+    vm->flags3 = (vm->flags3 & ~0x100u) | 0x80u;
+    for (AnmVm* child = vm->child_head; child; child = child->sibling_next)
+        anm_vm_delete(child);
 }
 
 void anm_vm_free(AnmVm* vm)
@@ -3363,8 +3414,15 @@ void anm_execute_script(AnmVm* vm)
 
 void anm_release_resource(int index)
 {
-    anm_delete_independent(index);
     AnmResource* resource = anm_manager()->resources[index];
+    if (resource == nullptr) return; // 486fe0: fixed-slot release includes empty slots.
+    // 488da0 marks both queues before 486fc0 frees the resource payload.
+    // A0b/A22 retire these VMs without executing another script instruction.
+    for (void* head : {anm_manager()->queue_head, anm_manager()->queue_head2})
+        for (auto* vm = static_cast<AnmVm*>(head); vm != nullptr;
+             vm = static_cast<AnmVm*>(vm->node_next))
+            if (vm->anm_index == index || vm->anm_table_index == index)
+                vm->flags3 = (vm->flags3 & ~0x100u) | 0x80u;
     for (uint32_t i = 0; i < resource->segment_count; ++i)
         if (resource->segment_textures[i])
             static_cast<IDirect3DTexture9*>(resource->segment_textures[i])->Release();

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "core/app.h"
 #include "core/input.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
@@ -11,12 +12,14 @@
 
 struct PauseHelp {
     AnmResource* resource;
+    volatile bool ready = false;
     AnmVm* choices[7]{};
     AnmVm* image = nullptr;
     void* image_data = nullptr;
     size_t image_size = 0;
     int state = 0;
-    int page_state = 0;
+    volatile int page_state = 0;
+    char image_name[16];
     int selection = 0;
     float time = -1.0f;
     float origin_x = 32.0f;
@@ -26,6 +29,7 @@ namespace {
 AnmVm* create_vm(PauseHelp* page, int script, AnmVm** slot) {
     // Returning from a picture can precede the old directory's staggered exit.
     if (*slot != nullptr) anm_manage_vm(*slot, nullptr);
+    anm_lock();
     AnmVm* vm = anm_vm_alloc(page->resource);
     anm_vm_bind_script(vm, page->resource, script);
     vm->flags3 |= 0x1000u;
@@ -33,6 +37,7 @@ AnmVm* create_vm(PauseHelp* page, int script, AnmVm** slot) {
     anm_vm_update(vm);
     vm->node_flags = 4;
     anm_queue_add(vm);
+    anm_unlock();
     anm_manage_vm(vm, slot);
     return vm;
 }
@@ -49,19 +54,34 @@ void leave_choices(PauseHelp* page) {
         if (vm != nullptr) anm_set_label(vm, 1);
 }
 
+unsigned __stdcall load_resource(void* context) {
+    auto* page = static_cast<PauseHelp*>(context);
+    page->resource = anm_get(0x13, "help.anm");
+    app_finish_worker();
+    page->ready = true;
+    return 0;
+}
+
+unsigned __stdcall load_image(void* context) {
+    auto* page = static_cast<PauseHelp*>(context);
+    page->image_data = file_read(page->image_name, &page->image_size, false);
+    page->page_state = 3; // 444ec0 publishes bytes; A logic owns GPU transfer.
+    app_finish_worker();
+    return 0;
+}
+
 void open_image(PauseHelp* page) {
     page->page_state = 2;
     page->time = -1.0f;
-    char name[16];
-    std::snprintf(name, sizeof(name), "help_%02d.png", page->selection + 1);
-    page->image_data = file_read(name, &page->image_size, false);
+    std::snprintf(page->image_name, sizeof(page->image_name), "help_%02d.png", page->selection + 1);
+    app_start_worker(load_image, page);
     leave_choices(page);
 }
 } // namespace
 
 PauseHelp* pause_help_create() {
     auto* page = new PauseHelp;
-    page->resource = anm_get(0x13, "help.anm");
+    app_start_worker(load_resource, page);
     return page;
 }
 
@@ -72,6 +92,7 @@ PauseHelp* title_help_create() {
 }
 
 void pause_help_destroy(PauseHelp* page) {
+    app_join_worker();
     for (AnmVm* vm : page->choices)
         if (vm != nullptr) anm_vm_free(vm);
     if (page->image != nullptr) anm_vm_free(page->image);
@@ -82,6 +103,7 @@ void pause_help_destroy(PauseHelp* page) {
 
 // 004451c0: directory, image opening, image browsing and twenty-frame page turns.
 bool pause_help_update(PauseHelp* page) {
+    if (!page->ready) return false;
     const int timer = static_cast<int>(page->time);
     if (page->state == 0) {
         page->state = 1;
@@ -114,7 +136,7 @@ bool pause_help_update(PauseHelp* page) {
                 page->page_state = 0;
                 page->time = 0.0f;
             }
-        } else if (page->page_state == 2) {
+        } else if (page->page_state == 3) {
             anm_load_image(page->resource, 1, page->image_data, page->image_size);
             std::free(page->image_data);
             page->image_data = nullptr;

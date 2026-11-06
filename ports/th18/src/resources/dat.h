@@ -39,6 +39,7 @@ struct DatFile {
 };
 
 // sub_46eb80: 打开归档，成功返回 true（原版失败直接走错误处理，不返回）。
+void dat_init(); // WinMain initializes 521690 before config/score reads.
 bool dat_open(const char* path);
 // sub_46ec50: 释放归档。
 void dat_close();

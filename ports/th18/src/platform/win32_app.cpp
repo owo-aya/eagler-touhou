@@ -15,6 +15,7 @@
 #include "platform/input.h"
 #include "platform/win32_app.h"
 #include "presentation/sound.h"
+#include "presentation/anm.h"
 #include "presentation/text.h"
 #include "resources/dat.h"
 #include "replay/replay.h"
@@ -34,6 +35,7 @@ static ThreadStatus app_logic_step(void* ctx) {
     sound_update();
     input_update(compare_enabled() ? compare_input() : input_sample_device());
     frame_update(input_frame());
+    if (!compare_service_stage_loading()) return THREAD_STOP_ZERO;
     return app_context_step(ctx);
 }
 
@@ -117,7 +119,9 @@ namespace {
 
 ThreadStatus draw_fps(void*) {
     // 43a340 at B0x52, before the final ASCII pass; 41a110 selects style 1.
-    if(app_context()->state==4 || app_context()->state==0xf)return THREAD_CONTINUE;
+    // 43a343 reads requested state (4cd5e8); 43a368 also requires the text owner.
+    if(app_context()->next_state==4 || app_context()->next_state==0xf || text_manager()==nullptr)
+        return THREAD_CONTINUE;
     text_set_group(0);text_set_life(0);text_set_style(1);
     text_set_alignment(1,1);text_set_size(2,2);
     text_set_color(g_frame_fps<30?0xff5050ffu:g_frame_fps<40?0xffa0a0ffu:0xffffffffu);
@@ -174,9 +178,8 @@ void resolve_dirs(char* game_dir, size_t game_cap, char* user_dir, size_t user_c
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CLOSE:
-        // 原版 FUN_00453460：窗口关闭请求（DAT_004cd624 无 0x180 时）置请求状态 3，
-        // 由状态机走清理流程后 app 线程返回 STOP_ZERO 退出主循环。
-        app_context()->next_state = 3;
+        if ((app_context()->runtime_flags & 0x180) == 0)
+            app_context()->runtime_flags |= 0x80;
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
@@ -191,6 +194,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 int platform_run(HINSTANCE hinst) {
     compare_parse_command_line();
     timeBeginPeriod(1);
+    dat_init();
 
     char game_dir[520];
     char user_dir[520];
@@ -251,7 +255,6 @@ int platform_run(HINSTANCE hinst) {
     // FUN_00453460 每帧还会推进文字系统（DAT_004cf2ac）与 BGM（CSound）。
     game_data_init();
     storage_log("init: game_data ok");
-    text_create();
     Thread* fps_task=thread_create(draw_fps);fps_task->flags|=2;
     thread_set_priority(fps_task,0x52);thread_enqueue_render(fps_task);
     storage_log("init: text ok");
@@ -260,11 +263,11 @@ int platform_run(HINSTANCE hinst) {
     sound_set_se_volume(storage_config().data[0x4b]);
     storage_log("init: sound ok");
 
-    // 原版 FUN_00453db0：app 主线程进入 A 队列，优先级 1；创建时处于暂停标记。
+    // 原版 FUN_00453db0：app 主线程进入 A 队列，优先级 1，flags bit1 置位启用。
     Thread* app_thread = thread_create(app_logic_step);
     thread_set_priority(app_thread, 1);
     thread_set_ctx(app_thread, app_context());
-    thread_set_paused(app_thread, true);
+    thread_set_enabled(app_thread, true);
     thread_enqueue_logic(app_thread);
 
     const double step = 1.0 / LOGIC_FPS;
@@ -287,6 +290,7 @@ int platform_run(HINSTANCE hinst) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
                 app_context_shutdown();
+                compare_shutdown();
                 stage_dispatchers_shutdown();
                 save_window_position();
                 storage_config_save();
@@ -294,6 +298,8 @@ int platform_run(HINSTANCE hinst) {
                 thread_remove(fps_task);
                 text_destroy(text_manager());
                 game_data_shutdown();
+                anm_shutdown();
+                thread_manager_shutdown();
                 dat_close();
                 input_devices_shutdown();
                 gfx_shutdown();
@@ -343,6 +349,7 @@ int platform_run(HINSTANCE hinst) {
             compare_end_frame();
             if (rc <= 0) {
                 app_context_shutdown();
+                compare_shutdown();
                 stage_dispatchers_shutdown();
                 save_window_position();
                 storage_config_save();
@@ -352,6 +359,8 @@ int platform_run(HINSTANCE hinst) {
                 thread_remove(fps_task);
                 text_destroy(text_manager());
                 game_data_shutdown();
+                anm_shutdown();
+                thread_manager_shutdown();
                 dat_close();
                 input_devices_shutdown();
                 gfx_shutdown();

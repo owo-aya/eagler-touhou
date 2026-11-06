@@ -26,6 +26,7 @@ static const CryptParam kCryptParams[8] = {
 };
 
 static DatFile g_dat;
+static CRITICAL_SECTION g_file_lock;
 
 static HANDLE file_open_read(const char* path)
 {
@@ -330,6 +331,8 @@ static int crypt_param_index(const char* name)
 }
 
 // sub_46eb80 + sub_46ee90: 打开 DAT，解析条目表。
+void dat_init() { InitializeCriticalSection(&g_file_lock); }
+
 bool dat_open(const char* path)
 {
     HANDLE handle = file_open_read(path);
@@ -404,10 +407,11 @@ void dat_close()
     g_dat.count = 0;
     CloseHandle(g_dat.handle);
     g_dat.handle = nullptr;
+    DeleteCriticalSection(&g_file_lock);
 }
 
 // sub_46ed10: 按名读条目。
-void* dat_read(const char* name, size_t* out_size)
+static void* dat_read_unlocked(const char* name, size_t* out_size)
 {
     const DatEntry* found = nullptr;
     for (uint32_t i = 0; i < g_dat.count; ++i) {
@@ -457,6 +461,13 @@ int dat_count()
     return (int)g_dat.count;
 }
 
+void* dat_read(const char* name, size_t* out_size) {
+    EnterCriticalSection(&g_file_lock);
+    void* result = dat_read_unlocked(name, out_size);
+    LeaveCriticalSection(&g_file_lock);
+    return result;
+}
+
 const DatEntry* dat_entry(int index)
 {
     if (index < 0 || (uint32_t)index >= g_dat.count)
@@ -465,7 +476,7 @@ const DatEntry* dat_entry(int index)
 }
 
 // sub_402060: 全游戏统一读入口。
-void* file_read(const char* path, size_t* out_size, bool external)
+static void* file_read_unlocked(const char* path, size_t* out_size, bool external)
 {
     if (!external) {
         const char* base = path;
@@ -494,6 +505,13 @@ void* file_read(const char* path, size_t* out_size, bool external)
     if (out_size)
         *out_size = size;
     return data;
+}
+
+void* file_read(const char* path, size_t* out_size, bool external) {
+    EnterCriticalSection(&g_file_lock);
+    void* result = file_read_unlocked(path, out_size, external);
+    LeaveCriticalSection(&g_file_lock);
+    return result;
 }
 
 bool file_exists(const char* path)

@@ -20,13 +20,25 @@
 #include "presentation/anm.h"
 #include "presentation/title.h"
 #include "presentation/msg.h"
+#include "presentation/sound.h"
 #include "replay/replay.h"
 
 namespace {
-bool enabled, started, quitting;
+bool enabled;
+volatile bool started, quitting;
 uint32_t tick, input;
 HANDLE ready, resume, controller, mapping;
 CompareChannel* channel;
+HANDLE load_entered, load_allowed, load_finished, load_checkpoint, load_checkpoint_resume, load_quit;
+volatile bool loading;
+
+void quit_compare() {
+    quitting = true;
+    if ((app_context()->runtime_flags & 0x180) == 0) app_context()->runtime_flags |= 0x80;
+    SetEvent(load_allowed);
+    SetEvent(load_checkpoint_resume);
+    SetEvent(load_quit);
+}
 CompareHoming homing;
 CompareVisualRng visual_rng;
 CompareCancel cancel_trace;
@@ -232,10 +244,10 @@ void publish(ComparePhase phase) {
     SetEvent(ready);
     HANDLE waits[] = {resume, controller};
     if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0) {
-        quitting = true;
+        quit_compare();
         return;
     }
-    quitting = channel->quit != 0;
+    if (channel->quit != 0) quit_compare();
     input = channel->input;
     initialized = channel->initialize != 0;
     if (initialized) rng_reset(uint16_t(channel->seed));
@@ -259,6 +271,12 @@ void compare_parse_command_line() {
             swprintf_s(name, L"Local\\TH18Compare-%lu-State", pid);
             mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
             channel = static_cast<CompareChannel*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(CompareChannel)));
+            load_entered = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            load_allowed = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            load_finished = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            load_checkpoint = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            load_checkpoint_resume = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            load_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             enabled = true;
         }
     }
@@ -301,7 +319,69 @@ void compare_end_frame() {
     }
 }
 void compare_checkpoint(uint32_t phase) {
+    if (started && loading && phase == StageCards) {
+        SetEvent(load_checkpoint);
+        HANDLE waits[] = {load_checkpoint_resume, load_quit, controller};
+        if (WaitForMultipleObjects(3, waits, FALSE, INFINITE) != WAIT_OBJECT_0) quit_compare();
+        return;
+    }
     if (started) publish(static_cast<ComparePhase>(phase));
+}
+
+bool compare_stage_load_enter() {
+    if (!enabled || !started) return true;
+    if (quitting) return false;
+    ResetEvent(load_allowed);
+    ResetEvent(load_finished);
+    ResetEvent(load_checkpoint);
+    ResetEvent(load_checkpoint_resume);
+    loading = true;
+    SetEvent(load_entered);
+    HANDLE waits[] = {load_allowed, load_quit, controller};
+    if (WaitForMultipleObjects(3, waits, FALSE, INFINITE) != WAIT_OBJECT_0) quit_compare();
+    return !quitting;
+}
+
+void compare_stage_load_leave() {
+    if (!enabled || !started) return;
+    loading = false;
+    SetEvent(load_finished);
+}
+
+bool compare_service_stage_loading() {
+    if (!enabled || !started) return true;
+    if (quitting) return false;
+    if (stage_session() == nullptr || (stage_session_flags() & 4) == 0) return true;
+
+    // The creation frame has already published FrameEnd. The worker is held
+    // before its loading body, including when its OS entry has not run yet.
+    HANDLE entry_waits[] = {load_entered, load_quit, controller};
+    if (WaitForMultipleObjects(3, entry_waits, FALSE, INFINITE) != WAIT_OBJECT_0) quit_compare();
+    SetEvent(load_allowed);
+    for (;;) {
+        // Development service does not advance a game task, input, or fading.
+        anm_pump_resources();
+        bgm_flush();
+        HANDLE waits[] = {load_checkpoint, load_finished, controller};
+        const DWORD result = WaitForMultipleObjects(3, waits, FALSE, 1);
+        if (result == WAIT_OBJECT_0) {
+            publish(StageCards);
+            SetEvent(load_checkpoint_resume);
+        } else if (result == WAIT_OBJECT_0 + 1) break;
+        else if (result == WAIT_OBJECT_0 + 2) quit_compare();
+    }
+    ResetEvent(load_entered);
+    return !quitting;
+}
+
+void compare_shutdown() {
+    if (!enabled) return;
+    UnmapViewOfFile(channel);
+    for (HANDLE handle : {load_entered, load_allowed, load_finished, load_checkpoint,
+                          load_checkpoint_resume, load_quit, ready, resume, controller, mapping})
+        CloseHandle(handle);
+    channel = nullptr;
+    enabled = false;
 }
 void compare_homing_begin(const float* attack, const float* target, float angle, float speed, int32_t life) {
     homing = {};

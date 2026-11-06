@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <windows.h>
+#include <process.h>
 
 #include "core/app.h"
 #include "core/game_session.h"
@@ -18,9 +20,12 @@
 
 namespace {
 struct Ending {
+    AppWorker worker;
+    volatile bool loading;
+    int loading_slot;
+    const char* loading_name;
     Thread* logic;
-    Thread* fade_logic;
-    Thread* fade_render;
+    Thread* render;
     uint8_t* file;
     const uint8_t* cursor;
     AnmVm* words[5];
@@ -35,16 +40,37 @@ struct Ending {
     bool first_staff;
     bool viewing;
     bool finished;
-    bool retired;
     bool staff;
-    bool fading;
+};
+// 42be70 creates a separate 0x40-byte ScreenEffect for each opcode 13/14.
+struct EndingFade {
+    Thread* logic;
+    Thread* render;
+    EndingFade* previous;
+    EndingFade* next;
     bool fade_out;
-    int fade_duration;
-    float fade_time;
-    uint32_t fade_alpha;
+    int duration;
+    float time;
+    uint32_t alpha;
 };
 Ending* g_ending;
-Ending* g_finishing_ending;
+EndingFade* g_fades;
+ThreadStatus update_fade(void* context);
+ThreadStatus draw_fade(void* context);
+
+void delete_fade(EndingFade* fade) {
+    if (fade->previous) fade->previous->next = fade->next;
+    else g_fades = fade->next;
+    if (fade->next) fade->next->previous = fade->previous;
+    delete fade;
+}
+
+void finish_fade(void* context) {
+    auto* fade = static_cast<EndingFade*>(context);
+    thread_remove(fade->logic);
+    thread_remove(fade->render);
+    delete_fade(fade);
+}
 
 void load_message(Ending* ending, const char* name) {
     std::free(ending->file);
@@ -57,6 +83,7 @@ void load_message(Ending* ending, const char* name) {
 }
 
 AnmVm* create_vm(AnmResource* resource, int script, AnmVm** owner) {
+    anm_lock();
     AnmVm* vm = anm_vm_alloc(resource);
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000u;
@@ -64,6 +91,7 @@ AnmVm* create_vm(AnmResource* resource, int script, AnmVm** owner) {
     vm->rot_z = 0.0f;
     anm_vm_update_self(vm);
     anm_queue_add(vm);
+    anm_unlock();
     *owner = vm;
     anm_manage_vm(vm, owner);
     return vm;
@@ -87,7 +115,18 @@ void decode_line(const uint8_t* input, char* output) {
 }
 
 // 42be70: return true only when the script itself ends.
+unsigned __stdcall load_picture_resource(void* context) {
+    auto* ending = static_cast<Ending*>(context);
+    ending->resources[ending->loading_slot] = anm_get(20 + ending->loading_slot, ending->loading_name);
+    ending->loading = false;
+    text_loading_stop();
+    ending->worker.working = 0;
+    ending->worker.done = 1;
+    return 0;
+}
+
 bool execute_message(Ending* ending) {
+    if (ending->loading) return false; // 42be70 +74 bit4 blocks interpretation.
     for (;;) {
         const uint8_t* instruction = ending->cursor;
         const int time = *reinterpret_cast<const uint16_t*>(instruction);
@@ -146,8 +185,15 @@ bool execute_message(Ending* ending) {
                         anm_vm_free(picture);
                 anm_release_resource(20 + slot);
             }
-            ending->resources[slot] = anm_get(20 + slot, reinterpret_cast<const char*>(payload + 4));
-            text_loading_stop();
+            ending->loading = true;
+            ending->loading_slot = slot;
+            ending->loading_name = reinterpret_cast<const char*>(payload + 4);
+            app_join_worker(ending->worker);
+            ending->worker.entry = load_picture_resource;
+            ending->worker.working = 1;
+            ending->worker.done = 0;
+            ending->worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0,
+                load_picture_resource, ending, 0, &ending->worker.id));
             ending->cursor = next;
             // 42cb10 resumes the interpreter after the resource-loader step.
             return false;
@@ -185,13 +231,26 @@ bool execute_message(Ending* ending) {
             continue;
         }
         case 13:
-        case 14:
-            ending->fading = true;
-            ending->fade_out = opcode == 14;
-            ending->fade_time = 0;
-            ending->fade_duration = args[0];
-            ending->fade_alpha = 0;
+        case 14: {
+            auto* fade = new EndingFade{};
+            fade->next = g_fades;
+            if (g_fades) g_fades->previous = fade;
+            g_fades = fade;
+            fade->fade_out = opcode == 14;
+            fade->duration = args[0];
+            fade->logic = thread_create(update_fade);
+            fade->logic->flags |= 2;
+            thread_set_ctx(fade->logic, fade);
+            thread_set_priority(fade->logic, 0x14);
+            thread_enqueue_logic(fade->logic);
+            fade->render = thread_create(draw_fade);
+            fade->render->flags |= 2;
+            thread_set_ctx(fade->render, fade);
+            thread_set_priority(fade->render, 0x5b);
+            thread_enqueue_render(fade->render);
+            fade->logic->on_paused = finish_fade; // 476040 removes both tasks.
             break;
+        }
         }
         ending->cursor = next;
     }
@@ -214,34 +273,26 @@ ThreadStatus update(void* context) {
 }
 
 ThreadStatus update_fade(void* context) {
-    auto* ending = static_cast<Ending*>(context);
-    if (!ending->fading) return THREAD_CONTINUE;
-    const int duration = ending->fade_duration;
+    auto* fade = static_cast<EndingFade*>(context);
+    const int duration = fade->duration;
     if (duration != 0) {
-        const float progress = ending->fade_time * 255.0f / duration;
-        ending->fade_alpha = ending->fade_out ?
-            (ending->fade_time >= duration ? 255u : static_cast<uint32_t>(progress)) :
-            (ending->fade_time >= duration ? 0u : static_cast<uint32_t>(255.0f - progress));
+        const float progress = fade->time * 255.0f / duration;
+        fade->alpha = fade->fade_out ?
+            (fade->time >= duration ? 255u : static_cast<uint32_t>(progress)) :
+            (fade->time >= duration ? 0u : static_cast<uint32_t>(255.0f - progress));
     }
-    if (static_cast<int>(ending->fade_time) >= duration + (ending->fade_out ? 2 : 0))
-        ending->fading = false;
-    else ending->fade_time += stage::g_speed_scale;
-    if(!ending->fading && ending->retired) {
-        thread_remove(ending->fade_render);
-        g_finishing_ending=nullptr;
-        delete ending;
-        return THREAD_DONE;
-    }
+    if (static_cast<int>(fade->time) >= duration + (fade->fade_out ? 2 : 0))
+        return THREAD_PAUSED;
+    fade->time += stage::g_speed_scale;
     return THREAD_CONTINUE;
 }
 
 ThreadStatus draw_fade(void* context) {
-    const auto* ending = static_cast<const Ending*>(context);
-    if (!ending->fading) return THREAD_CONTINUE;
+    const auto* fade = static_cast<const EndingFade*>(context);
     gfx_select_camera(2);
     IDirect3DDevice9* device = gfx_device();
     struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const uint32_t color = ending->fade_alpha << 24;
+    const uint32_t color = fade->alpha << 24;
     const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
     const Vertex vertices[] = {{0,0,0,1,color}, {width,0,0,1,color},
                               {0,height,0,1,color}, {width,height,0,1,color}};
@@ -290,41 +341,31 @@ void ending_create(int ending_index, bool viewing) {
     ending->logic->flags |= 2;
     thread_set_priority(ending->logic, 0x24);
     thread_enqueue_logic(ending->logic);
-    ending->fade_logic = thread_create(update_fade);
-    thread_set_ctx(ending->fade_logic, ending);
-    ending->fade_logic->flags |= 2;
-    thread_set_priority(ending->fade_logic, 0x14);
-    thread_enqueue_logic(ending->fade_logic);
-    ending->fade_render = thread_create(draw_fade);
-    thread_set_ctx(ending->fade_render, ending);
-    thread_set_priority(ending->fade_render, 0x5b);
-    thread_enqueue_render(ending->fade_render);
+    // 42b650: 42bc50 is the Ending controller's immediately enabled empty B49.
+    ending->render = thread_create([](void*) {return THREAD_CONTINUE;});
+    ending->render->flags |= 2;
+    thread_set_ctx(ending->render, ending);
+    thread_set_priority(ending->render, 0x49);
+    thread_enqueue_render(ending->render);
 }
 
 void ending_destroy() {
     Ending* ending = g_ending;
+    app_join_worker(ending->worker);
     thread_remove(ending->logic);
+    thread_remove(ending->render);
     for (AnmVm* word : ending->words) anm_vm_free(word);
     for (AnmVm* picture : ending->pictures) anm_vm_free(picture);
     for (int slot = 0; slot < 4; ++slot)
         if (ending->resources[slot] != nullptr) anm_release_resource(20 + slot);
     std::free(ending->file);
     g_ending = nullptr;
-    // 42be70's screen effect is independently scheduled. Its final two black
-    // frames outlive the MSG controller when the achievement page resumes.
-    if(ending->fading) {
-        ending->retired=true;g_finishing_ending=ending;
-    } else {
-        thread_remove(ending->fade_logic);thread_remove(ending->fade_render);
-        delete ending;
-    }
+    delete ending;
 }
 
 void ending_finish_fade_shutdown() {
-    if(g_finishing_ending) {
-        thread_remove(g_finishing_ending->fade_logic);
-        thread_remove(g_finishing_ending->fade_render);
-        delete g_finishing_ending;g_finishing_ending=nullptr;
+    while (g_fades) {
+        finish_fade(g_fades);
     }
 }
 

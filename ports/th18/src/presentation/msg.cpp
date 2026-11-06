@@ -420,7 +420,7 @@ void msg_update()
             const int slot = integer(instruction);
             const Character& character = kCharacters[session().stage - 1][slot];
             const bool player = instruction->type == MSG_LEFT_CREATE && slot == 0;
-            AnmResource* resource = player ? anm_manager()->resources[40 + session().player] :
+            AnmResource* resource = player ? anm_manager()->resources[9] :
                 character_resource(character.animation);
             create_vm(resource, player ? kPlayerPortrait[session().player] : character.portrait,
                       (instruction->type == MSG_LEFT_CREATE ? g_left : g_right)[slot]);

@@ -70,7 +70,13 @@ CardOption* create_option(AbilityCard* card, int y, int script) {
     if (option == nullptr) return nullptr;
 
     option->active = 2;
-    if (option->vm != nullptr) anm_vm_free(option->vm);
+    anm_lock();
+    if (option->vm != nullptr) {
+        anm_vm_delete(option->vm);
+        anm_manage_vm(option->vm, nullptr);
+        option->vm = nullptr;
+    }
+    anm_unlock();
     option->owner_number = card->slot_index;
     option->normal_x = option->focus_x = 0;
     option->normal_y = option->focus_y = y * 128;
@@ -82,23 +88,32 @@ CardOption* create_option(AbilityCard* card, int y, int script) {
     option->snap = 1;
 
     AnmResource* ability = card_manager_ability();
+    anm_lock();
     option->vm = anm_vm_alloc(ability);
     anm_vm_bind_script(option->vm, ability, script);
     option->vm->draw_layer = 14;
     option->vm->flags3 = (option->vm->flags3 & ~0x200000u) | 0x101000u;
     anm_vm_update(option->vm);
     option->vm->extra_x = 0.0f;
-    option->vm->extra_y = -1000.0f;
+    option->vm->extra_y = 0.0f;
     option->vm->extra_z = 0.0f;
-    card->unk_1c = static_cast<int32_t>(anm_queue_add(option->vm));
+    const uint32_t handle=anm_queue_add(option->vm);
     anm_manage_vm(option->vm, &option->vm);
+    anm_unlock();
+    card->unk_1c = static_cast<int32_t>(handle);
+    option->vm->extra_y = -1000.0f; // 40a999: lookup/publication follows unlock.
     return option;
 }
 
 void release_option(CardOption* option) {
     if (option == nullptr) return;
-    if (option->vm != nullptr) anm_vm_free(option->vm);
+    anm_lock();
+    if (option->vm != nullptr) {
+        anm_vm_delete(option->vm);
+        anm_manage_vm(option->vm, nullptr);
+    }
     option->vm = nullptr;
+    anm_unlock();
     option->active = 0;
     option->flags &= ~2u;
     option->death_notified = 0;
