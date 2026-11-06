@@ -10,6 +10,7 @@
 #include "core/rng.h"
 #include "player/player.h"
 #include "player/bomb.h"
+#include "gameplay/spell.h"
 #include "cards/card_manager.h"
 #include "stage/session.h"
 #include "stage/enemy.h"
@@ -110,6 +111,23 @@ void publish(ComparePhase phase) {
     // Match the original collector's absent-session representation.
     f[FieldSessionFlags] = stage_session() ? stage_session_flags() : 0;
     f[FieldReplayFrame] = replay_compare_frame();
+    if (f[FieldStage] == 2 && f[FieldReplayFrame] >= 6853 && f[FieldReplayFrame] <= 7217) {
+        out.boss.active = 1;
+        auto* b = out.boss.fields;
+        if (const auto* enemy = stage::find_enemy(0xa9)) {
+            b[0] = 1; b[1] = enemy->id;
+            std::memcpy(b + 2, &enemy->health, 6 * sizeof(uint32_t));
+            b[8] = enemy->phase_previous; b[9] = enemy->phase_time; b[10] = float_bits(enemy->phase_fraction);
+            b[11] = enemy->flag; b[12] = enemy->flags6238 & 3; b[13] = enemy->state6320;
+            b[14] = float_bits(enemy->alpha); b[27] = float_bits(enemy->local_slowdown);
+        }
+        const auto* spell = spell_manager();
+        b[15] = spell->id; b[16] = spell->flags & 0x23; b[17] = spell->bonus;
+        b[18] = spell->initial_bonus; b[19] = spell->time_limit;
+        b[20] = spell->timer_previous; b[21] = spell->timer; b[22] = float_bits(spell->timer_fraction);
+        b[23] = spell->frame_count;
+        b[24] = bomb_active(); b[25] = bomb_elapsed_frames(); b[26] = bomb_spell_penalty();
+    }
     f[FieldCardCount] = card_manager_card_count();
     f[FieldSelectedCard] = card_manager_selected_id();
     for (uint32_t i = 0; i < f[FieldCardCount]; ++i) {

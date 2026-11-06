@@ -199,6 +199,26 @@ void capture(Snapshot& out, ComparePhase phase) {
     f[FieldSessionFlags] = session ? word(session + 0xb0) : 0;
     uint32_t replay = word(kReplayPointer);
     if (replay && session) f[FieldReplayFrame] = word(replay + 0x20c);
+    if (f[FieldStage] == 2 && f[FieldReplayFrame] >= 6853 && f[FieldReplayFrame] <= 7217) {
+        out.boss.active = 1;
+        auto* b = out.boss.fields;
+        const uint32_t enemies = word(kEnemyManagerPointer);
+        for (uint32_t node = word(enemies + 0x18c); node; node = word(node + 4)) {
+            const uint32_t enemy = word(node);
+            if (word(enemy + 0x6830) != 0xa9) continue;
+            b[0] = 1; b[1] = 0xa9;
+            read(enemy + 0x6220, b + 2, 6 * sizeof(uint32_t));
+            read(enemy + 0x14e8, b + 8, 3 * sizeof(uint32_t));
+            b[11] = word(enemy + 0x635c); b[12] = word(enemy + 0x6238) & 3; b[13] = word(enemy + 0x6320);
+            b[14] = word(enemy + 0x6358); b[27] = word(enemy + 0x1510);
+            break;
+        }
+        const uint32_t spell = word(0x4cf2c0), bomb = word(0x4cf2b8);
+        b[15] = word(spell + 0x74); b[16] = word(spell + 0x78) & 0x23;
+        b[17] = word(spell + 0x7c); b[18] = word(spell + 0x80); b[19] = word(spell + 0x84);
+        read(spell + 0x20, b + 20, 3 * sizeof(uint32_t)); b[23] = word(spell + 0x8c);
+        b[24] = word(bomb + 0x30) != 0; b[25] = word(bomb + 0x38); b[26] = word(bomb + 0x68) != 0;
+    }
     uint32_t manager = word(kCardManagerPointer);
     f[FieldSelectedCard] = 0xffffffffu;
     if (manager) {
@@ -609,6 +629,12 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
     for (size_t i = 0; i < kCompareFieldCount; ++i)
         std::printf("  %-25s %08x  %08x%s\n", kCompareFieldNames[i], a.fields[i], b.fields[i],
             a.fields[i] == b.fields[i] ? "" : " *");
+    if (a.boss.active || b.boss.active) {
+        std::printf("  finite Boss0xa9 active=%u/%u\n", a.boss.active, b.boss.active);
+        for (size_t i = 0; i < kCompareBossFieldCount; ++i)
+            std::printf("    %-27s %08x  %08x%s\n", kCompareBossNames[i], a.boss.fields[i], b.boss.fields[i],
+                a.boss.fields[i] == b.boss.fields[i] ? "" : " *");
+    }
     for (const auto* snapshot : {&a, &b}) {
         const auto& h = snapshot->homing;
         if (!h.present) continue;
@@ -735,6 +761,12 @@ bool compare(bool report = true) {
             name = card_name.c_str(); x = av[j]; y = bv[j]; break;
         }
         break;
+    }
+    if (!name && a.boss.active && b.boss.active) {
+        for (size_t i = 0; i < kCompareBossFieldCount; ++i) if (a.boss.fields[i] != b.boss.fields[i]) {
+            card_name = "finite_boss0xa9." + std::string(kCompareBossNames[i]);
+            name = card_name.c_str(); x = a.boss.fields[i]; y = b.boss.fields[i]; break;
+        }
     }
     if (!name) return true;
     if (!report) return false;

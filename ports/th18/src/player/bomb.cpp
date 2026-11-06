@@ -511,4 +511,5 @@ void bomb_marisa_hit(const float* pos) {
     velocity[1] = std::sin(g_angle) * 6.5f;
 }
 int bomb_elapsed_frames() { return g_timer; }
+bool bomb_spell_penalty() { return g_spell_penalty; }
 void bomb_set_card_active(bool active) { g_card_active = active; }

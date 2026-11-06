@@ -75,6 +75,18 @@ struct CompareVisualRng {
     uint32_t boundaries[3][8];
     CompareVisualRngCall calls[256];
 };
+inline constexpr const char* kCompareBossNames[] = {
+    "present", "id", "health", "max_health", "phase_health", "scaled_health", "threshold", "damage_total",
+    "phase.previous", "phase.current", "phase.float_bits", "enemy.flags", "health_flags", "invulnerability",
+    "bomb_damage_scale_bits", "spell.id", "spell.flags_23", "spell.bonus", "spell.initial_bonus", "spell.limit",
+    "spell.previous", "spell.current", "spell.float_bits", "spell.frames", "bomb.active", "bomb.clock", "bomb.penalty",
+    "local_slowdown_bits"
+};
+inline constexpr size_t kCompareBossFieldCount = sizeof(kCompareBossNames) / sizeof(*kCompareBossNames);
+struct CompareBoss {
+    uint32_t active;
+    uint32_t fields[kCompareBossFieldCount]; // Boss 0xa9, stage2 replay6853..7217 only.
+};
 inline constexpr const char* kCompareShotNames[] = {
     "slot", "flags", "x_bits", "y_bits", "z_bits", "angle_bits", "width_bits", "height_bits",
     "life_previous", "life", "life_float_bits", "damage", "damage_accum", "damage_max",
@@ -87,6 +99,7 @@ struct Snapshot {
     CompareClear clear;
     CompareHoming homing; // One attack36/target0x72 callback; observation only.
     CompareVisualRng visual_rng; // One known first-difference window; p only.
+    CompareBoss boss;
     uint32_t breakwave_count;
     CompareBreakwave breakwaves[1024];
     CompareCard cards[256];
