@@ -73,6 +73,7 @@ struct EnemyBullet {
     int outside_delay=5; // 424fe0 +670: five updates before screen culling.
     int cancel_script,cancel_flag; // +674 / +678, independent of the drop mode.
     bool suspended; // +20 bit 0x200, set while ET4000000 is waiting.
+    float acceleration[32],accel_angle[32]; // ET4 +b18/+b1c, ET200000 +da0/+da4.
 };
 static constexpr int bullet_render_buckets[]={5,5,5,5,3,3,3,3,4,4,4,3,4,4,4,4,3,3,1,1,2,2,2,1,1,2,2,2,2,1,1,3,0,2,5,4,4,3,2,3,3,3,3,2,1,1,0,0};
 static std::list<EnemyBullet> g_enemy_bullets;
@@ -172,22 +173,45 @@ static float bullet_turn_angle(float angle) {
     while(angle<-3.14159265f){angle+=6.283185307f;if(counter++>0x20)break;}
     return angle;
 }
+// 429bc0 writes XY only, rounding after multiplying the x87 trig results.
+static void bullet_polar(float angle,float radius,float* destination) {
+    __asm {
+        fld angle
+        fsincos
+        fmul radius
+        mov eax,destination
+        fstp dword ptr [eax]
+        fmul radius
+        fstp dword ptr [eax+4]
+    }
+}
 // 425b40 is shared by acceleration and stop/turn ET commands.
 static float bullet_resolve_angle(const EnemyBullet& b,float value,float spread) {
     if(value<=-999990)return b.angle;
     if(value>=2999990 && value<4999990) {
-        const float random=rng_float_pm1()*spread;
-        if(value>=3999990)return random+b.angle;
+        const float draw=rng_float_pm1();
+        if(value>=3999990) {
+            // 425be5..425bed keeps the product extended until adding the current angle.
+            const float base=b.angle;float angle;
+            __asm {
+                fld draw
+                fmul spread
+                fadd base
+                fstp angle
+            }
+            return angle;
+        }
+        const float random=draw*spread;
         const float dx=g_player->x-b.x,dy=g_player->y-b.y;
-        return (dx==0 && dy==0?1.57079637f:std::atan2(dy,dx))+random;
+        return (dx==0 && dy==0?1.57079637f:float(std::atan2(double(dy),double(dx))))+random;
     }
     if(value>=999990 && value<1999990) {
         const float dx=g_player->x-b.x,dy=g_player->y-b.y;
-        return (dx==0 && dy==0?1.57079637f:std::atan2(dy,dx))+spread;
+        return (dx==0 && dy==0?1.57079637f:float(std::atan2(double(dy),double(dx))))+spread;
     }
     if(value>=4999990) {
         auto* boss=find_enemy(g_enemy_manager->boss_id[0]);
-        return std::atan2(boss->y-b.y,boss->x-b.x);
+        return float(std::atan2(double(boss->y-b.y),double(boss->x-b.x)));
     }
     return value;
 }
@@ -927,18 +951,24 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         }
         default:angle=0;break;
         }
+        const float velocity_angle=angle;
         angle=bullet_turn_angle(bullet_turn_angle(angle));
         AnmVm* vm=anm_vm_alloc(g_bullet_anm);
         const float radius=*reinterpret_cast<const float*>(raw+0x24);
-        g_enemy_bullets.push_front(EnemyBullet{origin_x+std::cos(angle)*radius,
-            origin_y+std::sin(angle)*radius,speed,angle,def.radius,type,color,vm});
+        float position[2]={origin_x,origin_y};
+        if(radius!=0) {
+            float offset[2];bullet_polar(angle,radius,offset);
+            position[0]+=offset[0];position[1]+=offset[1];
+        }
+        g_enemy_bullets.push_front(EnemyBullet{position[0],position[1],speed,angle,def.radius,type,color,vm});
         EnemyBullet& b=g_enemy_bullets.front();
         b.z=0.1f; // 425247 initializes native Bullet+640 before ET execution.
         b.cancel_script=bullet_cancel_script(type,color);
         b.transform_se=slot.type;
         b.render_bucket=bullet_render_buckets[type];
         b.cursor=*reinterpret_cast<const int32_t*>(raw+0x480);
-        std::memcpy(b.extras,raw+0x28,sizeof(b.extras));b.vx=std::cos(angle)*speed;b.vy=std::sin(angle)*speed;
+        // 425219 uses the reduced angle for the offset; 425696 keeps the raw angle for velocity.
+        std::memcpy(b.extras,raw+0x28,sizeof(b.extras));bullet_polar(velocity_angle,speed,&b.vx);
         vm->callback_object=&b;vm->sprite_callback=1;
         // 424fe0 -> 477d60 executes the embedded script's initial frame
         // before setting its appearance branch, then executes it again below.
@@ -1313,7 +1343,7 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x1000:b.effect_flags|=0x1000;b.wrap_count=0;break;
         case 0x80000:
             b.effect_flags|=x.type;
-            b.accel[bit][0]=std::cos(x.f[0])*x.f[1];b.accel[bit][1]=std::sin(x.f[0])*x.f[1];break;
+            bullet_polar(x.f[0],x.f[1],b.accel[bit]);b.accel[bit][2]=0;break;
         case 0x80000000:case 0x4000000:
             if(x.i[0]>0){b.effect_flags|=x.type;b.timers[bit]=float(x.i[0]);}
             break;
@@ -1398,7 +1428,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             if(x.f[0]>=990)b.angle=std::atan2(g_player->y-b.y,g_player->x-b.x)+(x.f[0]-1000);
             else if(x.f[0]>=-990)b.angle=x.f[0];
             if(x.f[1]>=-990)b.speed=x.f[1];
-            b.vx=std::cos(b.angle)*b.speed;b.vy=std::sin(b.angle)*b.speed;break;
+            bullet_polar(b.angle,b.speed,&b.vx);break;
         case 0x100000:b.vm->flags2=(b.vm->flags2&~0x1e0u)|(x.i[0]==2?0x40u:x.i[0]==1?0x20u:0u);break;
         case 0x2000000:b.render_bucket=x.i[0];break;
         case 0x20000000:b.radius=x.f[0]<0?kBulletTypes[b.type].radius:x.f[0];break;
@@ -1414,10 +1444,9 @@ static void bullet_extra_start(EnemyBullet& b) {
         default:
             b.effect_flags|=x.type;
             if(x.type==4 || x.type==0x200000) {
-                const float angle=bullet_resolve_angle(b,x.f[1],x.f[2]);
-                const float acceleration=x.type==4?x.f[0]:(x.f[0]-b.speed)/x.i[0];
-                b.accel[bit][0]=std::cos(angle)*acceleration;b.accel[bit][1]=std::sin(angle)*acceleration;
-                b.accel[bit][2]=acceleration;
+                b.acceleration[bit]=x.type==4?x.f[0]:(x.f[0]-b.speed)/float(x.i[0]);
+                b.accel_angle[bit]=bullet_resolve_angle(b,x.f[1],x.f[2]);
+                bullet_polar(b.accel_angle[bit],b.acceleration[bit],b.accel[bit]);
             }
             break;
         }
@@ -1436,8 +1465,8 @@ static void bullet_extra_update(EnemyBullet& b) {
             switch(type) {
             case 0x10:
                 if(int32_t(time)<x.i[0]) {
-                    const float speed=b.speed*(1-time/float(x.i[0]));b.vx=std::cos(b.angle)*speed;b.vy=std::sin(b.angle)*speed;
-                    time+=g_speed_scale;
+                    const float speed=b.speed-(time*b.speed)/float(x.i[0]);bullet_polar(b.angle,speed,&b.vx);
+                    time+=timer_step;
                 } else {
                     if(b.transform_se>=0)sound_play_se(b.transform_se);
                     ++b.turn_count;
@@ -1448,22 +1477,23 @@ static void bullet_extra_update(EnemyBullet& b) {
                     }
                     if(x.i[2]!=7)b.angle=bullet_turn_angle(b.angle);
                     b.speed=b.turn_speed;time=0;
-                    b.vx=std::cos(b.angle)*b.speed;b.vy=std::sin(b.angle)*b.speed;
-                    if(b.turn_count>=x.i[1])end=true;else time+=g_speed_scale;
+                    bullet_polar(b.angle,b.speed,&b.vx);
+                    if(b.turn_count>=x.i[1])end=true;else time+=timer_step;
                 }
                 break;
             case 1:
                 if(time>=17)end=true;
-                else {const float speed=b.speed+5-time*5*0.0625f;b.vx=std::cos(b.angle)*speed;b.vy=std::sin(b.angle)*speed;time+=g_speed_scale;}
+                else {const float speed=b.speed+5-time*5*0.0625f;bullet_polar(b.angle,speed,&b.vx);time+=timer_step;}
                 break;
             case 4:case 0x200000:
                 if(time>=x.i[0])end=true;
                 else {
-                    b.speed+=b.accel[bit][2]*g_speed_scale;
+                    b.speed+=b.acceleration[bit]*g_speed_scale;
                     b.vx+=b.accel[bit][0]*g_speed_scale;b.vy+=b.accel[bit][1]*g_speed_scale;
+                    b.vz+=b.accel[bit][2]*g_speed_scale;
                     if(std::fabs(b.vx)>0.0001f || std::fabs(b.vy)>0.0001f) {
-                        b.angle=bullet_turn_angle(std::atan2(b.vy,b.vx));
-                        if(type==4)b.speed=std::sqrt(b.vx*b.vx+b.vy*b.vy);
+                        b.angle=bullet_turn_angle(float(std::atan2(double(b.vy),double(b.vx))));
+                        if(type==4)b.speed=float(std::sqrt(double(b.vx*b.vx+b.vy*b.vy)));
                     }
                     time+=timer_step;
                 }
@@ -1473,18 +1503,7 @@ static void bullet_extra_update(EnemyBullet& b) {
                 else {
                     b.speed+=x.f[0]*g_speed_scale;
                     b.angle=bullet_turn_angle(bullet_turn_angle(b.angle+x.f[1]*g_speed_scale));
-                    // 424263 -> 429bc0: multiply before rounding each component to float.
-                    const float angle=b.angle,speed=b.speed;
-                    float vx,vy;
-                    __asm {
-                        fld angle
-                        fsincos
-                        fmul speed
-                        fstp vx
-                        fmul speed
-                        fstp vy
-                    }
-                    b.vx=vx;b.vy=vy;
+                    bullet_polar(b.angle,b.speed,&b.vx);
                     time+=timer_step;
                 }
                 break;
@@ -1492,11 +1511,12 @@ static void bullet_extra_update(EnemyBullet& b) {
                 // 428460: ease velocity toward a player-relative direction, then derive polar motion.
                 if(int32_t(time)>=x.i[0]){end=true;break;}
                 const float dx=g_player->x-b.x,dy=g_player->y-b.y;
-                const float angle=bullet_turn_angle((dx==0 && dy==0?1.57079637f:std::atan2(dy,dx))+x.f[1]);
-                b.vx+=(std::cos(angle)*x.f[0]-b.vx)*x.f[2];
-                b.vy+=(std::sin(angle)*x.f[0]-b.vy)*x.f[2];
+                const float angle=bullet_turn_angle((dx==0 && dy==0?1.57079637f:float(std::atan2(double(dy),double(dx))))+x.f[1]);
+                float target[2];bullet_polar(angle,x.f[0],target);
+                b.vx+=(target[0]-b.vx)*x.f[2];
+                b.vy+=(target[1]-b.vy)*x.f[2];
                 b.vz=0; // 4285af
-                b.speed=std::sqrt(b.vx*b.vx+b.vy*b.vy);b.angle=bullet_turn_angle(std::atan2(b.vy,b.vx));
+                b.speed=float(std::sqrt(double(b.vx*b.vx+b.vy*b.vy)));b.angle=bullet_turn_angle(float(std::atan2(double(b.vy),double(b.vx))));
                 time+=g_speed_scale>0.99f && g_speed_scale<1.01f?1.0f:g_speed_scale;break;
             }
             case 0x80000:
@@ -1572,14 +1592,14 @@ static void bullet_extra_update(EnemyBullet& b) {
                     }
                 }
                 if(x.f[0]>-990)b.speed=x.f[0];
-                b.vx=std::cos(b.angle)*b.speed;b.vy=std::sin(b.angle)*b.speed;
+                bullet_polar(b.angle,b.speed,&b.vx);
                 if(bounced){++b.bounce_count;if(b.transform_se>=0)sound_play_se(b.transform_se);}
                 end=b.bounce_count>=x.i[0];break;
             }
             }
             if(end) {
                 b.effect_flags&=~type;completed=true;
-                if(type==0x20000){b.vx=std::cos(b.angle)*b.speed;b.vy=std::sin(b.angle)*b.speed;}
+                if(type==0x20000)bullet_polar(b.angle,b.speed,&b.vx);
             }
         }
     } while(completed);
