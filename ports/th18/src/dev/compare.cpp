@@ -98,6 +98,8 @@ void publish(ComparePhase phase) {
         }
     }
     auto* f = out.fields;
+    if (phase == FrameEnd && laser::manager)
+        f[FieldLaserIdCounter] = laser::manager->field79c;
     const auto& app = *app_context();
     f[FieldState] = app.state;
     f[FieldNextState] = app.next_state;

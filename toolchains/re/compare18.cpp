@@ -209,6 +209,10 @@ void capture(Snapshot& out, ComparePhase phase) {
     if (native_visual_rng.tick == out.tick) out.visual_rng = native_visual_rng;
     if (native_cancel.tick == out.tick) out.cancel = native_cancel;
     auto* f = out.fields;
+    if (phase == FrameEnd) {
+        const uint32_t manager = word(0x4cf3f4);
+        if (manager) f[FieldLaserIdCounter] = word(manager + 0x79c);
+    }
     f[FieldState] = word(kAppState);
     f[FieldNextState] = word(kAppNextState);
     f[FieldStage] = word(kStatusCurrentStage);
