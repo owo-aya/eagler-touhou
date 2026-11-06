@@ -402,6 +402,10 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
                 native_homing.angle_after = word(ctx.Esp + 8);
             }
         }
+    } else if (address == 0x471c86) {
+        std::printf("ORIGINAL_DEVICE_REBUILD after_tick=%u cooperative=%08x platform_flags=%08x app_flags=%08x\n",
+            original.tick, ctx.Eax, word(0x56ac70), word(0x4cd624));
+        std::fflush(stdout);
     } else if (address == kConfigLoad) {
         char path[1024];
         WideCharToMultiByte(CP_ACP, 0, options.original_user.c_str(), -1, path, sizeof(path), nullptr, nullptr);
@@ -507,7 +511,7 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            original.hooks.reserve(16);
+            original.hooks.reserve(17);
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -517,6 +521,7 @@ bool next_original() {
             add_hook(kStageLoaderEntry);
             add_hook(kResourcePollBegin);
             add_hook(kResourcePollEnd);
+            add_hook(0x471c86);
         } else if (e.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateThread.hThread;
         } else if (e.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT) {
