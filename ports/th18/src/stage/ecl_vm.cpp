@@ -1403,8 +1403,14 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x2000000:b.render_bucket=x.i[0];break;
         case 0x20000000:b.radius=x.f[0]<0?kBulletTypes[b.type].radius:x.f[0];break;
         case 0x10000:
-            if(x.i[1]>0){if(b.jump_count==0){b.jump_count=x.i[1];b.cursor=x.i[0];return;}if(b.jump_count==1){b.jump_count=0;break;}--b.jump_count;}
-            b.cursor=x.i[0];return;
+            // 426931..42697a: jumps re-enter this same 425c60 scan.
+            // Only an exhausted positive count advances past the jump itself.
+            if(x.i[1]>0) {
+                if(b.jump_count==0)b.jump_count=x.i[1];
+                else if(b.jump_count==1){b.jump_count=0;break;}
+                else --b.jump_count;
+            }
+            b.cursor=x.i[0];break;
         default:
             b.effect_flags|=x.type;
             if(x.type==4 || x.type==0x200000) {
