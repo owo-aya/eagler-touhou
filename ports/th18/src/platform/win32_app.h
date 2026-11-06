@@ -9,4 +9,4 @@ void platform_set_frame_wait_slot(int slot);
 int platform_frame_wait_slot();
 int platform_display_mode();
 float platform_display_scale();
-void platform_set_display_mode(int mode);
+void platform_set_display_mode(int mode); // 456ec8: apply at the next outer-loop rebuild.

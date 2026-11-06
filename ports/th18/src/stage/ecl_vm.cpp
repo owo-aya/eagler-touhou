@@ -2721,7 +2721,10 @@ ThreadStatus laser_update_task(void* ctx) {
             sound_resume_se();stage::g_speed_scale=g_pause_speed;
             app_context()->next_state=action==IngameMenuAction::ReturnTitle?0x10:(replay_mode()==ReplayMode::Playback?0xb:0xa);
         }
-    } else if(app_context()->extra_ending_view<0 && stage_session_can_pause() && (input_state().pressed&ACTION_MENU_CANCEL)!=0) {
+    } else if(app_context()->extra_ending_view<0 && stage_session_can_pause() &&
+              ((input_state().pressed&ACTION_MENU_CANCEL)!=0 || (app_context()->runtime_flags&0x10u)!=0)) {
+        // 457afa..457b20: Escape or a completed device rebuild, with the
+        // same ordinary-session eligibility and >=30-frame gate.
         open_menu(IngameMenuReason::Pause);
     }
     if (mgr->sequence_mode != 0 && static_cast<uint32_t>(mgr->sequence_mode - 1) < 3) {

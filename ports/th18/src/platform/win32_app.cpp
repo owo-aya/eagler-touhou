@@ -43,11 +43,12 @@ static int g_desktop_width,g_desktop_height;
 static int g_backbuffer_height;
 static float g_display_scale=1.0f;
 static RECT g_window_rect;
+static int g_requested_display_mode=-1; // 456ec8: request for the outer loop.
 
-int platform_display_mode() {return g_display_mode;}
+int platform_display_mode() {return g_requested_display_mode>=0?g_requested_display_mode:g_display_mode;}
 float platform_display_scale() {return g_display_scale;}
 
-void platform_set_display_mode(int mode) {
+static void apply_display_mode(int mode) {
     // 4734e0: client size and D3D backbuffer size are separate, especially in DBD.
     static constexpr int widths[]={640,960,1280,640,960,1280,1920,2560};
     static constexpr int heights[]={480,720,960,480,720,960,1440,1920};
@@ -106,6 +107,10 @@ void platform_set_display_mode(int mode) {
     g_display_mode=mode;
     storage_config().data[0x47]=static_cast<uint8_t>(mode);
     GetWindowRect(g_window,&g_window_rect);
+}
+void platform_set_display_mode(int mode) {
+    // 456ec8 writes the platform request, not an in-A-queue device reset.
+    g_requested_display_mode=mode;
 }
 
 namespace {
@@ -233,7 +238,8 @@ int platform_run(HINSTANCE hinst) {
     g_window=hwnd;GetWindowRect(hwnd,&g_window_rect);
 
     gfx_init(hwnd);
-    platform_set_display_mode(display_mode);
+    apply_display_mode(display_mode);
+    gfx_ready(); // Startup preparation precedes App initialization; no Pause.
     storage_log("init: gfx ok");
     input_reset();
     input_devices_init(hinst,hwnd);
@@ -300,6 +306,17 @@ int platform_run(HINSTANCE hinst) {
             DispatchMessageW(&msg);
         }
 
+        if(g_requested_display_mode>=0) {
+            const int mode=g_requested_display_mode;
+            g_requested_display_mode=-1;
+            apply_display_mode(mode);
+        }
+        // 471a82..471d72: recover/request before either frame scheduler.
+        if (app_context()->next_state != 3 && !gfx_ready()) {
+            deadline=last_clock=last_present=before_present=seconds();
+            Sleep(10);
+            continue;
+        }
         const bool controlled=compare_enabled();
         const auto& cfg=storage_config();
         const int skip=cfg.data[0x48];
@@ -311,19 +328,16 @@ int platform_run(HINSTANCE hinst) {
             if(now<last_clock)deadline=now;
             last_clock=now;
             if((deadline-now)*1000.0>=1.5)Sleep(1);
-            if(!(deadline<now))continue;
+            if(!(deadline<now)) {
+                // 472dd0 may return without running A; 471c6f still clears.
+                app_context()->runtime_flags&=~0x10u;
+                continue;
+            }
             do {deadline+=step;}while(deadline<now);
         }
         {
             if (!compare_wait_frame()) {
                 PostQuitMessage(0);
-                continue;
-            }
-            // 全屏失焦或切模式期间停止逻辑，也不累计恢复后的补帧。
-            // 关闭请求仍交给app状态机清理，即使设备尚未恢复。
-            if (app_context()->next_state != 3 && !gfx_ready()) {
-                deadline=last_clock=last_present=before_present=seconds();
-                Sleep(10);
                 continue;
             }
             compare_visual_rng_logic();
@@ -370,7 +384,7 @@ int platform_run(HINSTANCE hinst) {
                     if(now<before_present)before_present=now;
                     if(now-before_present>=0.019) {
                         if(sleep_budget[slot]>0)--sleep_budget[slot];
-                    } else if(platform_display_mode()<3) {
+                    } else if(g_display_mode<3) {
                         while(seconds()-before_present<0.013)Sleep(1);
                         gfx_wait_vblank();
                     }
@@ -407,6 +421,9 @@ int platform_run(HINSTANCE hinst) {
                     last_present=seconds();
                 }
             }
+            // 471c19 / 471c6f: after this normal iteration, including skipped
+            // presentations. A pending/failed device recovery never reaches it.
+            app_context()->runtime_flags &= ~0x10u;
         }
     }
 }

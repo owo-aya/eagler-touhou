@@ -7,6 +7,7 @@
 #include "stage/background.h"
 #include "storage/storage.h"
 #include "dev/compare.h"
+#include "core/app.h"
 
 static IDirect3D9* g_d3d = nullptr;
 static IDirect3DDevice9* g_dev = nullptr;
@@ -137,14 +138,18 @@ void gfx_set_display_mode(bool fullscreen, int width, int height) {
     g_present.BackBufferWidth = width;
     g_present.BackBufferHeight = height;
     g_reset_pending = true;
-    reset_device();
 }
 
 bool gfx_ready() {
     const HRESULT state = g_dev->TestCooperativeLevel();
     if (state == D3DERR_DEVICELOST) return false;
     if (state == D3DERR_DEVICENOTRESET) g_reset_pending = true;
-    return !g_reset_pending || reset_device();
+    if (!g_reset_pending) return true;
+    if (!reset_device()) return false;
+    // 471d72 belongs to the main-loop recovery/request caller, not Reset.
+    // Present's immediate recovery does not publish this notification.
+    app_context()->runtime_flags |= 0x10u;
+    return true;
 }
 
 void gfx_shutdown() {
@@ -310,7 +315,6 @@ void gfx_wait_vblank() {
 void gfx_present() {
     // Recover failed Present before another logic step (472b50/dd0/fd0).
     if(FAILED(g_dev->Present(nullptr,nullptr,nullptr,nullptr))) {
-        g_reset_pending=true;
         reset_device();
     }
 }

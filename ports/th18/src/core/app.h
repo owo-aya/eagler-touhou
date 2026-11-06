@@ -28,6 +28,9 @@ struct AppContext {
     uint32_t extra_flag = 0;
     // +0x820 FUN_004543a0 清零。
     uint32_t field_820 = 0;
+    // +0x834 / DAT_004cd624: 471d72 publishes bit0x10 after device rebuild;
+    // 457b06 reads it for Pause, then the normal frame tail clears it.
+    uint32_t runtime_flags = 0;
     // +0xb40 由 FUN_004531b0() 返回的对象（标题场景），失败则切到状态 3。
     void* title_obj = nullptr;
     // +0xb60 附近：标题菜单对象（原版全局 DAT_004cf2cc，FUN_00464cb0 创建，状态 4 时创建）。
