@@ -179,7 +179,7 @@ static void bullet_extra_start(EnemyBullet& bullet);
 static void bullet_extra_update(EnemyBullet& bullet);
 static int g_cancel_count,g_graze_cancel_count;
 int32_t enemy_count() {return g_enemy_manager->count;}
-// 404d10/404d70：原循环共用计数，保留正负 π 两个端点。
+// 4028f0/404d10/404d70：原循环共用计数，保留正负 π 两个端点。
 static float bullet_turn_angle(float angle) {
     int counter=0;
     while(angle>3.14159265f){angle-=6.283185307f;if(counter++>0x20)break;}
@@ -1509,7 +1509,12 @@ static void bullet_extra_start(EnemyBullet& b) {
             create_enemy(reinterpret_cast<const char*>(x.sub),args);
             break;
         }
-        case 2:b.appearing=true;b.x-=b.vx*4;b.y-=b.vy*4;b.z-=b.vz*4;anm_interrupt(b.vm,7+x.i[0]);break;
+        case 2:
+            // 425d5b schedules the embedded label; 423e10 ticks it at the end.
+            b.vm->label=7+static_cast<int16_t>(x.i[0]);
+            b.cancel_state=0;b.appearing=true;
+            b.x-=b.vx*4;b.y-=b.vy*4;b.z-=b.vz*4;
+            break;
         case 0x80:b.delay=x.i[0];break;
         case 0x8000:b.label=x.i[0];break;
         case 0x100:b.effect_flags|=0x100;b.timers[bit]=float(x.i[0]);break;
@@ -1785,11 +1790,12 @@ static void bullets_update() {
         if(b.frozen && b.cancel_state==0 && (!b.appearing || b.age>=8)) {
             // 424d9f calls the query directly, without filtering bit 0x200.
             bullet_player_collision(b,true);
-            b.collision_time+=timer_step;b.age=int(b.collision_time);
             link_bullet_render_bucket(b);
             ++g_enemy_bullet_count;
+            b.collision_time+=timer_step;b.age=int(b.collision_time);
             continue;
         }
+        if(b.removed){recycle_enemy_bullet(current);continue;}
         // 423e10 advances scaling once per frame, before the ET execution loop.
         if(b.effect_flags&0x400000) {
             b.size_scale=interp_eval1(b.size_interp);
@@ -1798,23 +1804,27 @@ static void bullets_update() {
                 if(b.size_scale==1.0f)b.collision_flags&=~0x40u;
             }
         }
-        if(!b.appearing && b.cancel_state==0)bullet_extra_update(b);
-        if(b.removed){recycle_enemy_bullet(current);continue;}
-        if(b.cancel_state==3) {b.x+=b.vx*g_speed_scale*0.5f;b.y+=b.vy*g_speed_scale*0.5f;b.z+=b.vz*g_speed_scale*0.5f;}
-        else if(b.cancel_state==0 && (b.effect_flags&0x4000000)==0) {
-            b.x+=b.vx*g_speed_scale*(b.appearing?0.5f:1.0f);b.y+=b.vy*g_speed_scale*(b.appearing?0.5f:1.0f);b.z+=b.vz*g_speed_scale*(b.appearing?0.5f:1.0f);
+        // 423ef1 dispatches once. ET may change state 1 to 2/4, but that does
+        // not replace the current branch's remaining movement and collision.
+        const int entry_state=b.cancel_state!=0?b.cancel_state:b.appearing?2:1;
+        bool normal_branch=entry_state==1;
+        if(entry_state==2 || entry_state==3) {
+            b.x+=b.vx*g_speed_scale*0.5f;b.y+=b.vy*g_speed_scale*0.5f;b.z+=b.vz*g_speed_scale*0.5f;
+            if(entry_state==2) {
+                // 423ff9 ignores bit 0x200; 424019 writes state 1 even when
+                // the query changed it, provided it did not return a hit.
+                const int collision=b.age>=8?bullet_player_collision(b,false):0;
+                if(collision!=1 && anm_vm_get_var(b.vm,10000)!=0) {
+                    b.cancel_state=0;b.appearing=false;normal_branch=true;
+                }
+            }
         }
-        int collision=0;
-        // State 2's age-8 query ignores bit 0x200; state 1 filters it after ET.
-        if(b.cancel_state==0 && (b.appearing?b.age>=8:!b.suspended))collision=bullet_player_collision(b,false);
-        // 423e10 state 2 enters state 1 in this tick after its appearance VM
-        // has made var0 nonzero, unless this tick returned a collision hit.
-        if(b.appearing && collision!=1 && anm_vm_get_var(b.vm,10000)!=0 && b.cancel_state==0) {
-            b.appearing=false;bullet_extra_update(b);
-            // 4245a9: entering state 1 reuses its post-ET movement/collision gate.
+        if(normal_branch) {
+            bullet_extra_update(b);
+            // 4245a9 tests only bit 0x200 after ET, including ET400 self-cancel.
             if(!b.suspended) {
                 b.x+=b.vx*g_speed_scale;b.y+=b.vy*g_speed_scale;b.z+=b.vz*g_speed_scale;
-                if(!b.removed)bullet_player_collision(b,false);
+                bullet_player_collision(b,false);
             }
         }
         // 424641..42479b: ET1000 wraps one selected side after collision,
@@ -1834,8 +1844,8 @@ static void bullets_update() {
             }
         }
         const float half_width=b.vm->sprite_w*b.size_scale*0.5f,half_height=b.vm->sprite_h*b.size_scale*0.5f;
-        if(b.removed || (b.outside_delay<1 && !(b.effect_flags&0x100) &&
-           (b.x+half_width<=-192 || b.x-half_width>=192 || b.y+half_height<=-64 || b.y-half_height>=448))) {
+        if(b.outside_delay<1 && !(b.effect_flags&0x100) &&
+           (b.x+half_width<=-192 || b.x-half_width>=192 || b.y+half_height<=-64 || b.y-half_height>=448)) {
             recycle_enemy_bullet(current);continue;
         }
         if(b.delay!=0)--b.delay;
@@ -1845,9 +1855,11 @@ static void bullets_update() {
         // and state 4 no longer advances the ET that could clear it.
         if(!b.suspended)anm_vm_update(b.vm);
         const bool ended=!b.suspended && b.vm->script_cursor<0 && (b.vm->flags2&1)==0;
-        b.collision_time+=timer_step;b.age=int(b.collision_time);
         if(ended)recycle_enemy_bullet(current);
-        else {link_bullet_render_bucket(b);++g_enemy_bullet_count;}
+        else {
+            link_bullet_render_bucket(b);++g_enemy_bullet_count;
+            b.collision_time+=timer_step;b.age=int(b.collision_time);
+        }
     }
 }
 
@@ -2501,7 +2513,13 @@ static int32_t enemy_exec(void* host) {
     case 601:bullet_fire(e,arg_int(e,0));break;
     case 602:{int i=arg_int(e,0);e.bullets[i].f000=arg_int(e,1);e.bullets[i].f004=arg_int(e,2);break;}
     case 603:{int i=arg_int(e,0);e.fire_offset[i][0]=arg_float(e,1);e.fire_offset[i][1]=arg_float(e,2);break;}
-    case 604:{int i=arg_int(e,0);e.bullets[i].f014=arg_float(e,1);e.bullets[i].f018=arg_float(e,2);break;}
+    case 604: {
+        const int i=arg_int(e,0);
+        // 4341e4/4341fb: reduce and store each angle before reading the next.
+        e.bullets[i].f014=bullet_turn_angle(arg_float(e,1));
+        e.bullets[i].f018=bullet_turn_angle(arg_float(e,2));
+        break;
+    }
     case 605:{int i=arg_int(e,0);e.bullets[i].f01c=arg_float(e,1);*reinterpret_cast<float*>(&e.bullets[i].i020)=arg_float(e,2);break;}
     case 606:{int i=arg_int(e,0);auto* raw=reinterpret_cast<uint8_t*>(&e.bullets[i]);*reinterpret_cast<int16_t*>(raw+0x46c)=int16_t(arg_int(e,1));*reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(arg_int(e,2));break;}
     case 607:{int i=arg_int(e,0);auto* raw=reinterpret_cast<uint8_t*>(&e.bullets[i]);*reinterpret_cast<int16_t*>(raw+0x470)=int16_t(arg_int(e,1));break;}
