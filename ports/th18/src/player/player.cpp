@@ -686,29 +686,77 @@ bool circle_vs_obb(const float* circle, float radius, float angle, const float* 
            x0*x0 + y1*y1 < r2 || x1*x1 + y1*y1 < r2;
 }
 
-// 两个旋转 OBB（局部 x 轴半长 hw，局部 y 轴半长 hh）的 SAT 相交。
-bool obb_vs_obb(const float* ap, float aa, float ahw, float ahh,
-                const float* bp, float ba, float bhw, float bhh) {
-    const float dx = bp[0] - ap[0];
-    const float dy = bp[1] - ap[1];
-    const float ac = std::cos(aa);
-    const float as = std::sin(aa);
-    const float bc = std::cos(ba);
-    const float bs = std::sin(ba);
-    const float axes[4][2] = {{ac, as}, {-as, ac}, {bc, bs}, {-bs, bc}};
-    for (int32_t i = 0; i < 4; ++i) {
-        const float ax = axes[i][0];
-        const float ay = axes[i][1];
-        const float proj_d = std::fabs(dx * ax + dy * ay);
-        const float proj_a = ahw * std::fabs(ac * ax + as * ay) +
-                             ahh * std::fabs(-as * ax + ac * ay);
-        const float proj_b = bhw * std::fabs(bc * ax + bs * ay) +
-                             bhh * std::fabs(-bs * ax + bc * ay);
-        if (proj_a + proj_b < proj_d) {
-            return false;
+// 403660: any supplied corner inside an OBB, including its boundary.
+bool corners_in_obb(const float corners[4][2],const float* center,float angle,float w,float h) {
+    float points[4][2];
+    for(int i=0;i<4;++i) {points[i][0]=corners[i][0]-center[0];points[i][1]=corners[i][1]-center[1];}
+    if(angle!=0) {
+        const float negative_angle=-angle;
+        const float sine=float(std::sin(double(negative_angle)));
+        const float cosine=float(std::cos(double(negative_angle)));
+        for(auto& point:points) {
+            const float y=point[1];
+            point[1]=y*cosine+point[0]*sine;
+            point[0]=point[0]*cosine-y*sine;
         }
     }
-    return true;
+    const float half_w=w*0.5f,half_h=h*0.5f;
+    for(const auto& point:points)
+        if(std::fabs(point[0])<=half_w && std::fabs(point[1])<=half_h)return true;
+    return false;
+}
+
+// 404440: strict bounding circles, rounded corners, corner containment, then
+// the original sixteen edge pairs. Width/height remain full dimensions here.
+bool obb_vs_obb(const float* ap,float aa,float aw,float ah,
+                const float* bp,float ba,float bw,float bh) {
+    const float half_aw=aw*0.5f,half_ah=ah*0.5f;
+    const float half_bw=bw*0.5f,half_bh=bh*0.5f;
+    const float dx=ap[0]-bp[0],dy=ap[1]-bp[1];
+    const float distance=float(std::sqrt(double(dy*dy+dx*dx)));
+    const float ar=float(std::sqrt(double(half_ah*half_ah+half_aw*half_aw)));
+    const float br=float(std::sqrt(double(half_bw*half_bw+half_bh*half_bh)));
+    if(!(distance<ar+br))return false;
+    float ac[4][2]={{-aw*0.5f,-ah*0.5f},{-aw*0.5f,half_ah},{half_aw,half_ah},{half_aw,-ah*0.5f}};
+    float bc[4][2]={{-bw*0.5f,-bh*0.5f},{-bw*0.5f,half_bh},{half_bw,half_bh},{half_bw,-bh*0.5f}};
+    if(aa!=0) {
+        const float sine=float(std::sin(double(aa))),cosine=float(std::cos(double(aa)));
+        for(auto& point:ac) {
+            const float y=point[1];
+            point[1]=cosine*y+sine*point[0];point[0]=cosine*point[0]-sine*y;
+        }
+    }
+    if(ba!=0) {
+        const float sine=float(std::sin(double(ba))),cosine=float(std::cos(double(ba)));
+        for(auto& point:bc) {
+            const float y=point[1];
+            point[1]=cosine*y+sine*point[0];point[0]=cosine*point[0]-sine*y;
+        }
+    }
+    for(int i=0;i<4;++i) {
+        ac[i][0]+=ap[0];ac[i][1]+=ap[1];bc[i][0]+=bp[0];bc[i][1]+=bp[1];
+    }
+    if(corners_in_obb(bc,ap,aa,aw,ah) || corners_in_obb(ac,bp,ba,bw,bh))return true;
+    for(int ai=0;ai<4;++ai)for(int bi=0;bi<4;++bi) {
+        const auto& a0=ac[ai];const auto& a1=ac[(ai+1)&3];
+        const auto& b0=bc[bi];const auto& b1=bc[(bi+1)&3];
+        const float cross0=(a0[0]-b0[0])*(a0[1]-a1[1])+(b0[1]-a0[1])*(a0[0]-a1[0]);
+        const float cross1=(a0[0]-b1[0])*(a0[1]-a1[1])+(b1[1]-a0[1])*(a0[0]-a1[0]);
+        if(cross0*cross1<=0) {
+            if(cross0==0 && cross1==0) {
+                float ax0=a0[0],ay0=a0[1],ax1=a1[0],ay1=a1[1];
+                float bx0=b0[0],by0=b0[1],bx1=b1[0],by1=b1[1];
+                if(ax1<ax0){std::swap(ax0,ax1);std::swap(ay0,ay1);}
+                if(bx1<bx0){std::swap(bx0,bx1);std::swap(by0,by1);}
+                if(ax0<=bx1 && ay0<=by1 && bx0<=ax1 && by0<=ay1)return true;
+            } else {
+                const float other0=(b0[0]-a0[0])*(b0[1]-b1[1])+(a0[1]-b0[1])*(b0[0]-b1[0]);
+                const float other1=(b0[0]-a1[0])*(b0[1]-b1[1])+(a1[1]-b0[1])*(b0[0]-b1[0]);
+                if(other0*other1<=0)return true;
+            }
+        }
+    }
+    return false;
 }
 
 // 4038a0 / 404080：激光轴与敌机矩形边的交点。
@@ -878,8 +926,8 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                                 b.half_height * 0.5f);
         } else {
             // OBB vs OBB（行 95–148）。
-            hit = obb_vs_obb(bpos, b.angle, b.half_width * 0.5f, b.half_height * 0.5f,
-                             pos, enemy_angle, size[0] * 0.5f, size[1] * 0.5f);
+            hit = obb_vs_obb(bpos, b.angle, b.half_width, b.half_height,
+                             pos, enemy_angle, size[0], size[1]);
         }
         if (!hit) {
             continue;
