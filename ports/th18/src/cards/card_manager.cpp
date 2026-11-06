@@ -417,10 +417,14 @@ int32_t card_manager_value(int32_t index) {
 void card_manager_set_value(int32_t index, int32_t value) {
     AbilityCard* card = g_instances[index];
     if (card->id == Mukade) { card_passive_set_value(card, value); return; }
-    if (card->id == Lily) { card->extra_54 = value >> 16; value &= 0xffff; }
+    const int32_t packed = value;
+    if (card->id == Lily) value &= 0xffff;
+    if ((card->flags_44 & 1u) == 0) {
+        card->flags_40 = 0;
+        card->flags_44 |= 1u;
+    }
     card->count = value;
+    card->unk_34 = static_cast<int32_t>(static_cast<uint32_t>(value) - 1u);
     card->count_f = static_cast<float>(value);
-    card->unk_34 = -1;
-    card->flags_40 &= ~1u;
-    card->flags_44 &= ~1u;
+    if (card->id == Lily) card->extra_54 = packed >> 16;
 }
