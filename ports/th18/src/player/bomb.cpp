@@ -1,4 +1,5 @@
 #include "player/bomb.h"
+#include "dev/compare.h"
 
 #include <algorithm>
 #include <cmath>
@@ -130,7 +131,9 @@ void explode_orb(ReimuOrb& orb) {
     // 0x4212a0/0x422176：圆从64每帧扩8，11帧100伤害；旧追踪圈退出。
     sound_play_se_at(27, orb.pos[0]);
     stage::cancel_ordinary_bullets_circle(orb.pos[0], orb.pos[1], 128.0f, 0);
+    compare_cancel_bomb(true);
     laser::cancel_circle(orb.pos[0], orb.pos[1], 128.0f, 1, 1);
+    compare_cancel_bomb(false);
     PlayerBullet* hit = player_damage_circle(orb.pos, 64.0f, 8.0f, 11, 100);
     hit->flags |= 4;
     anm_set_label(orb.vm, 1);

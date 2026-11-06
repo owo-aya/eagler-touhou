@@ -56,6 +56,11 @@ CompareVisualRng native_visual_rng;
 bool visual_rng_armed, visual_rng_active;
 uint32_t visual_rng_phase;
 constexpr uint32_t visual_rng_sites[] = {0x402740, 0x4026d0, 0x4012e0};
+CompareCancel native_cancel;
+bool cancel_armed, cancel_active;
+uint32_t cancel_source = 1;
+constexpr uint32_t cancel_sites[] = {0x4290e0, 0x4212ec, 0x421333, 0x449010, 0x44907d};
+void cancel_lines(uint32_t boundary);
 FILE* recording;
 volatile LONG interrupted;
 
@@ -65,6 +70,19 @@ void read(uint32_t address, void* data, size_t size) {
         throw std::runtime_error("ReadProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
 }
 uint32_t word(uint32_t address) { uint32_t result; read(address, &result, 4); return result; }
+void cancel_lines(uint32_t boundary) {
+    auto& line = native_cancel.lines[native_cancel.line_count++];
+    line.boundary = boundary; line.call = ++native_cancel.boundary_calls[boundary];
+    line.label = 0x10014;
+    const uint32_t manager = word(0x4cf3f4);
+    for (uint32_t object = word(manager + 0x14); object; object = word(object + 8)) {
+        if (word(object + 0x80) != 0x10014) continue;
+        line.present = 1; line.flags = word(object + 0xc); line.state = word(object + 0x10);
+        read(object + 0x54, line.motion, sizeof(line.motion));
+        line.max_length = word(object + 0x798); line.immune = word(object + 0x77c);
+        break;
+    }
+}
 void visual_rng_boundary(int index) {
     auto* b = native_visual_rng.boundaries[index];
     b[0] = word(kCardRng) & 0xffff; b[1] = word(kCardRng + 4);
@@ -131,6 +149,7 @@ void capture(Snapshot& out, ComparePhase phase) {
     out.phase = phase;
     if (native_homing.tick == out.tick) out.homing = native_homing;
     if (native_visual_rng.tick == out.tick) out.visual_rng = native_visual_rng;
+    if (native_cancel.tick == out.tick) out.cancel = native_cancel;
     auto* f = out.fields;
     f[FieldState] = word(kAppState);
     f[FieldNextState] = word(kAppNextState);
@@ -376,7 +395,22 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     bool stop = false;
     ComparePhase phase = hook->phase;
     const bool visual_site = std::find(std::begin(visual_rng_sites), std::end(visual_rng_sites), address) != std::end(visual_rng_sites);
-    if (visual_site) {
+    const bool cancel_site = std::find(std::begin(cancel_sites), std::end(cancel_sites), address) != std::end(cancel_sites);
+    if (cancel_site) {
+        if (cancel_active) {
+            if (address == 0x4290e0) {
+                auto& point = native_cancel.points[native_cancel.count++];
+                point = {word(ctx.Esp), ctx.Edx, word(ctx.Ecx), word(ctx.Ecx + 4),
+                    cancel_source, native_cancel.boundary_calls[cancel_source]};
+            } else if (address == 0x421333) {
+                cancel_source = 1;
+            } else {
+                const uint32_t boundary = address == 0x4212ec ? 0 : address == 0x449010 ? 1 : 2;
+                if (boundary != 2) cancel_source = boundary;
+                cancel_lines(boundary);
+            }
+        }
+    } else if (visual_site) {
         if (visual_rng_active && address == 0x4012e0) {
             visual_rng_phase = 1;
             visual_rng_boundary(1);
@@ -485,6 +519,11 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
             stop = true;
         } else if (original.started) {
             ++original.tick;
+            if (cancel_active && original.tick == 33922) {
+                cancel_active = false;
+                for (auto& h : original.hooks)
+                    if (std::find(std::begin(cancel_sites), std::end(cancel_sites), h.address) != std::end(cancel_sites)) patch(h, false);
+            }
             if (visual_rng_active && original.tick == 15841) {
                 visual_rng_boundary(2);
                 visual_rng_active = false;
@@ -531,7 +570,7 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            original.hooks.reserve(17);
+            original.hooks.reserve(22);
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -649,6 +688,51 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
         std::printf("    target speed interp +1624:");
         for (uint32_t value : h.target_speed_interp) std::printf(" %08x", value);
         std::puts("");
+    }
+    for (const auto* snapshot : {&a, &b}) {
+        const auto& c = snapshot->cancel;
+        if (!c.tick) continue;
+        std::printf("  cancellation window %s tick=%u points=%u boundary_calls=%u/%u/%u lines=%u\n",
+            snapshot == &a ? "original" : "candidate", c.tick, c.count,
+            c.boundary_calls[0], c.boundary_calls[1], c.boundary_calls[2], c.line_count);
+        for (uint32_t i = 0; i < c.count; ++i) {
+            const auto& p = c.points[i];
+            std::printf("    point[%u] source=%u call=%u kind=%u xy=%08x/%08x caller=%08x\n", i, p.source, p.call, p.kind, p.x, p.y, p.caller);
+        }
+        for (uint32_t i = 0; i < c.line_count; ++i) {
+            const auto& l = c.lines[i];
+            std::printf("    line boundary=%u call=%u present=%u label=%d flags=%08x state=%u motion:",
+                l.boundary, l.call, l.present, int(l.label), l.flags, l.state);
+            for (uint32_t value : l.motion) std::printf(" %08x", value);
+            std::printf(" max_length=%08x immune=%08x\n", l.max_length, l.immune);
+        }
+    }
+    if (a.cancel.tick && b.cancel.tick) {
+        uint32_t i = 0;
+        for (; i < std::min(a.cancel.count, b.cancel.count); ++i) {
+            const auto& x = a.cancel.points[i]; const auto& y = b.cancel.points[i];
+            if (x.kind != y.kind || x.x != y.x || x.y != y.y || x.source != y.source || x.call != y.call) {
+                std::printf("  first cancellation point difference index=%u: original source=%u call=%u kind=%u xy=%08x/%08x; candidate source=%u call=%u kind=%u xy=%08x/%08x\n",
+                    i, x.source, x.call, x.kind, x.x, x.y, y.source, y.call, y.kind, y.x, y.y);
+                break;
+            }
+        }
+        if (i == std::min(a.cancel.count, b.cancel.count) && a.cancel.count != b.cancel.count)
+            std::printf("  cancellation point count difference after common prefix=%u: original=%u candidate=%u\n", i, a.cancel.count, b.cancel.count);
+        const char* names[] = {"boundary", "call", "present", "label", "flags", "state",
+            "x", "y", "z", "vx", "vy", "vz", "angle", "length", "width", "speed", "max_length", "immune"};
+        bool found = false;
+        for (i = 0; i < std::min(a.cancel.line_count, b.cancel.line_count) && !found; ++i) {
+            const auto* x = reinterpret_cast<const uint32_t*>(&a.cancel.lines[i]);
+            const auto* y = reinterpret_cast<const uint32_t*>(&b.cancel.lines[i]);
+            for (uint32_t j = 0; j < sizeof(CompareCancelLine) / 4; ++j) if (x[j] != y[j]) {
+                std::printf("  first cancellation Line difference index=%u boundary=%u call=%u field=%s original=%08x candidate=%08x\n",
+                    i, x[0], x[1], names[j], x[j], y[j]);
+                found = true; break;
+            }
+        }
+        if (!found && a.cancel.line_count != b.cancel.line_count)
+            std::printf("  cancellation Line record count difference original=%u candidate=%u\n", a.cancel.line_count, b.cancel.line_count);
     }
     for (const auto* snapshot : {&a, &b}) {
         const auto& r = snapshot->visual_rng;
@@ -907,6 +991,14 @@ int run() {
             previous_original = current_original; previous_candidate = current_candidate; have_previous = true;
         }
         original.bits = channel->input = bits;
+        if (!cancel_armed && current_original.phase == FrameEnd && current_original.tick == 33921 &&
+            current_original.fields[FieldStage] == 3 && current_original.fields[FieldReplayFrame] == 13481) {
+            native_cancel = {};
+            native_cancel.tick = 33922;
+            cancel_source = 1;
+            for (uint32_t site : cancel_sites) add_hook(site);
+            cancel_armed = cancel_active = true;
+        }
         if (!homing_armed && current_original.phase == FrameEnd && current_original.tick == 14525 &&
             current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 4564) {
             for (uint32_t site : homing_sites) add_hook(site);

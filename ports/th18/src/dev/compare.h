@@ -15,3 +15,13 @@ void compare_homing_end(float target_angle, float delta, float step, float angle
 void compare_visual_rng(uint32_t source, uint32_t caller, uint32_t bits);
 void compare_visual_rng_float(uint32_t caller);
 void compare_visual_rng_logic();
+// Stage3 tick33921 FrameEnd -> 33922 FrameEnd only.
+bool compare_cancel_window();
+void compare_cancel_bomb(bool active);
+uint32_t compare_cancel_source();
+void compare_cancel_point(uint32_t caller, float x, float y, int32_t kind);
+// 0: Bomb inline-equivalent before; 1/2: subsequent public circle before/after.
+// Count each invocation, reserve target0x10014's absent record, and return true in-window.
+bool compare_cancel_boundary(uint32_t boundary);
+void compare_cancel_line(uint32_t boundary, int32_t label, uint32_t flags, int32_t state,
+                         const float* motion, float max_length, float immune);

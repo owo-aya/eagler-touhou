@@ -87,6 +87,19 @@ struct CompareBoss {
     uint32_t active;
     uint32_t fields[kCompareBossFieldCount]; // Boss 0xa9, stage2 replay6853..7217 only.
 };
+struct CompareCancelPoint {
+    uint32_t caller, kind, x, y, source, call;
+};
+struct CompareCancelLine {
+    uint32_t boundary, call, present, label, flags, state;
+    uint32_t motion[10]; // XYZ, velocity XYZ, angle, length, width, speed.
+    uint32_t max_length, immune;
+};
+struct CompareCancel {
+    uint32_t tick, count, boundary_calls[3], line_count;
+    CompareCancelPoint points[1024];
+    CompareCancelLine lines[64];
+};
 inline constexpr const char* kCompareShotNames[] = {
     "slot", "flags", "x_bits", "y_bits", "z_bits", "angle_bits", "width_bits", "height_bits",
     "life_previous", "life", "life_float_bits", "damage", "damage_accum", "damage_max",
@@ -100,6 +113,7 @@ struct Snapshot {
     CompareHoming homing; // One attack36/target0x72 callback; observation only.
     CompareVisualRng visual_rng; // One known first-difference window; p only.
     CompareBoss boss;
+    CompareCancel cancel; // Only stage3 tick33921 -> 33922; p observation.
     uint32_t breakwave_count;
     CompareBreakwave breakwaves[1024];
     CompareCard cards[256];

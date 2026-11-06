@@ -1,6 +1,7 @@
 #include "projectiles/laser.h"
 
 #include <algorithm>
+#include "dev/compare.h"
 #include "stage/ecl_vm.h"
 #include <cmath>
 #include <cstring>
@@ -596,11 +597,30 @@ void clear_phase_lasers() {
     }
 }
 int cancel_circle(float x,float y,float radius,int32_t kind,int respect) {
+    const uint32_t source=compare_cancel_source();
+    const uint32_t boundary=source==0?0:1;
+    if(compare_cancel_boundary(boundary)) {
+        for(auto* n=manager->head;n;n=n->next) {
+            auto& l=*static_cast<Laser*>(n);
+            if(l.kind==Type::Line && l.label==0x10014)
+                compare_cancel_line(boundary,l.label,l.flags,l.state,&l.x,l.line.max_length,l.immune);
+        }
+    }
     int count=0;for(Object* n=manager->head;n;){Object* next=n->next;
         auto& l=*static_cast<Laser*>(n);
-        if(n->state!=1 && l.kind!=Type::Beam)count+=l.kind==Type::Curve?cancel_curve(l,x,y,radius,0,0,kind,false,respect):cancel_axis(l,x,y,radius,0,0,kind,false,respect);
+        if(n->state!=1 && l.kind!=Type::Beam) {
+            count+=l.kind==Type::Curve?cancel_curve(l,x,y,radius,0,0,kind,false,respect):cancel_axis(l,x,y,radius,0,0,kind,false,respect);
+        }
         n=next;
-    }return count;
+    }
+    if(source!=0 && compare_cancel_boundary(2)) {
+        for(auto* n=manager->head;n;n=n->next) {
+            auto& l=*static_cast<Laser*>(n);
+            if(l.kind==Type::Line && l.label==0x10014)
+                compare_cancel_line(2,l.label,l.flags,l.state,&l.x,l.line.max_length,l.immune);
+        }
+    }
+    return count;
 }
 int cancel_rectangle(float x,float y,float w,float h,float angle,int respect) {
     int count=0;for(Object* n=manager->head;n;){Object* next=n->next;auto& l=*static_cast<Laser*>(n);

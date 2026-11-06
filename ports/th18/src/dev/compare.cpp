@@ -27,6 +27,9 @@ HANDLE ready, resume, controller, mapping;
 CompareChannel* channel;
 CompareHoming homing;
 CompareVisualRng visual_rng;
+CompareCancel cancel_trace;
+bool cancel_trace_active;
+bool cancel_trace_bomb;
 bool visual_rng_active;
 uint32_t visual_rng_phase, visual_rng_float_caller;
 void visual_rng_boundary(int index) {
@@ -51,6 +54,7 @@ void publish(ComparePhase phase) {
     out.phase = phase;
     if (homing.tick == out.tick) out.homing = homing;
     if (visual_rng.tick == out.tick) out.visual_rng = visual_rng;
+    if (cancel_trace.tick == out.tick) out.cancel = cancel_trace;
     auto* f = out.fields;
     const auto& app = *app_context();
     f[FieldState] = app.state;
@@ -243,6 +247,12 @@ void compare_end_frame() {
         publish(MenuReady);
     } else {
         ++tick;
+        if (tick == 33921 && g_status.current_stage == 3 && replay_compare_frame() == 13481) {
+            cancel_trace = {};
+            cancel_trace.tick = 33922;
+            cancel_trace_active = true;
+            cancel_trace_bomb = false;
+        } else if (tick == 33922) cancel_trace_active = false;
         if (tick == 15840 && g_status.current_stage == 2 && replay_compare_frame() == 5879) {
             visual_rng = {};
             visual_rng.tick = 15841;
@@ -299,4 +309,29 @@ void compare_visual_rng_logic() {
     if (!visual_rng_active) return;
     visual_rng_phase = 1;
     visual_rng_boundary(1);
+}
+bool compare_cancel_window() { return cancel_trace_active; }
+void compare_cancel_bomb(bool active) { if (cancel_trace_active) cancel_trace_bomb = active; }
+uint32_t compare_cancel_source() { return cancel_trace_bomb ? 0 : 1; }
+void compare_cancel_point(uint32_t caller, float x, float y, int32_t kind) {
+    if (!cancel_trace_active) return;
+    const uint32_t source = compare_cancel_source();
+    cancel_trace.points[cancel_trace.count++] = {caller, uint32_t(kind), float_bits(x), float_bits(y),
+        source, cancel_trace.boundary_calls[source]};
+}
+bool compare_cancel_boundary(uint32_t boundary) {
+    if (!cancel_trace_active) return false;
+    auto& line = cancel_trace.lines[cancel_trace.line_count++];
+    line.boundary = boundary; line.call = ++cancel_trace.boundary_calls[boundary];
+    line.label = 0x10014;
+    return true;
+}
+void compare_cancel_line(uint32_t boundary, int32_t label, uint32_t flags, int32_t state,
+                         const float* motion, float max_length, float immune) {
+    if (!cancel_trace_active || label != 0x10014) return;
+    auto& line = cancel_trace.lines[cancel_trace.line_count - 1];
+    line.present = 1;
+    line.boundary = boundary; line.label = label; line.flags = flags; line.state = state;
+    std::memcpy(line.motion, motion, sizeof(line.motion));
+    line.max_length = float_bits(max_length); line.immune = float_bits(immune);
 }
