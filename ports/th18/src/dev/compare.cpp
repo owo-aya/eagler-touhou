@@ -158,7 +158,7 @@ void publish(ComparePhase phase) {
     // Title readiness is a real observation point with no stage session.
     // Match the original collector's absent-session representation.
     f[FieldSessionFlags] = stage_session() ? stage_session_flags() : 0;
-    f[FieldReplayFrame] = replay_compare_frame();
+    f[FieldReplayFrame] = stage_session() ? replay_compare_frame() : 0;
     if (f[FieldStage] == 2 && f[FieldReplayFrame] >= 6853 && f[FieldReplayFrame] <= 7217) {
         out.boss.active = 1;
         auto* b = out.boss.fields;
