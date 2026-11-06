@@ -31,7 +31,7 @@
 #undef max
 #endif
 
-static void update_vm_self(AnmVm* vm);
+void anm_vm_update_self(AnmVm* vm);
 
 // ANM v8 运行时（原版 AnmManager / AnmVm）的 P1 实现。
 // 已确认的原版地址见 anm.h；未确认/未实现的部分只在函数体里按 opcode 注释说明。
@@ -92,7 +92,7 @@ ThreadStatus update_managed(void* context)
             const uint32_t state = vm->flags3 & 0x180u;
             if (state == 0x80u) collect_managed_delete(vm, pending);
             else if (state == 0) {
-                update_vm_self(vm);
+                anm_vm_update_self(vm);
                 if (vm->script_cursor < 0 && (vm->flags2 & 1u) == 0)
                     collect_managed_delete(vm, pending);
             }
@@ -1835,7 +1835,7 @@ void anm_interrupt(AnmVm* vm, int label)
         // 488c60：根先立即执行，再依次对子VM设置同一label并立即执行。
         if(vm->callback_index==2)extra_charge_label(vm,label);
         vm->label = label;
-        update_vm_self(vm);
+        anm_vm_update_self(vm);
         for(AnmVm* child=vm->child_head;child;child=child->sibling_next)anm_interrupt(child,label);
         return;
     }
@@ -1981,23 +1981,41 @@ void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id)
     vm->queue_next = next; vm->owner_slot = owner;
     vm->time = 0;
     vm->expr_stack_a2 = 0;
-    vm->expr_stack_a = -1.0f;
+    vm->script_previous = -1;
+    vm->script_latch=0;
     vm->interp_flags = 1;
     vm->elapsed_previous=-1;vm->elapsed=0;vm->elapsed_fraction=0;
+    vm->elapsed_latch=0;vm->elapsed_flags=1;
 }
 
 void anm_vm_set_script(AnmVm* vm, AnmResource* res, int script_id)
 {
-    vm->anm_index = static_cast<int32_t>(res->index);
-    vm->anm_table_index = static_cast<int32_t>(res->index);
+    // 477d60 is the raw embedded-VM entry, not a 407420 template copy.
+    const AnmScriptEntry* script=nullptr;
     for (uint32_t i = 0; i < res->script_count; ++i)
         if (res->scripts[i].id == script_id)
-            vm->script = &res->scripts[i];
+            script = &res->scripts[i];
+    if(script==nullptr || script->stream==nullptr || res->upload_state!=0) {
+        std::memset(vm,0,sizeof(*vm));
+        return;
+    }
+    vm->script=script;
+    vm->script_index=script_id;
+    vm->anm_index=vm->anm_table_index=static_cast<int32_t>(res->index);
+    vm->flags2&=~0x1800u;
+    vm->flags3=(vm->flags3&~0x10000u)|0x20000u;
     vm->script_cursor = 0;
+    if((vm->elapsed_flags&1u)==0){vm->elapsed_latch=0;vm->elapsed_flags|=1u;}
+    vm->elapsed_previous=-1;vm->elapsed=0;vm->elapsed_fraction=0;
+    if((vm->interp_flags&1u)==0){vm->script_latch=0;vm->interp_flags|=1u;}
+    vm->script_previous=-1;
     vm->time = 0;
     vm->expr_stack_a2 = 0;
-    vm->flags2 |= 1u;
-    anm_vm_update(vm);
+    vm->flags2 &= ~1u;
+    anm_vm_update_self(vm);
+    ++anm_manager()->raw_script_count;
+    if((vm->flags3&0x30000u)==0x20000u)
+        vm->flags3=(vm->flags3&~0x20000u)|0x10000u;
 }
 
 void anm_set_layer(AnmVm* vm,int layer)
@@ -3367,7 +3385,7 @@ void anm_vm_update(AnmVm* vm)
             child=next;
         }
     }
-    update_vm_self(vm);
+    anm_vm_update_self(vm);
 }
 
 static void update_vm_scaled(AnmVm* vm)
@@ -3386,9 +3404,14 @@ static void update_vm_scaled(AnmVm* vm)
     // 478580 increments +560 independently of ANM script time (+54c).
     // Charge particles use this age to start their second Hermite segment.
     if(!(vm->flags2&0x200000u)) {
+        if(vm->elapsed_latch>=1)vm->elapsed_latch=0;
         vm->elapsed_previous=vm->elapsed;
-        vm->elapsed_fraction+=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
-        vm->elapsed=int32_t(vm->elapsed_fraction);
+        if(stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f) {
+            ++vm->elapsed;vm->elapsed_fraction+=1.0f;
+        } else {
+            vm->elapsed_fraction+=stage::g_speed_scale;
+            vm->elapsed=int32_t(vm->elapsed_fraction);
+        }
     }
     anm_execute_script(vm);
     if (vm->script_cursor<0) return;
@@ -3494,6 +3517,8 @@ static void update_vm_scaled(AnmVm* vm)
     m[15] = 1.0f;
     // 405990 uses MOVSS/ADDSS here: the fractional accumulator is preserved.
     const float speed = stage::g_speed_scale;
+    if(vm->script_latch>=1)vm->script_latch=0;
+    vm->script_previous=static_cast<int32_t>(vm->time);
     if (speed > 0.99f && speed < 1.01f) {
         ++vm->time;vm->expr_stack_a2+=1;
     } else {
@@ -3502,7 +3527,7 @@ static void update_vm_scaled(AnmVm* vm)
     }
 }
 
-static void update_vm_self(AnmVm* vm)
+void anm_vm_update_self(AnmVm* vm)
 {
     // 478580 / 405bb0: inherit the root's slowdown unless bit40000 stops it.
     const float saved=stage::g_speed_scale;

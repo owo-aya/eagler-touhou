@@ -58,8 +58,11 @@ void load_message(Ending* ending, const char* name) {
 
 AnmVm* create_vm(AnmResource* resource, int script, AnmVm** owner) {
     AnmVm* vm = anm_vm_alloc(resource);
-    vm->flags3 |= 0x1000;
-    anm_vm_set_script(vm, resource, script);
+    anm_vm_bind_script(vm, resource, script);
+    vm->flags3 |= 0x1000u;
+    vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update_self(vm);
     anm_queue_add(vm);
     *owner = vm;
     anm_manage_vm(vm, owner);

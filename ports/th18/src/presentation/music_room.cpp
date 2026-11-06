@@ -79,8 +79,11 @@ void read_tracks(MusicRoom* room) {
 
 void create_vm(AnmResource* resource, int script, AnmVm** slot) {
     AnmVm* vm = anm_vm_alloc(resource);
+    anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000u;
-    anm_vm_set_script(vm, resource, script);
+    vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update_self(vm);
     anm_queue_add(vm);
     anm_manage_vm(vm, slot);
 }

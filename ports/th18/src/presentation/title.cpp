@@ -120,7 +120,11 @@ constexpr float kMenuMoveOffsets[] = {2.0f, -1.0f, 0.0f, 3.0f, -3.0f, 2.0f, -2.0
 AnmVm* create_vm(AnmResource* resource, int script)
 {
     AnmVm* vm = anm_vm_alloc(resource);
-    anm_vm_set_script(vm, resource, script);
+    anm_vm_bind_script(vm, resource, script);
+    vm->flags3 |= 0x1000u;
+    vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update_self(vm);
     anm_queue_add(vm);
     return vm;
 }
@@ -132,7 +136,10 @@ void create_ambient(TitleMenu* menu)
     AnmResource* resource = anm_get(2, "ascii.anm");
     menu->ambient = anm_vm_alloc(resource);
     anm_vm_bind_script(menu->ambient, resource, 19);
-    anm_vm_update(menu->ambient);
+    menu->ambient->flags3 |= 0x1000u;
+    menu->ambient->extra_x = menu->ambient->extra_y = menu->ambient->extra_z = 0.0f;
+    menu->ambient->rot_z = 0.0f;
+    anm_vm_update_self(menu->ambient);
     anm_manage_vm(menu->ambient, &menu->ambient);
     anm_queue_add(menu->ambient);
 }

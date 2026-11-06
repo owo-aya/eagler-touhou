@@ -38,12 +38,16 @@ constexpr char kLocked[] = "\x82\xdc\x82\xbe\x8e\xe8\x82\xc9\x93\xfc\x82\xea\x82
 void create_vm(AnmVm*& slot, AnmResource* resource, int script,
                float x, float y, uint32_t queue) {
     slot = anm_vm_alloc(resource);
+    anm_vm_bind_script(slot, resource, script);
     slot->extra_x = x;
     slot->extra_y = y;
     slot->flags3 |= 0x1000u;
+    slot->extra_z = 0.0f;
+    slot->rot_z = 0.0f;
+    anm_vm_update_self(slot);
     slot->node_flags = queue;
-    anm_vm_set_script(slot, resource, script);
     anm_queue_add(slot);
+    if (queue != 0) slot->flags3 &= ~0x30000u;
     anm_manage_vm(slot, &slot);
 }
 
@@ -51,7 +55,7 @@ void create_card(AnmVm*& slot, PauseCards* page, int script,
                  CardId id, float x, float y) {
     create_vm(slot, page->cards, script, x, y, 6);
     // 00409030 / 004091a0 tick again before replacing the card face.
-    anm_vm_update(slot);
+    anm_vm_update_self(slot);
     anm_set_sprite(slot, page->cards, card_info_by_id(id)->text_name);
 }
 

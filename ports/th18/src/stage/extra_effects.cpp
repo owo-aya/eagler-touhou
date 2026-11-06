@@ -229,9 +229,16 @@ void extra_lightning_free(AnmVm* vm) {
 void extra_maple_spawn(AnmResource* resource) {
     // 407590 / effect4: st07enm script7 supplies the texture; geometry is
     // a 32-section ribbon in the STD camera's world coordinates.
-    auto* vm=anm_vm_alloc(resource);anm_vm_set_script(vm,resource,7);
+    // 42af70 first creates effect4's effect.anm/script0 through 405bf0.
+    auto* effect=anm_manager()->resources[8];
+    auto* vm=anm_vm_alloc(effect);
+    anm_vm_bind_script(vm,effect,0);vm->flags3|=0x1000u;vm->rot_z=0;
+    anm_vm_update_self(vm);anm_queue_add(vm);
+    // 407590 -> 4894e0 retains +30..38 across the script7 template copy.
+    const Point position{vm->pos_x,vm->pos_y,vm->pos_z};
+    anm_vm_bind_script(vm,resource,7);
+    vm->pos_x=position.x;vm->pos_y=position.y;vm->pos_z=position.z;
     auto* maple=new Maple{};vm->callback_object=maple;vm->callback_index=7;
-    vm->draw_layer=0;vm->flags3=(vm->flags3&~0x300000u)|0x1000u;
     vm->flags2=(vm->flags2&~0x1e0u)|0x2021u;
     Point start{stage_background_anm_value(10016)+stage_background_anm_value(10019)*260,
                 stage_background_anm_value(10017)+stage_background_anm_value(10020)*260,
@@ -247,7 +254,7 @@ void extra_maple_spawn(AnmResource* resource) {
     auto* alpha=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm)+0x140);
     auto* clock=reinterpret_cast<int32_t*>(alpha);clock[0]=64;clock[1]=0;
     clock[5]=-1;clock[6]=0;alpha[7]=0;clock[8]=0;clock[9]=1;clock[10]=160;clock[11]=0;
-    anm_manage_vm(vm,nullptr);vm->node_flags=0;anm_queue_add(vm);
+    anm_manage_vm(vm,nullptr);vm->node_flags=0;
 }
 
 bool extra_maple_update(AnmVm* vm) {
@@ -336,8 +343,9 @@ bool extra_charge_update(AnmVm* vm) {
         for(int n=0;n<4;++n) {
             const int slot=charge.time*4+n;
             auto* particle=anm_vm_alloc(anm_manager()->resources[8]);
-            anm_vm_set_script(particle,anm_manager()->resources[8],n==3?151:150);
+            anm_vm_bind_script(particle,anm_manager()->resources[8],n==3?151:150);
             particle->flags3|=0x1000u;
+            particle->rot_z=0;anm_vm_update_self(particle);
             anm_queue_add(particle);anm_manage_vm(particle,&charge.particles[slot]);
             particle->color=vm->color;
             if(n==3) {

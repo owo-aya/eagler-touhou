@@ -593,7 +593,12 @@ void player_shot_update(Player* p) {
     else if(dx>0&&previous_dx<=0)script=3;
     else if(dx==0&&previous_dx<0)script=2;
     else if(dx==0&&previous_dx>0)script=4;
-    if(script>=0)anm_vm_set_script(player_anm_vm(p),player_anm(p),script);
+    if(script>=0) {
+        // 45b170: 407420 clears the old root/parent before the first tick.
+        AnmVm* vm=player_anm_vm(p);
+        anm_vm_bind_script(vm,player_anm(p),script);
+        anm_vm_update_self(vm);
+    }
     // 保存方向/速度，按慢动作系数换成浮点速度；方向非 0 时把当前速度存成上一帧。
     p->unk_47934 = dx;
     p->unk_47938 = dy;
@@ -795,10 +800,13 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
         const int script = *reinterpret_cast<const int16_t*>(reinterpret_cast<const uint8_t*>(instruction)+0x26);
         auto* resource = static_cast<AnmResource*>(a.anm_manager);
         AnmVm* spark = anm_vm_alloc(resource);
-        anm_vm_set_script(spark, resource, script);
+        anm_vm_bind_script(spark, resource, script);
+        spark->flags3 |= 0x1000u;
         spark->extra_x = a.motion.x+c*a.half_width;
         spark->extra_y = a.motion.y+s*a.half_width;
         spark->extra_z = 0;
+        spark->rot_z = 0;
+        anm_vm_update_self(spark);
         spark->rot_z = a.motion.angle;
         spark->flags2 |= 4u;
         auto* block = reinterpret_cast<uint8_t*>(spark)+0x90;
@@ -1244,19 +1252,20 @@ int32_t player_attack_spawn(Player* p, const ShtInstruction* instr, int32_t comm
     // 行 251–276：创建子弹 ANM。资源 = 自机 +0x10（plXX.anm），脚本号 = 指令 +0x22。
     AnmResource* res = resource ? resource : player_anm(p);
     AnmVm* vm = anm_vm_alloc(res);
-    anm_vm_set_script(vm, res, instr->anm_script);
-    vm->extra_x = a->motion.x;
-    vm->extra_y = a->motion.y;
-    vm->extra_z = a->motion.z;
-    // 行 265–268：脚本跑过一格后 flags3 的 0x200 置起来时，用指令角度作 VM 旋转。
-    if ((vm->flags3 & 0x200u) != 0) {
-        vm->rot_z = instr->angle;
-    }
+    anm_vm_bind_script(vm, res, instr->anm_script);
+    vm->flags3 |= 0x1000u;
+    vm->rot_z = 0;
+    anm_vm_update_self(vm);
     a->anm_vm = vm;
     a->anm_manager = res;
     anm_manage_vm(vm, &a->anm_vm);
     a->anm_handle = anm_queue_add(vm);
     card_manager_on_shot(a);
+    // 45e320 applies rotation after the card emission callbacks.
+    if ((vm->flags3 & 0x200u) != 0) {
+        vm->rot_z = instr->angle;
+        vm->flags2 |= 4u;
+    }
     // 行 277–280：卡牌 vtable+0x28 的发射回调（卡管理器实例接入后补）。
     // 行 290–301：分配子弹并回填攻击对象字段。
     a->bullet_index = player_bullet_alloc(&a->motion.x, a->motion.angle, 9999999, a->damage,
@@ -1309,6 +1318,10 @@ int32_t player_attack_spawn(Player* p, const ShtInstruction* instr, int32_t comm
         a->motion.speed=16.0f;
     }
     if(instr->se_id>=0)sound_play_se_at(instr->se_id,a->motion.x);
+    // The firing callback can change the attack's position before publication.
+    vm->extra_x = a->motion.x;
+    vm->extra_y = a->motion.y;
+    vm->extra_z = a->motion.z;
     // 行 302–313：发射回调返回非 0 时撤销这次发射。
     // 行 311–313：指令音效（SE 系统接入后补）。
     return a->bullet_index;

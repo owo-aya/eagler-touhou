@@ -160,7 +160,7 @@ struct AnmVm {
     uint32_t frame_counter;      // +0x4a4 脚本变量 10000；圆形图元分段数
     uint8_t  pad_4a8[0x48];      // +0x4a8
     float    screen_corners[4][3]; // +0x4f0 47dce0 writes before viewport rejection
-    uint8_t  pad_520[4];         // +0x520
+    uint32_t elapsed_flags;     // +0x520 port storage for native +0x570 (node_flags here)
     // 颜色：字节 B@0x524 G@0x525 R@0x526 A@0x527（sub_47c750）。
     uint32_t color;              // +0x524
     uint32_t color_alt;          // +0x528 第二套颜色（混合用），字节序同上
@@ -175,15 +175,15 @@ struct AnmVm {
     float    near_alpha_end;    // +0x540
     uint32_t handle;             // +0x544 队列句柄（低位 15 bit 编号 + 高位计数）
     uint32_t handle_mask;        // +0x548 句柄低位掩码
-    float    expr_stack_a;       // +0x54c 表达式栈 1（sub_402a60/sub_402a80 操作）
+    int32_t  script_previous;    // +0x54c previous script-clock tick
     uint32_t time;               // +0x550 当前时间：sub_478580 用 (int) 与指令 time 比较
     float    expr_stack_a2;      // +0x554
-    uint8_t  pad_558[0x04];      // +0x558
+    int32_t  script_latch;       // +0x558
     uint32_t interp_flags;       // +0x55c
     int32_t  elapsed_previous;   // +0x560 timer independent of script jumps/waits
     int32_t  elapsed;            // +0x564
     float    elapsed_fraction;  // +0x568
-    uint8_t  pad_56c[0x04];      // +0x56c
+    int32_t  elapsed_latch;      // +0x56c
     uint32_t node_flags;         // +0x570
     void*    node_self;          // +0x574 绘制队列节点
     void*    node_next;          // +0x578
@@ -227,7 +227,9 @@ static_assert(offsetof(AnmVm, extra_x) == 0x5f0, "AnmVm::extra_x");
 
 // 全局 ANM 管理器（原版 DAT_0051f65c 是包含它的大对象，字段按字节偏移给出）。
 struct AnmManager {
-    uint8_t  pad_000[0x0e0];
+    uint8_t  pad_000[0x0c0];
+    uint32_t raw_script_count;   // +0x0c0 incremented by 477d60
+    uint8_t  pad_0c4[0x1c];
     uint32_t draw_count;         // +0x0e0 本帧绘制数
     uint8_t  pad_0e4[0x60c];     // +0x0e4
     void*    queue_head;         // +0x6f0 绘制队列头（节点 = vm+0x574）
@@ -349,9 +351,10 @@ AnmVm* anm_vm_alloc(AnmResource* res);
 void anm_vm_free(AnmVm* vm);
 // 已入队的原托管VM交给A22/A0b；空slot为管理器持有的独立根。
 void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot);
-// sub_407420: 设脚本号：vm->script 指向资源脚本表第 script_id 项，游标与时间归零，
-// 并置 flags2 bit0（允许绘制）。脚本表项由 op300（anm_set_sprite）写 UV/尺寸。
+// 477d60：嵌入VM从原始指令流执行，重置两组时钟、清flags2 bit0后首次推进，
+// 保留预装回调并处理flags3的30000状态；模板复制另走anm_vm_bind_script。
 void anm_vm_set_script(AnmVm* vm, AnmResource* res, int script_id);
+void anm_vm_update_self(AnmVm* vm); // 478580, without the port owner's child-tree walk
 // 407420：复制执行过-1帧的模板，清除旧脚本状态，第0帧由调用者推进。
 void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id);
 // 原458480→487580：取text59当前精灵区域，复制场景游戏区并将alpha置255。

@@ -31,11 +31,15 @@ Trophy* g_achievement;
 
 AnmVm* create_vm(AnmResource* resource, int script) {
     AnmVm* vm = anm_vm_alloc(resource);
-    vm->flags3 |= 0x1000;
+    // 416a10: advance the bound template before selecting the second queue.
+    anm_vm_bind_script(vm, resource, script);
+    vm->flags3 |= 0x1000u;
+    vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update_self(vm);
     vm->node_flags = 4;
-    anm_vm_set_script(vm, resource, script);
-    vm->flags3 &= ~0x30000u;
     anm_queue_add(vm);
+    vm->flags3 &= ~0x30000u;
     return vm;
 }
 

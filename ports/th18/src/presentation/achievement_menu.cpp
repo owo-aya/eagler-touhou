@@ -48,8 +48,11 @@ void read_line(char*& cursor,char* out) {
 
 void create_vm(AnmVm*& slot,int script) {
     auto* resource=anm_get(0x10,"title.anm");
-    auto* vm=anm_vm_alloc(resource);vm->flags3|=0x1000u;
-    anm_vm_set_script(vm,resource,script);anm_queue_add(vm);anm_manage_vm(vm,&slot);
+    auto* vm=anm_vm_alloc(resource);
+    anm_vm_bind_script(vm,resource,script);vm->flags3|=0x1000u;
+    vm->extra_x=vm->extra_y=vm->extra_z=0.0f;vm->rot_z=0.0f;
+    anm_vm_update_self(vm);vm->node_flags=4;anm_queue_add(vm);
+    vm->flags3&=~0x30000u;anm_manage_vm(vm,&slot);
 }
 
 // 464860, reached only by the original MASTERSDREAM sequence at entry 12.

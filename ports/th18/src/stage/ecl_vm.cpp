@@ -924,7 +924,8 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
             b.appearing=true;b.x-=b.vx*4;b.y-=b.vy*4;
             if(label!=1)anm_set_label(vm,7+label);
         } else vm->frame_counter=2; // Native Bullet+4bc is VM variable 0, not label 2.
-        bullet_extra_start(b);vm->extra_x=b.x;vm->extra_y=b.y;anm_vm_update(vm);
+        // 424fe0 runs 425c60 and the second tick before publishing draw position.
+        bullet_extra_start(b);anm_vm_update_self(vm);vm->extra_x=b.x;vm->extra_y=b.y;
     }
     if(slot.const474&0x20)sound_play_se_at(int(slot.const478),origin_x);
 }
@@ -964,7 +965,8 @@ static void bullet_cancel(EnemyBullet& b,int kind) {
             auto* vm=anm_vm_alloc(g_bullet_anm);
             anm_vm_bind_script(vm,g_bullet_anm,b.cancel_script);
             vm->flags3|=0x1000u;vm->extra_x=b.x;vm->extra_y=b.y;vm->extra_z=0.1f;
-            anm_vm_update(vm);anm_queue_add(vm);
+            vm->rot_z=0;
+            anm_vm_update_self(vm);anm_queue_add(vm);
             g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
             if(b.cancel_flag!=0)anm_set_label(vm,3);
         }
@@ -999,14 +1001,16 @@ void laser_cancel_effect(float x,float y,int kind,int type,int color,bool rectan
     else if(type>=31 && type<=33)script=281+color*2;
     if(script>=0) {
         auto* vm=anm_vm_alloc(g_bullet_anm);vm->extra_x=x;vm->extra_y=y;
-        anm_vm_set_script(vm,g_bullet_anm,script);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
+        anm_vm_bind_script(vm,g_bullet_anm,script);vm->flags3|=0x1000u;vm->rot_z=0;
+        anm_vm_update_self(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
     }
 }
 void player_graze(float x,float y) {
     auto* graze=reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&g_status)+0x30);
     graze[0]=std::min(graze[0]+1,99999999);graze[1]=std::min(graze[1]+1,99999999);
     auto* vm=anm_vm_alloc(g_effect_anm);vm->extra_x=(x+g_player->x)*0.5f;vm->extra_y=(y+g_player->y)*0.5f;
-    anm_vm_set_script(vm,g_effect_anm,24);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
+    anm_vm_bind_script(vm,g_effect_anm,24);vm->flags3|=0x1000u;vm->rot_z=0;
+    anm_vm_update_self(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
     sound_play_se_at(42,x);
 }
 int kaname_cancel_bullets(float x,float y) {return cancel_enemy_bullets_circle(x,y,18,0);}
@@ -2226,8 +2230,9 @@ static int32_t enemy_exec(void* host) {
         if(session().mode!=GameMode::SpellPractice && session().mode!=GameMode::Replay) {
             auto* resource=static_cast<AnmResource*>(g_stage->logo_anm);
             // 441ed0 -> 405bf0: ordinary queued VM; the script selects its origin.
-            auto* vm=anm_vm_alloc(resource);vm->flags3|=0x1000u;
-            anm_vm_set_script(vm,resource,0);anm_queue_add(vm);
+            auto* vm=anm_vm_alloc(resource);anm_vm_bind_script(vm,resource,0);
+            vm->flags3|=0x1000u;vm->rot_z=0;
+            anm_vm_update_self(vm);anm_queue_add(vm);
             g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
         }
         break;

@@ -44,7 +44,7 @@ static Thread* shop_task;
 bool shop_active() {return active_shop!=nullptr;}
 static Thread* background_logic_task;
 static Thread* background_upper_task;
-static ThreadStatus background_logic(void*) {if(stage_session_started() || (stage_session_flags()&0x800))stage_background_update();return THREAD_CONTINUE;}
+static ThreadStatus background_logic(void*) {if(g_stage_loaded)stage_background_update();return THREAD_CONTINUE;}
 static ThreadStatus background_upper_render(void*) {if(g_stage_loaded)stage_background_render_upper();return THREAD_CONTINUE;}
 
 Stage* g_stage = nullptr;
@@ -774,6 +774,11 @@ static ThreadStatus session_dispatch(void*) {
             if(st.clear_secondary_vm)anm_set_label(st.clear_secondary_vm,1);
             st.flags&=~0x100u;
             st.wave_prev=-1;st.wave_current=0;st.wave_frac=0;
+            // 443e60 sets pause/special-dispatch participation before binding the quads.
+            st.task_bg->flags|=2;
+            stage::background_upper_task->flags|=2;
+            stage::background_logic_task->flags|=2;
+            stage_background_initialize_quads();
             if(stage_background_has_previous()) {
                 stage_background_begin_transition();
                 s->flags|=0x800;
@@ -946,7 +951,6 @@ void stage_session_start(StageSession* s) {
     // 443e60 / 4444b2 refresh again after replay restoration and main creation.
     player_refresh_power_options();
     stage::g_enemy_manager->task_logic->flags|=2;stage::g_stage->task_logic->flags|=2;
-    stage::background_logic_task->flags|=2;
     stage::hud_start_cards(); // 443e60/4443c0: player -> replay -> main -> HUD (407f10).
     s->event_timer=0;*reinterpret_cast<float*>(s->pad014)=0;
     text_loading_stop();app_finish_stage_loading();

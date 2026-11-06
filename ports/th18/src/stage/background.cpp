@@ -24,6 +24,7 @@ struct BackgroundQuad {
 };
 struct BackgroundObject {
     int layer;
+    bool active; // Original STD object byte +3 bit0, not the task pause flag.
     std::vector<BackgroundQuad> quads;
 };
 struct BackgroundOverlay {
@@ -203,7 +204,10 @@ void run_script(Background& bg) {
             if (i[1] >= 0) {
                 if (overlay.vm != nullptr) anm_vm_free(overlay.vm);
                 overlay.vm = anm_vm_alloc(bg.anm);
-                anm_vm_set_script(overlay.vm, bg.anm, i[1]);
+                anm_vm_bind_script(overlay.vm, bg.anm, i[1]);
+                overlay.vm->parent = nullptr;
+                overlay.vm->root = nullptr;
+                anm_vm_update_self(overlay.vm);
             } else if (overlay.vm != nullptr) {
                 if (i[1] == -1) overlay.vm->script_cursor = -1;
                 overlay.vm->flags2 &= ~1u;
@@ -611,12 +615,27 @@ void stage_background_create(const char* std_name) {
         const auto* object = reinterpret_cast<const StdObjectHeader*>(bg.data + offsets[object_index]);
         BackgroundObject& output = bg.objects[object_index];
         output.layer = object->unknown & 255;
+        output.active = (object->unknown & 0x100u) != 0;
         const auto* definition = reinterpret_cast<const StdQuad*>(object + 1);
         while (definition->unknown != 0xffff) {
-            AnmVm* vm = anm_vm_alloc(bg.anm);
-            anm_vm_set_script(vm, bg.anm, definition->script_index);
+            // 41b850 only allocates zeroed quad state; 443e60 binds it later.
+            AnmVm* vm = static_cast<AnmVm*>(std::calloc(1, sizeof(AnmVm)));
             output.quads.push_back({definition, vm});
             definition = reinterpret_cast<const StdQuad*>(reinterpret_cast<const uint8_t*>(definition) + definition->size);
+        }
+    }
+}
+
+void stage_background_initialize_quads() {
+    // 443e60: object/quad order is observable through template and tick RNG.
+    Background& bg = *g_background;
+    for (BackgroundObject& object : bg.objects) {
+        object.active = true; // 443e60 writes byte +3 = 1 before its quad loop.
+        for (BackgroundQuad& quad : object.quads) {
+            anm_vm_bind_script(quad.vm, bg.anm, quad.definition->script_index);
+            quad.vm->parent = nullptr;
+            quad.vm->root = nullptr;
+            anm_vm_update_self(quad.vm);
         }
     }
 }
@@ -649,8 +668,17 @@ static void update_background(Background& bg) {
     // 41c0a0 caches camera +254 before the STD script changes its look vector.
     bg.direction = normalized(add(bg.look, bg.look_offset));
     if (!bg.incoming || static_cast<int>(bg.transition_time) < 30) {
-        for (BackgroundObject& object : bg.objects)
-            for (BackgroundQuad& quad : object.quads) anm_vm_update(quad.vm);
+        // 41c1ad gates only object quads by STD byte +3 bit0. The STD script
+        // below still advances before 443e60 binds and activates those quads.
+        for (BackgroundObject& object : bg.objects) {
+            if (!object.active) continue;
+            int alive = 0;
+            for (BackgroundQuad& quad : object.quads) {
+                anm_vm_update(quad.vm);
+                if (quad.vm->script_cursor >= 0) ++alive;
+            }
+            if (alive == 0) object.active = false; // 41c213
+        }
         run_script(bg);
     }
     // 41c0a0 publishes script motion before overlay updates.
@@ -795,11 +823,9 @@ void stage_background_create_depth() {
 
 namespace {
 ThreadStatus update_retained(void*) {
-    // The session-owned dispatcher stops during loading; the original STD's
-    // A12 task does not. Once it resumes, stage_background_update runs both.
-    if (!stage_session_started() &&
-        (stage_session() == nullptr || (stage_session_flags() & 0x800) == 0))
-        update_background(*g_previous);
+    // Once the new STD exists, its dispatcher advances both in native order.
+    // While current still aliases previous, this retained task owns the tick.
+    if (g_background == g_previous) update_background(*g_previous);
     return THREAD_CONTINUE;
 }
 

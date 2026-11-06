@@ -5,6 +5,7 @@ struct GfxAnmCamera;
 
 // Original STD object/instance/camera runtime (0041b850, 0041d260, 0041cee0).
 void stage_background_create(const char* std_name);
+void stage_background_initialize_quads(); // 443e60, after GUI wait and before STD transition.
 void stage_background_destroy();
 void stage_background_update();
 void stage_background_render();

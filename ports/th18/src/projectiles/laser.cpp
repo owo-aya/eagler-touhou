@@ -93,7 +93,10 @@ void line_extras(Laser& l) {
             }
             case 0x80:l.immune=float(x.i[0]);break;
             case 0x100:l.outside=float(x.i[0]);break;
-            case 0x200:anm_vm_set_script(l.body,static_cast<AnmResource*>(manager->bullet_anm),kBulletTypes[x.i[0]].script+x.i[1]);break;
+            case 0x200:
+                // 4494f0: template copy clears the body VM's root/parent.
+                anm_vm_bind_script(l.body,static_cast<AnmResource*>(manager->bullet_anm),kBulletTypes[x.i[0]].script+x.i[1]);
+                anm_vm_update_self(l.body);break;
             case 0x400:l.state=3;break;
             case 0x800:sound_play_se_at(x.i[0],l.x);break;
             case 0x1000:l.effects|=0x1000;break;
@@ -340,7 +343,10 @@ void curve_extras(Laser& l) {
             case 0x40:if(x.i[0]>0){--l.curve.extras[l.cursor-1].i[0];l.effects|=0x40;}break;
             case 0x80:l.immune=float(x.i[0]);break;
             case 0x100:l.effects|=0x100;l.effect_time[bit]=float(x.i[0]);break;
-            case 0x200:anm_vm_set_script(l.body,static_cast<AnmResource*>(manager->bullet_anm),kBulletTypes[x.i[0]].script+x.i[1]);break;
+            case 0x200:
+                // 4508a0 uses the same template-bind/first-tick contract.
+                anm_vm_bind_script(l.body,static_cast<AnmResource*>(manager->bullet_anm),kBulletTypes[x.i[0]].script+x.i[1]);
+                anm_vm_update_self(l.body);break;
             case 0x400:l.state=3;break;
             case 0x800:sound_play_se_at(x.i[0],l.x);break;
             case 0x1000:l.effects|=0x1000;break;

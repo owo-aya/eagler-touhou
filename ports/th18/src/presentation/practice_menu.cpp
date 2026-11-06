@@ -55,8 +55,11 @@ bool encountered(int spell) { return number(record(4, spell), 0xc8) != 0; }
 
 void create_vm(SpellPracticeMenu* menu, AnmVm** slot, int script) {
     AnmVm* vm = anm_vm_alloc(menu->resource);
-    vm->flags3 |= 0x1000;
-    anm_vm_set_script(vm, menu->resource, script);
+    anm_vm_bind_script(vm, menu->resource, script);
+    vm->flags3 |= 0x1000u;
+    vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update_self(vm);
     anm_queue_add(vm);
     anm_manage_vm(vm, slot);
 }

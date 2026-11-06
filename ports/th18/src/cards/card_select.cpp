@@ -46,18 +46,23 @@ namespace {
 AnmVm* create_vm(AnmResource* resource, int script, float x, float y, uint32_t queue = 0)
 {
     AnmVm* vm = anm_vm_alloc(resource);
+    anm_vm_bind_script(vm, resource, script);
+    vm->flags3 |= 0x1000u;
     vm->extra_x = x;
     vm->extra_y = y;
+    vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update_self(vm);
     vm->node_flags = queue;
-    anm_vm_set_script(vm, resource, script);
     anm_queue_add(vm);
+    if (queue != 0) vm->flags3 &= ~0x30000u;
     return vm;
 }
 
 AnmVm* create_card(CardSelect* selector, int script, CardId id, float x, float y)
 {
     AnmVm* vm = create_vm(selector->cards, script, x, y, 6);
-    if(selector->catalog)anm_vm_update(vm); // 409030/4091a0 execute again after 409590.
+    if(selector->catalog)anm_vm_update_self(vm); // 409030/4091a0 execute again after 409590.
     anm_set_sprite(vm, selector->cards, card_info_by_id(id)->text_name);
     return vm;
 }

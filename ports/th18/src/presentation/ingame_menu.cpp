@@ -72,11 +72,15 @@ struct IngameMenu {
 namespace {
 AnmVm* create_vm(AnmResource* resource, int script, AnmVm** owner_slot) {
     AnmVm* vm = anm_vm_alloc(resource);
-    // 416a10: pause/result roots use the second ANM queue. Descendants keep
-    // the queue selected by their own 500/501 instructions.
+    // 416a10: advance the bound template before selecting the second queue.
+    anm_vm_bind_script(vm, resource, script);
+    vm->flags3 |= 0x1000u;
+    vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update_self(vm);
     vm->node_flags = 4;
-    anm_vm_set_script(vm, resource, script);
     anm_queue_add(vm);
+    vm->flags3 &= ~0x30000u;
     anm_manage_vm(vm, owner_slot);
     return vm;
 }
