@@ -178,7 +178,7 @@ static void bullet_extra_start(EnemyBullet& bullet);
 static void bullet_extra_update(EnemyBullet& bullet);
 static int g_cancel_count,g_graze_cancel_count;
 int32_t enemy_count() {return g_enemy_manager->count;}
-// 404d10/404d70：原循环共用计数，保留正负 π 两个端点。
+// 4028f0/404d10/404d70：原循环共用计数，保留正负 π 两个端点。
 static float bullet_turn_angle(float angle) {
     int counter=0;
     while(angle>3.14159265f){angle-=6.283185307f;if(counter++>0x20)break;}
@@ -2490,7 +2490,13 @@ static int32_t enemy_exec(void* host) {
     case 601:bullet_fire(e,arg_int(e,0));break;
     case 602:{int i=arg_int(e,0);e.bullets[i].f000=arg_int(e,1);e.bullets[i].f004=arg_int(e,2);break;}
     case 603:{int i=arg_int(e,0);e.fire_offset[i][0]=arg_float(e,1);e.fire_offset[i][1]=arg_float(e,2);break;}
-    case 604:{int i=arg_int(e,0);e.bullets[i].f014=arg_float(e,1);e.bullets[i].f018=arg_float(e,2);break;}
+    case 604: {
+        const int i=arg_int(e,0);
+        // 4341e4/4341fb: reduce and store each angle before reading the next.
+        e.bullets[i].f014=bullet_turn_angle(arg_float(e,1));
+        e.bullets[i].f018=bullet_turn_angle(arg_float(e,2));
+        break;
+    }
     case 605:{int i=arg_int(e,0);e.bullets[i].f01c=arg_float(e,1);*reinterpret_cast<float*>(&e.bullets[i].i020)=arg_float(e,2);break;}
     case 606:{int i=arg_int(e,0);auto* raw=reinterpret_cast<uint8_t*>(&e.bullets[i]);*reinterpret_cast<int16_t*>(raw+0x46c)=int16_t(arg_int(e,1));*reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(arg_int(e,2));break;}
     case 607:{int i=arg_int(e,0);auto* raw=reinterpret_cast<uint8_t*>(&e.bullets[i]);*reinterpret_cast<int16_t*>(raw+0x470)=int16_t(arg_int(e,1));break;}
