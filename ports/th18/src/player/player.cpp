@@ -843,7 +843,9 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
         return 0;
     }
     int32_t total = 0;
-    int32_t grouped_damage[5]={};
+    bool group_seen[5]={};
+    int32_t group_base_damage[5]={};
+    int32_t group_contribution[5]={};
     PlayerBullet* bullets = player_bullet_pool(p);
     for (int32_t i = 0; i < kPlayerBulletCapacity; ++i) {
         PlayerBullet& b = bullets[i];
@@ -881,8 +883,12 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
             continue;
         }
         if(b.hit_type>=1 && b.hit_type<=4) {
-            if(b.damage<grouped_damage[b.hit_type])continue;
-            total-=grouped_damage[b.hit_type];
+            const int group=b.hit_type;
+            // 45f41e: choose by base damage, before duplicate-enemy filtering.
+            if(group_seen[group] && b.damage<group_base_damage[group])continue;
+            total-=group_contribution[group];
+            group_seen[group]=true;
+            group_base_damage[group]=b.damage;
         }
         if (enemy_id != 0.0f) {
             if (static_cast<float>(b.last_hit_enemy) == enemy_id) {
@@ -896,11 +902,15 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
         int32_t damage = b.damage;
         // 45f6a0 按攻击对象的命中处理器返回本次伤害。
         if (mode == 0) {
-            b.damage_accum += damage;
             if(b.kind==1) {
                 AttackObject& a=player_attack_pool(p)[b.attack_id];
-                if(a.handler_d==0x40c4f0)card_passive_shot_hit(&a);
-                else if(a.handler_d==2)damage=player_laser_hit(a,b,pos,size,radius,enemy_angle);
+                if(a.handler_d==0x40c4f0) {
+                    const int result=card_passive_shot_hit(&a);
+                    if(result>=0)damage=result;
+                } else if(a.handler_d==2) {
+                    const int result=player_laser_hit(a,b,pos,size,radius,enemy_angle);
+                    if(result>=0)damage=result;
+                }
                 else {
                     if(a.handler_d==1 || a.handler_d==5) {
                         // 45f9d0 / 460f30: both consume 4cf280 and create effect149.
@@ -946,12 +956,16 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                         a.anm_vm->extra_x=a.motion.x;a.anm_vm->extra_y=a.motion.y;a.anm_vm->extra_z=a.motion.z;
                         b.flags&=~1u;a.bullet_index=0;
                     }
+                    // 45f6f0 / needle / missile callbacks return Attack+9c.
+                    if(a.damage>=0)damage=a.damage;
                 }
             } else if (b.kind == 3) {
                 bomb_marisa_hit(pos); // Native returns -1: retain the hitbox's base damage.
             }
         }
-        if(b.hit_type>=1 && b.hit_type<=4)grouped_damage[b.hit_type]=damage;
+        // 45f4c2: callback contribution and base-damage accumulation are separate.
+        if(mode==0)b.damage_accum+=b.damage;
+        if(b.hit_type>=1 && b.hit_type<=4)group_contribution[b.hit_type]=damage;
         total += damage;
         if (out_pos != nullptr) {
             out_pos[0] = bpos[0];
