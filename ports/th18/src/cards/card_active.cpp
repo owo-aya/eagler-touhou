@@ -71,11 +71,13 @@ AnmVm* visual_for(AbilityCard* card) {
 }
 
 void reset_state_time(AbilityCard* card) {
+    if ((card->flags_30 & 1) == 0) {
+        card->unk_2c = 0;
+        card->flags_30 |= 1;
+    }
     card->unk_20 = -1;
     card->unk_24 = 0;
     card->unk_28 = 0;
-    card->unk_2c = 0;
-    card->flags_30 |= 1;
 }
 
 void advance_state_time(AbilityCard* card) {
@@ -275,7 +277,11 @@ void card_active_update(AbilityCard* card) {
                 const float radius = 30 + 4 * card->unk_28;
                 stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 4);
             }
-            if (card->unk_24 > 40) stop_area(card);
+            if (card->unk_24 > 40) {
+                // 40f038: natural completion keeps the state clock running.
+                card->extra_54 = 0;
+                free_visuals(card);
+            }
             break;
         }
         advance_state_time(card);
@@ -302,7 +308,11 @@ void card_active_update(AbilityCard* card) {
             }
         } else {
             card->flags_50 &= ~0x20u;
-            if (card->unk_24 > 8) stop_area(card);
+            if (card->unk_24 > 8) {
+                // 40e8eb: retire the VM without resetting the state clock.
+                card->extra_54 = 0;
+                free_visuals(card);
+            }
         }
         if (card->extra_54 == 1 && vm) {
             const float* pos = effect_position(card);
@@ -335,7 +345,11 @@ void card_active_update(AbilityCard* card) {
                 card->extra_54 = 2;
                 if (AnmVm* vm = visual_for(card)) anm_set_label(vm, 1);
                 reset_state_time(card);
-            } else if (card->extra_54 == 2 && card->unk_24 > 40) stop_area(card);
+            } else if (card->extra_54 == 2 && card->unk_24 > 40) {
+                // 40dd6a: natural completion preserves the state clock.
+                card->extra_54 = 0;
+                free_visuals(card);
+            }
             if (card->extra_54 != 0) {
                 if (AnmVm* vm = visual_for(card)) {
                     const float radius = vm->scale_x * 50;
@@ -363,7 +377,11 @@ void card_active_update(AbilityCard* card) {
             card->flags_50 |= 0x20;
             std::memcpy(effect_position(card), &g_player->x, 12);
             if (AnmVm* vm = visual_for(card)) move_visual(vm, &g_player->x);
-            if (card->unk_24 > 130) stop_area(card);
+            if (card->unk_24 > 130) {
+                // 40e443: keep the clock for the remainder of this update.
+                card->extra_54 = 0;
+                free_visuals(card);
+            }
             if (card->unk_24 >= 40 && card->unk_24 < 120 && card->unk_24 % 8 == 0)
                 stage::miko_flash_cancel();
         }
@@ -391,7 +409,11 @@ void card_active_update(AbilityCard* card) {
                     player_damage_rectangle(pos, 0, 32, height, 2, 200);
                     stage::cancel_enemy_bullets_rectangle(pos[0], pos[1], 32, height, 0, 0);
                 }
-                if (card->unk_24 > 60) stop_area(card);
+                if (card->unk_24 > 60) {
+                    // 40f4ef: natural completion preserves the state clock.
+                    card->extra_54 = 0;
+                    free_visuals(card);
+                }
             }
         }
         advance_state_time(card);
@@ -424,7 +446,11 @@ void card_active_update(AbilityCard* card) {
             }
         } else {
             card->flags_50 |= 0x20;
-            if (card->unk_24 > 60) stop_area(card);
+            if (card->unk_24 > 60) {
+                // 40f94f: natural completion preserves the state clock.
+                card->extra_54 = 0;
+                free_visuals(card);
+            }
         }
         advance_state_time(card);
         break;
@@ -486,10 +512,14 @@ void card_active_on_death(AbilityCard* card) {
 }
 
 void card_active_stage_start(AbilityCard* card) {
+    if (card->flags_50 & 8) card->flags_50 &= ~2u;
     switch (card_id(card)) {
     case Kozuchi: case Kaname: case Moon: case MikoFlash: case Vampire: case Sun:
-    case Bassdrum: case Psyco: stop_area(card); break;
+    case Bassdrum: case Psyco:
+        reset_state_time(card);
+        card->extra_54 = 0;
+        free_visuals(card);
+        break;
     default: break;
     }
-    if (card->flags_50 & 8) card->flags_50 &= ~2u;
 }
