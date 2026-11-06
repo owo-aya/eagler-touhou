@@ -891,6 +891,7 @@ void stage_session_load(StageSession* s) {
     storage_log("session: stage_create begin");
     if(new_run) {
         stage::stage_create();
+        stage::create_enemy_bullet_manager(); // 442c2b: retained on stage transfers.
     } else {
         // 4424e0 -> 43a730: keep the GUI, its clear state, and its VM owner slots.
         stage::stage_load_data(*stage::g_stage);
@@ -944,6 +945,7 @@ void stage_session_start(StageSession* s) {
     // and the 462ea0 replay restoration boundary.
     const bool music_transition=(s->flags&0x800u)!=0;
     s->flags&=~0x800u;
+    stage::reset_enemy_bullets(); // 4441ba / 444404, before Player/replay restoration.
     player_stage_start();
     // 4441e5..444203 / 44442f..44444d: both entry branches reset these
     // clocks before 462ea0 restores the replay's recorded starting status.
@@ -1007,6 +1009,7 @@ void stage_session_destroy(StageSession* s) {
         // A transfer can be abandoned before its loader runs. The retained
         // Player still owns SHT, both tasks and the plXX.anm VM trees.
         player_system_shutdown();
+        stage::destroy_enemy_bullet_manager();
         stage_background_destroy();
         if(stage::g_stage) {
             stage::hud_destroy();
@@ -1033,6 +1036,7 @@ void stage_session_destroy(StageSession* s) {
     // 443415 selects the retained Player branch for next_state 0xc.
     // Bomb/Enemy/ECL have separate per-stage destruction below.
     if(!carry)player_system_shutdown();
+    if(!carry)stage::destroy_enemy_bullet_manager(); // 4434d3, before item/laser/enemy teardown.
     thread_remove(s->task_render);
     laser::destroy_laser_manager(laser::laser_manager);
     laser::destroy_manager(laser::manager);
