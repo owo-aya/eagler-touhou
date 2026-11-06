@@ -94,6 +94,7 @@ struct TitleMenu {
     int state;
     int substate;
     int timer;
+    int return_reason = 1; // DAT_004cf438 during Practice return-page restoration.
     int selection;
     int rank_selection;
     int normal_rank_selection;
@@ -322,12 +323,14 @@ void enter_player_menu(TitleMenu* menu)
 
 void enter_stage_practice(TitleMenu* menu)
 {
+    menu->practice_selection = g_practice_selection;
     anm_vm_free(menu->practice_heading);
     menu->practice_heading = create_vm(menu->anm, 45);
-    menu->practice_selection = g_practice_selection;
     card_select_stage_select(menu->cards);
     menu->state = 8;
     set_substate(menu, 1);
+    if (menu->return_reason == 4)
+        menu->return_reason = 1; // 46738b..46739b consumes the return reason here.
 }
 
 void enter_spell_practice(TitleMenu* menu, bool returning_from_game)
@@ -952,7 +955,19 @@ void update_player_menu(TitleMenu* menu)
     switch (menu->substate) {
     case 0:
         enter_player_menu(menu);
-        break;
+        if (menu->return_reason == 4) {
+            // 466a75..466b7c skips confirmation after this frame's player setup.
+            anm_interrupt(menu->player, menu->player_selection + 7);
+            set_child_label(menu->player, menu->player_selection + 9, 6);
+            set_child_label(menu->player, menu->player_selection + 13, 6);
+            set_child_label(menu->player, 5, 6);
+            set_child_label(menu->player, 6, 6);
+            anm_set_label(menu->player_heading, 1);
+            menu->state = 8;
+            set_substate(menu, 0);
+            break;
+        }
+        [[fallthrough]];
     case 1:
         if (menu->timer > 6)
             set_substate(menu, 2);
@@ -1023,7 +1038,9 @@ void update_player_menu(TitleMenu* menu)
                 app_context()->selected_player = menu->player_selection;
                 app_context()->difficulty = menu->rank_selection;
                 anm_set_label(menu->player_heading, 1);
-                enter_stage_practice(menu);
+                // 466b7c calls 4646e0(8); 467320 initializes on the next frame.
+                menu->state = 8;
+                set_substate(menu, 0);
                 break;
             }
             app_begin_stage_loading();
@@ -1076,6 +1093,9 @@ void update_player_menu(TitleMenu* menu)
 void update_stage_practice(TitleMenu* menu)
 {
     switch (menu->substate) {
+    case 0:
+        enter_stage_practice(menu);
+        [[fallthrough]]; // 4673a0 goes to case 1 after resetting the timer.
     case 1:
         if (menu->timer > 10) set_substate(menu, 2);
         break;
@@ -1138,7 +1158,10 @@ void update_stage_practice(TitleMenu* menu)
             anm_set_label(menu->practice_heading, 1);
             card_select_destroy(menu->cards);
             menu->cards = nullptr;
-            enter_player_menu(menu);
+            // 46770e changes state before 402990 restores the saved player selector.
+            // player_selection stays separate from practice_selection in this port.
+            menu->state = 6;
+            set_substate(menu, 0);
         }
         break;
     }
@@ -1269,7 +1292,8 @@ ThreadStatus title_menu_logic_step(void* ctx)
             menu->selection = 2;
             menu->rank_selection = menu->normal_rank_selection = app_context()->difficulty;
             menu->player_selection = g_remembered_player;
-            // 464ed0 return reason 4 skips the already confirmed rank/player pages.
+            menu->return_reason = 4;
+            // 465416 runs only the rank initializer now; 46662b leaves state 6/0.
             menu->title = create_vm(menu->anm, 7);
             menu->first_entry = false;
             anm_interrupt(menu->title, 3);
@@ -1278,16 +1302,9 @@ ThreadStatus title_menu_logic_step(void* ctx)
             anm_interrupt(menu->rank, 6);
             anm_set_label(menu->rank_heading, 1);
             g_status.player = g_remembered_player; // 466669 also runs on return reason 4.
-            enter_player_menu(menu);
-            anm_interrupt(menu->player, menu->player_selection + 7);
-            set_child_label(menu->player, menu->player_selection + 9, 6);
-            set_child_label(menu->player, menu->player_selection + 13, 6);
-            set_child_label(menu->player, 5, 6);
-            set_child_label(menu->player, 6, 6);
-            anm_set_label(menu->player_heading, 1);
-            card_select_update(menu->cards);
+            menu->state = 6;
+            set_substate(menu, 0);
             g_practice_selection = static_cast<int>(app_context()->start_stage) - 1;
-            enter_stage_practice(menu);
             menu->music_timer = 0;
         } else if (app_context()->prev_state == 7 && session().mode == GameMode::SpellPractice) {
             menu->selection = 3;
