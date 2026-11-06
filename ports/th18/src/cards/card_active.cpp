@@ -32,11 +32,13 @@ void move_visual(AnmVm* vm, const float* position) {
 AnmVm* create_visual(AbilityCard* card, int script, const float* position) {
     AnmResource* ability = card_manager_ability();
     AnmVm* vm = anm_vm_alloc(ability);
-    // 原416a10先给初始层13，再执行脚本；脚本的layer命令可覆盖它。
+    // Native card constructors bind the frame -1 template before overriding layer.
+    anm_vm_bind_script(vm, ability, script);
     vm->draw_layer = 13;
-    vm->flags3 |= 0x1000;
+    vm->flags3 = (vm->flags3 & ~0x200000u) | 0x101000u;
     move_visual(vm, position);
-    anm_vm_set_script(vm, ability, script);
+    vm->rot_z = 0.0f;
+    anm_vm_update(vm);
     anm_queue_add(vm);
     card->unk_1c = static_cast<int32_t>(vm->handle);
     g_visuals.push_back({card, vm, vm->handle});

@@ -49,9 +49,12 @@ AnmResource* stage_resource(int id) {
 
 AnmVm* create_vm(AnmResource* resource, int script) {
     AnmVm* vm = anm_vm_alloc(resource);
+    // 405bf0: bind the prepared template, then advance frame 0 before enqueue.
+    anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000;
-    anm_vm_set_script(vm, resource, script);
-    vm->flags3 &= ~0x30000u;
+    vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update(vm);
     anm_queue_add(vm);
     g_roots.push_back(vm);
     return vm;

@@ -55,10 +55,13 @@ void add_life_fragment() { status_add_life_fragment(&g_status); }
 
 AnmVm* create_visual(AbilityCard* owner, AnmResource* resource, int script, const float* position) {
     AnmVm* vm = anm_vm_alloc(resource);
+    anm_vm_bind_script(vm, resource, script);
+    vm->flags3 |= 0x1000u;
     vm->extra_x = position[0];
     vm->extra_y = position[1];
     vm->extra_z = position[2];
-    anm_vm_set_script(vm, resource, script);
+    vm->rot_z = 0.0f;
+    anm_vm_update(vm);
     anm_queue_add(vm);
     g_visuals.push_back({owner, vm});
     anm_manage_vm(vm, &g_visuals.back().vm);
@@ -90,11 +93,19 @@ void discard_visual(uint32_t handle) {
     }
 }
 
-AnmVm* create_option_shield(AbilityCard* card, const int32_t* option) {
-    const float position[] = {option[0x17] / 128.0f, option[0x18] / 128.0f, 0.0f};
-    AnmVm* vm = create_visual(card, card_manager_ability(), 27, position);
+AnmVm* create_option_shield(AbilityCard* card) {
+    // 40cd60/40cef0: layer and zero origin precede the first frame-0 tick.
+    AnmResource* resource = card_manager_ability();
+    AnmVm* vm = anm_vm_alloc(resource);
+    anm_vm_bind_script(vm, resource, 27);
     vm->flags3 = (vm->flags3 & ~0x200000u) | 0x101000u;
     vm->draw_layer = 14;
+    vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
+    vm->rot_z = 0.0f;
+    anm_vm_update(vm);
+    anm_queue_add(vm);
+    g_visuals.push_back({card, vm});
+    anm_manage_vm(vm, &g_visuals.back().vm);
     return vm;
 }
 
@@ -308,7 +319,7 @@ void card_passive_options_reset(AbilityCard* card) {
         const auto* option = reinterpret_cast<const int32_t*>(g_player->option_a + slot * 0xf0);
         const int elapsed = *reinterpret_cast<const int32_t*>(raw + 0x58 + slot * 0x14);
         if (option[0] != 0 && elapsed >= card->param_48)
-            *handle = create_option_shield(card, option)->handle;
+            *handle = create_option_shield(card)->handle;
     }
 }
 
@@ -351,7 +362,7 @@ void card_passive_player_update(AbilityCard* card) {
             if (option[0] == 2) {
                 const float x = option[0x17] / 128.0f, y = option[0x18] / 128.0f;
                 if (timer[1] >= card->param_48) {
-                    if (*handle == 0) *handle = create_option_shield(card, option)->handle;
+                    if (*handle == 0) *handle = create_option_shield(card)->handle;
                     if (stage::cancel_one_enemy_bullet(x, y, 8.0f, 0)) {
                         timer[0] = -1;
                         timer[1] = 0;
