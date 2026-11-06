@@ -9,6 +9,7 @@
 #include <map>
 #include <algorithm>
 #include <stdexcept>
+#include <conio.h>
 #include "compare_fields.h"
 #include "th18_layout.h"
 #pragma comment(lib, "shell32.lib")
@@ -20,13 +21,14 @@ struct InputStep { uint32_t tick, bits; };
 struct Options {
     std::wstring original, candidate, game, original_user, candidate_user, load, save;
     uint32_t seed = 0x1234, limit = 0;
-    bool batch = false, observe = false, fast = false;
+    bool batch = false, observe = false, fast = false, live = false;
     std::vector<InputStep> steps;
 };
 struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
 constexpr uint32_t kFastPresentParameters = 0x473b98;
 struct Original {
     PROCESS_INFORMATION process{};
+    HWND window = nullptr;
     std::map<DWORD, HANDLE> threads;
     std::vector<Hook> hooks;
     DEBUG_EVENT pending{};
@@ -67,6 +69,8 @@ std::map<uint32_t, NativeLaserBirth> native_laser_births;
 bool laser_birth_armed, laser_birth_active;
 constexpr uint32_t laser_birth_site = 0x4490d0;
 FILE* recording;
+bool recorded_difference;
+int process_result;
 volatile LONG interrupted;
 
 BOOL WINAPI interrupt(DWORD) { InterlockedExchange(&interrupted, 1); return TRUE; }
@@ -191,6 +195,7 @@ void position_compare_windows() {
             return FALSE;
         }, reinterpret_cast<LPARAM>(&search));
         if (!search.window) continue; // Startup input can precede window visibility.
+        if (i == 0) original.window = search.window;
         RECT rect; GetWindowRect(search.window, &rect);
         // Own windows only. Queue positioning without waiting on the original's
         // debugger-held main thread; its next message pump applies the move.
@@ -555,8 +560,10 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
             }
         }
     } else if (address == kResourcePollEnd && original.upload_active) {
-        const uint32_t session = word(kSessionPointer);
-        if (original.stage_loader || (word(session + 0xb0) & 4)) {
+        // Session loading bit 4 survives a real failure (which also sets bit 8).
+        // AppWorker::working covers creation before the entry hook; its thread
+        // ID keeps the service active until the worker has actually exited.
+        if (original.stage_loader || word(0x4cd894) != 0) {
             // 486880 waits for this main-thread upload loop.
             // 4424e0 also waits at 443166 for the BGM request queue to drain.
             // Run its native processor only with a pending request, returning
@@ -581,8 +588,23 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
         original.upload_active = false;
     } else if (address == kInputUpdate && ctx.Ecx == kInput) {
         if (!original.started) position_compare_windows();
-        // 401c50 has already copied held -> prev. Only replace held.
-        put(kInput, original.bits);
+        // 401c50 has copied the prior held -> prev and sampled the new held.
+        if (options.live && original.started && !original.input_seen) {
+            // Read the original's configured keyboard/XInput/DI action mask,
+            // before 404e90 derives pressed/repeat. The candidate still waits
+            // at the preceding frame boundary, so it consumes this same frame.
+            const uint32_t bits = word(kInput);
+            if (recording && (original.tick == 0 || bits != original.bits)) {
+                std::fprintf(recording, "at %u %08x\n", original.tick + 1, bits);
+                std::fflush(recording);
+            }
+            original.bits = channel->input = bits;
+            SetEvent(resume);
+        } else {
+            // A replay A0x23 rescan can sample A1 again within this logic
+            // frame. Keep its first sample and release the candidate only once.
+            put(kInput, original.bits);
+        }
         original.input_seen = true;
     } else if (address == kSchedulerReturn && original.input_seen) {
         original.input_seen = false;
@@ -637,6 +659,7 @@ bool next_original() {
             if (WaitForSingleObject(candidate.hProcess, 0) == WAIT_OBJECT_0) {
                 DWORD code; GetExitCodeProcess(candidate.hProcess, &code);
                 std::printf("CANDIDATE_EXIT code=%08lx while waiting for original\n", code);
+                process_result = code ? 2 : 0;
                 return false;
             }
             continue;
@@ -680,6 +703,7 @@ bool next_original() {
             std::printf("ORIGINAL_EXIT code=%lu tick=%u\n", e.u.ExitProcess.dwExitCode, original.tick);
             ContinueDebugEvent(e.dwProcessId, e.dwThreadId, DBG_CONTINUE);
             original.exited = true;
+            process_result = e.u.ExitProcess.dwExitCode ? 2 : 0;
             return false;
         } else if (e.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
             const DWORD code = e.u.Exception.ExceptionRecord.ExceptionCode;
@@ -758,6 +782,7 @@ bool next_candidate() {
         if (result == WAIT_OBJECT_0 + 1) {
             DWORD code; GetExitCodeProcess(candidate.hProcess, &code);
             std::printf("CANDIDATE_EXIT code=%lu\n", code);
+            process_result = code ? 2 : 0;
             return false;
         }
     }
@@ -1031,6 +1056,12 @@ bool compare(bool report = true) {
     if (!report) return false;
     std::printf("FIRST_DIFF tick=%u stage=%u replay_frame=%u phase=%s field=%s original=%08x (%u) candidate=%08x (%u)\n",
         a.tick, a.fields[FieldStage], a.fields[FieldReplayFrame], kComparePhaseNames[a.phase], name, x, x, y, y);
+    if (recording && !recorded_difference) {
+        std::fprintf(recording, "# FIRST_DIFF tick=%u stage=%u replay_frame=%u phase=%s field=%s original=%08x candidate=%08x\n",
+            a.tick, a.fields[FieldStage], a.fields[FieldReplayFrame], kComparePhaseNames[a.phase], name, x, y);
+        std::fflush(recording);
+        recorded_difference = true;
+    }
     if (have_previous) { std::puts("PREVIOUS FRAME"); print_pair(previous_original, previous_candidate); }
     std::puts("CURRENT"); print_pair(a, b);
     return false;
@@ -1054,6 +1085,7 @@ bool commands(uint32_t& stop_tick) {
             if (have_previous) { std::puts("PREVIOUS FRAME"); print_pair(previous_original, previous_candidate); }
             print_pair(current_original, current_candidate);
         } else if (line[0] == 'u') {
+            if (options.live) { std::puts("LIVE input comes from the original window; u is inactive."); continue; }
             unsigned value; if (sscanf_s(line + 1, "%x", &value) == 1) {
                 // At an intra-frame checkpoint, current.tick is already N
                 // although original.tick (completed frames) is still N-1.
@@ -1107,7 +1139,7 @@ void load_inputs() {
     char line[256]; unsigned tick, bits;
     while (std::fgets(line, sizeof(line), file)) {
         if (sscanf_s(line, "seed %x", &bits) == 1) options.seed = bits;
-        else if (sscanf_s(line, "at %u %x", &tick, &bits) == 2) options.steps.push_back({tick, bits});
+        else if (!options.live && sscanf_s(line, "at %u %x", &tick, &bits) == 2) options.steps.push_back({tick, bits});
     }
     std::fclose(file);
 }
@@ -1141,43 +1173,56 @@ int run() {
         L" --game-dir \"" + options.game + L"\" --user-dir \"" + options.candidate_user + L"\"", false);
     std::printf("START original_pid=%lu candidate_pid=%lu; waiting for title input readiness\n",
         original.process.dwProcessId, candidate.dwProcessId); std::fflush(stdout);
-    if (!next_original() || !next_candidate()) return 2;
+    if (!next_original() || !next_candidate()) return process_result;
     seed_original();
     channel->seed = options.seed; channel->initialize = 1;
     SetEvent(resume);
-    if (!next_candidate()) return 2;
+    if (!next_candidate()) return process_result;
     channel->initialize = 0;
     capture(current_original, MenuReady);
     previous_original = current_original;
     previous_candidate = current_candidate;
     have_previous = true;
-    std::printf("ALIGNED menu-ready tick=0 seed=%04x fields=%u; c=continue s=step q=quit\n", options.seed, kCompareFieldCount);
+    std::printf("ALIGNED menu-ready tick=0 seed=%04x fields=%u\n", options.seed, kCompareFieldCount);
+    if (options.live) {
+        std::puts("LIVE: operate the ORIGINAL window (left); configured keyboard/XInput/DI input is mirrored.\n"
+            "Running now. Ctrl+C, console q, or closing either game ends both. --observe keeps running after differences.");
+        SetForegroundWindow(original.window);
+    } else std::puts("c=continue s=step q=quit");
     bool matched = compare();
     bool difference_seen = !matched;
     if (!matched && options.batch && !options.observe) return 1;
     if (matched) std::puts("MATCH tick=0 phase=menu-ready");
-    uint32_t stop_tick = options.batch ? 0 : 0xffffffffu;
-    bool pause = !options.batch || (!matched && !options.observe);
+    uint32_t stop_tick = 0;
+    bool pause = (!options.batch && !options.live) || (!matched && !options.observe);
     for (;;) {
         if (pause && !commands(stop_tick)) break;
-        const bool frame_boundary = current_original.phase == FrameEnd || current_original.phase == MenuReady;
-        const uint32_t bits = frame_boundary ? scheduled_input(current_original.tick + 1) : original.bits;
+        if (interrupted || (options.live && _kbhit() && _getch() == 'q')) break;
+        const bool original_boundary = current_original.phase == FrameEnd || current_original.phase == MenuReady;
+        const bool candidate_boundary = current_candidate.phase == FrameEnd || current_candidate.phase == MenuReady;
+        const bool frame_boundary = original_boundary && candidate_boundary;
+        // After a divergent branch, only a side still inside this logic frame
+        // advances. A side already at FrameEnd cannot sample the next input
+        // until both have completed the current frame.
+        const bool advance_original = frame_boundary || !original_boundary;
+        const bool advance_candidate = frame_boundary || !candidate_boundary;
+        const uint32_t bits = frame_boundary && !options.live ? scheduled_input(current_original.tick + 1) : original.bits;
         if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
             previous_original = current_original; previous_candidate = current_candidate; have_previous = true;
         }
         original.bits = channel->input = bits;
-        if (!laser_birth_armed && current_original.phase == FrameEnd && current_original.fields[FieldStage] == 3 &&
+        if (!laser_birth_armed && frame_boundary && current_original.phase == FrameEnd && current_original.fields[FieldStage] == 3 &&
             current_original.fields[FieldReplayFrame] == kCompareLaserFirstFrame - 1) {
             native_laser_births.clear();
             add_hook(laser_birth_site);
             laser_birth_armed = laser_birth_active = true;
         }
-        if (laser_birth_active && current_original.phase == FrameEnd && current_original.fields[FieldStage] == 3 &&
+        if (laser_birth_active && frame_boundary && current_original.phase == FrameEnd && current_original.fields[FieldStage] == 3 &&
             current_original.fields[FieldReplayFrame] == kCompareLaserLastFrame) {
             laser_birth_active = false;
             for (auto& h : original.hooks) if (h.address == laser_birth_site) patch(h, false);
         }
-        if (!cancel_armed && current_original.phase == FrameEnd && current_original.tick == 33921 &&
+        if (!cancel_armed && frame_boundary && current_original.phase == FrameEnd && current_original.tick == 33921 &&
             current_original.fields[FieldStage] == 3 && current_original.fields[FieldReplayFrame] == 13481) {
             native_cancel = {};
             native_cancel.tick = 33922;
@@ -1185,12 +1230,12 @@ int run() {
             for (uint32_t site : cancel_sites) add_hook(site);
             cancel_armed = cancel_active = true;
         }
-        if (!homing_armed && current_original.phase == FrameEnd && current_original.tick == 14525 &&
+        if (!homing_armed && frame_boundary && current_original.phase == FrameEnd && current_original.tick == 14525 &&
             current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 4564) {
             for (uint32_t site : homing_sites) add_hook(site);
             homing_armed = true;
         }
-        if (!visual_rng_armed && current_original.phase == FrameEnd && current_original.tick == 15840 &&
+        if (!visual_rng_armed && frame_boundary && current_original.phase == FrameEnd && current_original.tick == 15840 &&
             current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 5879) {
             native_visual_rng = {};
             native_visual_rng.tick = 15841;
@@ -1199,8 +1244,12 @@ int run() {
             for (uint32_t site : visual_rng_sites) add_hook(site);
             visual_rng_armed = visual_rng_active = true;
         }
-        release_original(); SetEvent(resume);
-        if (!next_original() || !next_candidate()) return 2;
+        if (advance_original) release_original();
+        // In live mode the original's next hardware sample releases the
+        // candidate. Intra-frame checkpoints retain the already sampled input.
+        if (advance_candidate && (!options.live || !frame_boundary)) SetEvent(resume);
+        if ((advance_original && !next_original()) || (advance_candidate && !next_candidate()))
+            return process_result ? process_result : difference_seen ? 1 : 0;
         channel->initialize = 0;
         matched = compare(!options.observe || !difference_seen);
         difference_seen |= !matched;
@@ -1253,13 +1302,17 @@ int wmain(int argc, wchar_t** argv) {
             std::puts("compare18 [--original EXE] [--candidate EXE]\n"
                 "  [--original-user-dir DIR] [--candidate-user-dir DIR]\n"
                 "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N]\n"
-                "  [--limit FRAMES] [--batch] [--observe] [--fast]\n"
+                "  [--limit FRAMES] [--batch] [--observe] [--fast] [--live]\n"
                 "Defaults: toolchains/game18/th18.exe and ports/th18/build/native/th18.exe;\n"
                 "separate compare-original/compare-candidate profiles beneath build/native.\n"
                 "Commands: s=one frame, c=continue until next difference, n N=run N frames,\n"
                 "u HEX=set input from next frame, p=current/previous, q=close both processes.\n"
                 "Input recipe: seed HEX; at TICK HEX (tick 1 follows title readiness).\n"
                 "--batch exits on first difference; default mode keeps both stopped.\n"
+                "--live starts immediately: operate the original window (left), using its configured keyboard/XInput/DI.\n"
+                "The first hardware sample of each logic frame supplies both games; u and recipe actions are inactive.\n"
+                "Use --live --observe --compare-save INPUT to keep playing and save action changes plus the first difference.\n"
+                "Live keeps normal original pacing unless --fast is explicitly selected. Ctrl+C or closing a game ends both.\n"
                 "--fast removes original pacing waits and forces immediate Present without skipping A/B or comparisons.\n"
                 "--observe continues after differences, printing the first raw difference and paired progress;\n"
                 "exact fields and pre-restore observations are retained. Exit 1 means a raw difference occurred.");
@@ -1276,10 +1329,11 @@ int wmain(int argc, wchar_t** argv) {
         else if (arg == L"--batch") options.batch = true;
         else if (arg == L"--observe") options.observe = true;
         else if (arg == L"--fast") options.fast = true;
+        else if (arg == L"--live") options.live = true;
     }
     if (options.original.empty() || options.candidate.empty() || options.original_user.empty() || options.candidate_user.empty()) {
         std::puts("compare18 --original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR\n"
-                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch] [--fast]");
+                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch] [--observe] [--fast] [--live]");
         return 2;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
