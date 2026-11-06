@@ -49,10 +49,10 @@ float wrap(float a) {
 }
 float aim(float x,float y){const float dx=g_player->x-x,dy=g_player->y-y;return dx==0 && dy==0?pi*0.5f:std::atan2(dy,dx);}
 void position_vm(AnmVm* vm,float x,float y,float z=0){vm->pos_x=x;vm->pos_y=y;vm->pos_z=z;}
-AnmVm* new_vm(Laser* l,int script,int callback) {
+AnmVm* new_vm(Laser* l,int callback) {
     auto* vm=anm_vm_alloc(static_cast<AnmResource*>(manager->bullet_anm));
-    anm_vm_bind_script(vm,static_cast<AnmResource*>(manager->bullet_anm),script);
-    vm->callback_object=l;vm->sprite_callback=callback;
+    vm->sprite_callback=callback;
+    if(callback!=0)vm->callback_object=l;
     return vm;
 }
 void free_laser(Laser* l) {
@@ -418,9 +418,12 @@ void init_curve(Laser& l) {
     auto& a=l.curve;l.type=a.style;l.color=a.color;l.cursor=a.cursor;l.state=l.field14=2;
     l.angle=a.angle;l.width=a.width;l.speed=a.speed;l.x=a.pos[0]+std::cos(a.angle)*a.offset;l.y=a.pos[1]+std::sin(a.angle)*a.offset;l.z=a.pos[2];
     a.pos[0]=l.x;a.pos[1]=l.y;a.offset=0;l.vx=std::cos(l.angle)*l.speed;l.vy=std::sin(l.angle)*l.speed;
-    l.body=new_vm(&l,a.style==1?322:142+a.style,a.style==1?0:3);anm_interrupt(l.body,2);
+    l.body=new_vm(&l,a.style==1?0:3);
+    anm_vm_set_script(l.body,static_cast<AnmResource*>(manager->bullet_anm),a.style==1?322:142+a.style);
+    l.body->label=2;anm_vm_update_self(l.body);
     l.body->flags2=(l.body->flags2&0x863ffe3fu)|0x6000020;l.body->flags3=(l.body->flags3&~0x200000u)|0x100000;
-    l.tip=new_vm(&l,56+a.color,0);anm_vm_update(l.tip);anm_interrupt(l.tip,2);
+    l.tip=new_vm(&l,0);anm_vm_bind_script(l.tip,static_cast<AnmResource*>(manager->bullet_anm),56+a.color);
+    anm_vm_update_self(l.tip);l.tip->label=2;anm_vm_update_self(l.tip);
     l.tip->flags2=(l.tip->flags2&0x87fffe3fu)|0x4000020;l.tip->flags3=(l.tip->flags3&~0x200000u)|0x100000;
     l.age=a.start_time;l.nodes.resize(a.node_count);
     for(auto& n:l.nodes){n.x=l.x;n.y=l.y;n.z=l.z;n.angle=l.angle;n.length=l.speed;}
@@ -561,14 +564,19 @@ void create_laser(int32_t type,const void* args) {
         l->x=a.pos[0]+std::cos(l->angle)*a.offset;l->y=a.pos[1]+std::sin(l->angle)*a.offset;l->z=a.pos[2];
         l->vx=std::cos(l->angle)*l->speed;l->vy=std::sin(l->angle)*l->speed;
         l->traveled=a.start_length>a.max_length?0.01f:0;l->state=2;
-        l->body=new_vm(l,kBulletTypes[l->type].script,2);anm_interrupt(l->body,2);
+        // 4490d0: callback survives raw initialization; label 2 then ticks self.
+        l->body=new_vm(l,2);
+        anm_vm_set_script(l->body,static_cast<AnmResource*>(manager->bullet_anm),kBulletTypes[l->type].script);
+        l->body->label=2;anm_vm_update_self(l->body);
         l->body->flags2=(l->body->flags2&0x863ffe3fu)|0x6000020;
         l->body->flags3=(l->body->flags3&~0x200000u)|0x100000;
-        l->start=new_vm(l,l->color+56,0);anm_vm_update(l->start);anm_interrupt(l->start,2);
+        l->start=new_vm(l,0);anm_vm_bind_script(l->start,static_cast<AnmResource*>(manager->bullet_anm),l->color+56);
+        anm_vm_update_self(l->start);l->start->label=2;anm_vm_update_self(l->start);
         l->start->flags2=(l->start->flags2&0x87fffe3fu)|0x4000020;
         l->start->flags3=(l->start->flags3&~0x200000u)|0x100000;
-        l->tip=new_vm(l,l->color+((l->type<0x12||l->type==0x26)?0x5b:0x53),0);
-        anm_vm_update(l->tip);
+        l->tip=new_vm(l,0);
+        anm_vm_bind_script(l->tip,static_cast<AnmResource*>(manager->bullet_anm),l->color+((l->type<0x12||l->type==0x26)?0x5b:0x53));
+        anm_vm_update_self(l->tip);
         if(l->type<0x12||l->type==0x26)l->tip->flags2=(l->tip->flags2&0xfffffe3fu)|0x20;
         l->tip->flags3=(l->tip->flags3&~0x200000u)|0x100000;
         if(a.se>=0)sound_play_se_at(a.se,0);
@@ -576,10 +584,14 @@ void create_laser(int32_t type,const void* args) {
         l->infinite=*static_cast<const InfiniteArgs*>(args);auto& a=l->infinite;
         l->type=a.type;l->color=a.color;l->cursor=a.cursor;l->angle=a.angle;l->length=a.start_length;l->width=2;l->speed=a.growth;l->state=3;l->label=a.label;
         l->x=a.origin[0]+std::cos(a.angle)*a.axis_offset;l->y=a.origin[1]+std::sin(a.angle)*a.axis_offset;l->z=a.origin[2];
-        l->body=new_vm(l,kBulletTypes[l->type].script,2);anm_interrupt(l->body,2);
+        // 44c870 uses the same raw-body/template-start initialization order.
+        l->body=new_vm(l,2);
+        anm_vm_set_script(l->body,static_cast<AnmResource*>(manager->bullet_anm),kBulletTypes[l->type].script);
+        l->body->label=2;anm_vm_update_self(l->body);
         l->body->flags2=(l->body->flags2&0x863ffe3fu)|0x6000020;
         l->body->flags3=(l->body->flags3&~0x200000u)|0x100000;
-        l->start=new_vm(l,l->color+56,0);anm_vm_update(l->start);anm_interrupt(l->start,2);
+        l->start=new_vm(l,0);anm_vm_bind_script(l->start,static_cast<AnmResource*>(manager->bullet_anm),l->color+56);
+        anm_vm_update_self(l->start);l->start->label=2;anm_vm_update_self(l->start);
         l->start->flags2=(l->start->flags2&0x87fffe3fu)|0x4000020;
         l->start->flags3=(l->start->flags3&~0x200000u)|0x100000;
         if(a.se>=0)sound_play_se_at(a.se,0);
