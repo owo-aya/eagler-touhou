@@ -27,6 +27,21 @@ struct Path {
 };
 struct CurveNode {float x,y,z,cached[3],angle,length;};
 struct CurveVertex{float x,y,z,rhw;uint32_t color;float u,v;};
+// ECL713's existing port layout; the native label/color/offset/count/flags
+// occupy +28/+2c/+30/+34/+38 instead of +38/+28/+2c/+30/+34.
+struct BeamArgs {
+    float origin[3],position_step[3],angle,angle_step,length,width;
+    int32_t color;float offset;int32_t count;uint32_t flags;int32_t label;
+    Extra extras[24];
+};
+struct BeamData {
+    BeamArgs args;
+    // Beam never binds, updates or queues this VM. Keep its native layout:
+    // AnmVm's port ownership fields reuse the native intrusive-node offsets.
+    uint32_t vm[0x60c/4];
+    int32_t length_cursor;
+    float lengths[512];
+};
 struct Laser : Object {
     Type kind;
     union {LineArgs line;InfiniteArgs infinite;CurveArgs curve;};
@@ -37,7 +52,7 @@ struct Laser : Object {
     float outside,delay,immune,state_time,graze_time,age;
     std::vector<CurveNode> nodes;
     std::vector<CurveVertex> vertices;
-    uint32_t beam_flags;
+    BeamData* beam;
     Path path;
 };
 
@@ -55,8 +70,39 @@ AnmVm* new_vm(Laser* l,int callback) {
     if(callback!=0)vm->callback_object=l;
     return vm;
 }
+void init_beam(Laser& l,const void* args) {
+    auto& beam=*(l.beam=new BeamData{});
+    std::memcpy(&beam.args,args,sizeof(beam.args));
+    const auto& a=beam.args;
+    // 4527ee..45288c: offset and input width are not applied to the live axis.
+    l.x=a.origin[0];l.y=a.origin[1];l.z=a.origin[2];
+    l.angle=a.angle;l.length=a.length;l.color=a.color;
+    l.state=l.field14=3;l.label=a.label;l.width=1;
+    for(float& length:beam.lengths)length=l.length;
+    beam.length_cursor=0;
+
+    // 452892..452b54: preserve the caller fields across the embedded VM reset.
+    auto* vm=beam.vm;
+    const uint32_t x=vm[0x5f0/4],y=vm[0x5f4/4],z=vm[0x5f8/4];
+    const uint32_t layer=vm[0x18/4],mask=vm[0x548/4];
+    std::memset(vm,0,sizeof(beam.vm));
+    vm[0x5f0/4]=x;vm[0x5f4/4]=y;vm[0x5f8/4]=z;
+    vm[0x18/4]=layer;vm[0x548/4]=mask;
+    vm[0x534/4]=7;
+    vm[0x538/4]=(vm[0x538/4]&~0x20000u)|0x10000;
+    for(int offset:{0x54,0x58,0x5c,0x60,0x6c,0x70,
+                   0x3d4,0x3e8,0x3fc,0x410,0x4d8})vm[offset/4]=0x3f800000;
+    vm[0x524/4]=0xffffffff;
+    vm[0x54c/4]=vm[0x560/4]=uint32_t(-999999);
+    vm[0x4dc/4]=0x40490fdb;vm[0x4e0/4]=0x10000;
+    for(int offset:{0x574,0x584,0x594,0x5a4})
+        vm[offset/4]=uint32_t(reinterpret_cast<uintptr_t>(vm));
+    vm[0x534/4]=(vm[0x534/4]&~0x1e0u)|0x20;
+}
 void free_laser(Laser* l) {
     anm_vm_free(l->body);anm_vm_free(l->start);anm_vm_free(l->tip);
+    // 448e90 -> 41b6f0: the embedded Beam VM has no script buffer or children.
+    delete l->beam;
     for(Path* p=l->path.next;p;){Path* next=p->next;delete p;p=next;}
     delete l;
 }
@@ -576,8 +622,11 @@ void create_laser(int32_t type,const void* args) {
     // 448170: every derived object starts its common clock at -1 / 0 / 0.
     l->wave0=-1;l->wave_flags=1;
     l->prev=manager->tail;manager->tail->next=l;manager->tail=l;++manager->count;
-    manager->field79c=std::max(manager->field79c+1,0x10000u);l->label=int(manager->field79c);
-    l->outside=30;l->delay=3;
+    // 448940..448956: wrap the increment, then apply the signed lower bound.
+    ++manager->field79c;
+    if(static_cast<int32_t>(manager->field79c)<0x10000)manager->field79c=0x10000;
+    l->label=int32_t(manager->field79c);
+    if(l->kind!=Type::Beam){l->outside=30;l->delay=3;}
     if(l->kind==Type::Line) {
         l->line=*static_cast<const LineArgs*>(args);auto& a=l->line;l->type=a.type;l->color=a.color;l->cursor=a.cursor;
         compare_laser_birth(l,&a);
@@ -618,6 +667,8 @@ void create_laser(int32_t type,const void* args) {
         if(a.se>=0)sound_play_se_at(a.se,0);
     } else if(l->kind==Type::Curve) {
         l->curve=*static_cast<const CurveArgs*>(args);init_curve(*l);
+    } else if(l->kind==Type::Beam) {
+        init_beam(*l,args);
     }
 }
 void compare_lines() {
@@ -630,7 +681,7 @@ void compare_lines() {
         compare_laser_line(n,&l.line,l.cursor,l.effects,timers);
     }
 }
-Object* find(int32_t id){for(auto* n=manager->head;n;n=n->next)if(n->label==id)return n;return nullptr;}
+Object* find(int32_t id){if(id==0)return nullptr;for(auto* n=manager->head;n;n=n->next)if(n->label==id)return n;return nullptr;}
 void clear_lasers(int32_t kind){for(Object* n=manager->head;n;){Object* next=n->next;if(n->state!=1)clear_one(*static_cast<Laser*>(n),kind);n=next;}}
 void clear_phase_lasers() {
     // 448fa0 resets the laser cancellation timer and immunity before clearing.
@@ -672,11 +723,11 @@ int cancel_rectangle(float x,float y,float w,float h,float angle,int respect) {
     }return count;
 }
 void freeze(bool value){for(auto* n=manager->head;n;n=n->next){if(value)n->flags|=8;else n->flags&=~8u;}}
-void set_origin(int id,float x,float y){if(auto* l=static_cast<Laser*>(find(id))){l->x=x;l->y=y;l->z=0;if(l->kind==Type::Infinite){l->infinite.origin[0]=x;l->infinite.origin[1]=y;l->infinite.origin[2]=0;}else if(l->kind==Type::Line){l->line.pos[0]=x;l->line.pos[1]=y;l->line.pos[2]=0;}else if(l->kind==Type::Curve){l->curve.pos[0]=x;l->curve.pos[1]=y;l->curve.pos[2]=0;}}}
-void set_position_step(int id,float x,float y){if(auto* l=static_cast<Laser*>(find(id))){if(l->kind==Type::Infinite){l->infinite.position_step[0]=x;l->infinite.position_step[1]=y;l->infinite.position_step[2]=0;}else if(l->kind==Type::Line){l->line.angle=x;l->line.max_length=y;l->line.start_length=0;}else if(l->kind==Type::Curve){l->curve.angle=x;l->curve.width=y;l->curve.speed=0;}}}
-void set_angle_step(int id,float v){if(auto* l=static_cast<Laser*>(find(id))){if(l->kind==Type::Infinite)l->infinite.angle_step=v;else if(l->kind==Type::Line)l->line.width=v;else if(l->kind==Type::Curve)std::memcpy(&l->curve.color,&v,4);}}
-void clear_tag(int label){for(auto* n=manager->head;n;n=n->next)if(n->label==label){clear_one(*static_cast<Laser*>(n),0);n->label=0;}}
-void set_beam_flag(int id,int v){if(auto* l=static_cast<Laser*>(find(id)))if(l->kind==Type::Beam)l->beam_flags=(l->beam_flags&~1u)|(v&1);}
+void set_origin(int id,float x,float y){if(auto* l=static_cast<Laser*>(find(id))){l->x=x;l->y=y;l->z=0;if(l->kind==Type::Infinite){l->infinite.origin[0]=x;l->infinite.origin[1]=y;l->infinite.origin[2]=0;}else if(l->kind==Type::Line){l->line.pos[0]=x;l->line.pos[1]=y;l->line.pos[2]=0;}else if(l->kind==Type::Curve){l->curve.pos[0]=x;l->curve.pos[1]=y;l->curve.pos[2]=0;}else if(l->kind==Type::Beam){l->beam->args.origin[0]=x;l->beam->args.origin[1]=y;l->beam->args.origin[2]=0;}}}
+void set_position_step(int id,float x,float y){if(auto* l=static_cast<Laser*>(find(id))){if(l->kind==Type::Infinite){l->infinite.position_step[0]=x;l->infinite.position_step[1]=y;l->infinite.position_step[2]=0;}else if(l->kind==Type::Line){l->line.angle=x;l->line.max_length=y;l->line.start_length=0;}else if(l->kind==Type::Curve){l->curve.angle=x;l->curve.width=y;l->curve.speed=0;}else if(l->kind==Type::Beam){l->beam->args.position_step[0]=x;l->beam->args.position_step[1]=y;l->beam->args.position_step[2]=0;}}}
+void set_angle_step(int id,float v){if(auto* l=static_cast<Laser*>(find(id))){if(l->kind==Type::Infinite)l->infinite.angle_step=v;else if(l->kind==Type::Line)l->line.width=v;else if(l->kind==Type::Curve)std::memcpy(&l->curve.color,&v,4);else if(l->kind==Type::Beam)l->beam->args.angle_step=v;}}
+void clear_tag(int label){for(Object* n=find(label);n;n=find(label)){clear_one(*static_cast<Laser*>(n),0);n->label=0;}}
+void set_beam_flag(int id,int v){if(auto* l=static_cast<Laser*>(find(id)))if(l->kind==Type::Beam)l->beam->args.flags=(l->beam->args.flags&~1u)|(v&1);}
 
 // 4038a0, as used by 404080: intersect the finite laser axis with one edge.
 static bool extra_border_intersection(float ax,float ay,float bx,float by,
