@@ -101,8 +101,9 @@ void create_words(PauseCards* page, bool description) {
         vm->texture = page->word_texture[i];
         vm->sprite_w = 1024;
         vm->sprite_h = static_cast<float>(height);
-        vm->uv[0] = vm->uv[1] = 0;
-        vm->uv[2] = vm->uv[3] = 1;
+        vm->uv[0][0]=vm->uv[0][1]=0;
+        vm->uv[1][0]=vm->uv[2][1]=vm->uv[3][0]=vm->uv[3][1]=1;
+        vm->uv[1][1]=vm->uv[2][0]=0;
     }
     create_vm(page->category, page->menu, 5, 448, 260, 4);
 }

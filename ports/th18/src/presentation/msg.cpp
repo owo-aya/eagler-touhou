@@ -332,8 +332,9 @@ void msg_start(int entry)
                                     D3DPOOL_MANAGED, &texture, nullptr);
         g_words[i]->texture = texture;
         g_word_textures[i] = texture;
-        g_words[i]->uv[0] = g_words[i]->uv[1] = 0.0f;
-        g_words[i]->uv[2] = g_words[i]->uv[3] = 1.0f;
+        g_words[i]->uv[0][0]=g_words[i]->uv[0][1]=0;
+        g_words[i]->uv[1][0]=g_words[i]->uv[2][1]=g_words[i]->uv[3][0]=g_words[i]->uv[3][1]=1;
+        g_words[i]->uv[1][1]=g_words[i]->uv[2][0]=0;
     }
     // 43d720: construct the scene before clearing bullets, lasers and enemies.
     // 43e360 publishes GUI+1b0 only after these constructor side effects.

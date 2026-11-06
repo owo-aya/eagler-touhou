@@ -106,8 +106,9 @@ void describe_card(CardSelect* selector, CardId id, bool description)
             vm->texture = selector->word_texture[i];
             vm->sprite_w = 1024.0f;
             vm->sprite_h = static_cast<float>(height);
-            vm->uv[0] = vm->uv[1] = 0.0f;
-            vm->uv[2] = vm->uv[3] = 1.0f;
+            vm->uv[0][0]=vm->uv[0][1]=0;
+        vm->uv[1][0]=vm->uv[2][1]=vm->uv[3][0]=vm->uv[3][1]=1;
+        vm->uv[1][1]=vm->uv[2][0]=0;
         }
         const bool known = !selector->catalog || card_profile_unlocked(id);
         constexpr char unknown[]="\x82\xdc\x82\xbe\x8e\xe8\x82\xc9\x93\xfc\x82\xea\x82\xc4\x82\xc8\x82\xa2";
@@ -348,7 +349,9 @@ void catalog_owned(CardSelect* selector)
         selector->words[0]=create_vm(selector->text,3,640.0f,430.0f,4);
         gfx_device()->CreateTexture(1024,80,1,0,D3DFMT_A4R4G4B4,D3DPOOL_MANAGED,&selector->word_texture[0],nullptr);
         auto* word=selector->words[0];word->texture=selector->word_texture[0];
-        word->sprite_w=1024;word->sprite_h=80;word->uv[0]=word->uv[1]=0;word->uv[2]=word->uv[3]=1;
+        word->sprite_w=1024;word->sprite_h=80;word->uv[0][0]=word->uv[0][1]=0;
+        word->uv[1][0]=word->uv[2][1]=word->uv[3][0]=word->uv[3][1]=1;
+        word->uv[1][1]=word->uv[2][0]=0;
         selector->category=create_vm(selector->menu,5,640.0f,220.0f,4);
         text_write_texture_centered(selector->words[0],0xffffff,0,10,0,
             "\x89\xbd\x82\xe0\x8e\x9d\x82\xc1\x82\xc4\x82\xa2\x82\xdc\x82\xb9\x82\xf1\x81\x49");

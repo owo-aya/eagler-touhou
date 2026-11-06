@@ -1225,11 +1225,15 @@ void draw_screen_sprite(AnmVm* vm,uint32_t type) {
         vm->screen_corners[i][0]=g_screen_sprite[i].x;vm->screen_corners[i][1]=g_screen_sprite[i].y;
         vm->screen_corners[i][2]=g_screen_sprite[i].z;
     }
-    const float u0=vm->uv[0]+vm->uv_offset_u,v0=vm->uv[1]+vm->uv_offset_v;
-    const float u1=vm->uv[0]+(vm->uv[2]-vm->uv[0])*vm->uv_scale_u+vm->uv_offset_u;
-    const float v1=vm->uv[1]+(vm->uv[3]-vm->uv[1])*vm->uv_scale_v+vm->uv_offset_v;
-    g_screen_sprite[0].u=g_screen_sprite[2].u=u0;g_screen_sprite[1].u=g_screen_sprite[3].u=u1;
-    g_screen_sprite[0].v=g_screen_sprite[1].v=v0;g_screen_sprite[2].v=g_screen_sprite[3].v=v1;
+    // 47df0f: four independent UVs; scale only the right/bottom edges.
+    for(int i=0;i<4;++i) {
+        g_screen_sprite[i].u=vm->uv[i][0]+vm->uv_offset_u;
+        g_screen_sprite[i].v=vm->uv[i][1]+vm->uv_offset_v;
+    }
+    g_screen_sprite[1].u=(vm->uv[1][0]-vm->uv[0][0])*vm->uv_scale_u+g_screen_sprite[0].u;
+    g_screen_sprite[3].u=(vm->uv[3][0]-vm->uv[2][0])*vm->uv_scale_u+g_screen_sprite[2].u;
+    g_screen_sprite[2].v=(vm->uv[2][1]-vm->uv[0][1])*vm->uv_scale_v+g_screen_sprite[0].v;
+    g_screen_sprite[3].v=(vm->uv[3][1]-vm->uv[1][1])*vm->uv_scale_v+g_screen_sprite[1].v;
     // 47dce0: strict comparisons in left/top/right/bottom order, after XYZ writes.
     const auto& viewport=camera.main_viewport;
     const float max_x=std::max(std::max(std::max(g_screen_sprite[0].x,g_screen_sprite[1].x),g_screen_sprite[2].x),g_screen_sprite[3].x);
@@ -1457,14 +1461,16 @@ void anm_draw_vm(AnmVm* vm)
     uint32_t right_color = color;
     if (render_type == 0x14 || render_type == 0x16)
         right_color = vm->color_alt;
-    const float u1 = vm->uv[0] + (vm->uv[2] - vm->uv[0]) * vm->uv_scale_u;
-    const float v1 = vm->uv[1] + (vm->uv[3] - vm->uv[1]) * vm->uv_scale_v;
     SpriteVertex vertices[4] = {
-        {left, top, 0.0f, color, vm->uv[0] + vm->uv_offset_u, vm->uv[1] + vm->uv_offset_v},
-        {right, top, 0.0f, right_color, u1 + vm->uv_offset_u, vm->uv[1] + vm->uv_offset_v},
-        {left, bottom, 0.0f, color, vm->uv[0] + vm->uv_offset_u, v1 + vm->uv_offset_v},
-        {right, bottom, 0.0f, right_color, u1 + vm->uv_offset_u, v1 + vm->uv_offset_v},
+        {left, top, 0.0f, color, vm->uv[0][0]+vm->uv_offset_u, vm->uv[0][1]+vm->uv_offset_v},
+        {right, top, 0.0f, right_color, 0, vm->uv[1][1]+vm->uv_offset_v},
+        {left, bottom, 0.0f, color, vm->uv[2][0]+vm->uv_offset_u, 0},
+        {right, bottom, 0.0f, right_color, 0, 0},
     };
+    vertices[1].u=(vm->uv[1][0]-vm->uv[0][0])*vm->uv_scale_u+vertices[0].u;
+    vertices[3].u=(vm->uv[3][0]-vm->uv[2][0])*vm->uv_scale_u+vertices[2].u;
+    vertices[2].v=(vm->uv[2][1]-vm->uv[0][1])*vm->uv_scale_v+vertices[0].v;
+    vertices[3].v=(vm->uv[3][1]-vm->uv[1][1])*vm->uv_scale_v+vertices[1].v;
 
     if(!batched) {
         const DWORD filter = (vm->flags3 & 0x2000) ? D3DTEXF_POINT : D3DTEXF_LINEAR;
@@ -1616,9 +1622,9 @@ void anm_draw_vm(AnmVm* vm)
         for (int i = 0; i < generated; ++i) {
             const float c = std::cos(angle), s = std::sin(angle);
             strip[i * 2] = {center_x + outer * c, center_y + outer * s, z, 1,
-                            outer_color, vm->uv[0] + vm->uv_offset_u, v + vm->uv_offset_v};
+                            outer_color, vm->uv[0][0] + vm->uv_offset_u, v + vm->uv_offset_v};
             strip[i * 2 + 1] = {center_x + inner * c, center_y + inner * s, z, 1,
-                                secondary, vm->uv[2] + vm->uv_offset_u, v + vm->uv_offset_v};
+                                secondary, vm->uv[1][0] + vm->uv_offset_u, v + vm->uv_offset_v};
             angle += angle_step;
             v += v_step;
             int wraps = 0;
@@ -1710,6 +1716,19 @@ void anm_vm_corners(AnmVm* vm, float corners[4][2])
     for(int i=0;i<4;++i){corners[i][0]=native[i][0];corners[i][1]=native[i][1];}
 }
 
+// 478540 after 481d20: projection UVs are in the original fixed 640x480 plane.
+static void update_corner_uv(AnmVm* vm) {
+    // Both native sites use a stack-local array; 404d00 does not initialize it.
+    float corners[4][2];
+    anm_vm_corners(vm,corners);
+    for(int i=0;i<4;++i) {
+        vm->uv[i][0]=corners[i][0]/640.0f;
+        vm->uv[i][1]=corners[i][1]/480.0f;
+        if(vm->uv[i][0]<0)vm->uv[i][0]=0;
+        if(vm->uv[i][1]<0)vm->uv[i][1]=0;
+    }
+}
+
 // sub_4781e0：读 VM 脚本变量（id 映射见 anm.h 注释）。
 uint32_t anm_vm_get_var(AnmVm* vm, uint32_t id)
 {
@@ -1765,10 +1784,10 @@ void anm_set_sprite(AnmVm* vm, AnmResource* res, int sprite)
     if (res == nullptr || res->file_data == nullptr)
         return;
     const AnmSpriteEntry& entry = res->sprites[sprite];
-    vm->uv[0] = entry.u0;
-    vm->uv[1] = entry.v0;
-    vm->uv[2] = entry.u1;
-    vm->uv[3] = entry.v1;
+    vm->uv[0][0] = vm->uv[2][0] = entry.u0;
+    vm->uv[1][0] = vm->uv[3][0] = entry.u1;
+    vm->uv[0][1] = vm->uv[1][1] = entry.v0;
+    vm->uv[2][1] = vm->uv[3][1] = entry.v1;
     vm->sprite_w = vm->rot_x = entry.width;
     vm->sprite_h = vm->rot_y = entry.height;
     std::memset(vm->matrix_src, 0, sizeof(vm->matrix_src));
@@ -1860,6 +1879,9 @@ void anm_vm_reset(AnmVm* vm)
     vm->rot_x = 0.0f;
     vm->rot_y = 0.0f;
     vm->origin_x = vm->origin_y = 0.0f;
+    // 41b430 clears both stored corners and automatic capture on reset.
+    std::memset(vm->uv, 0, sizeof(vm->uv));
+    vm->flags3 &= ~0x8000u;
     vm->uv_offset_u = vm->uv_offset_v = 0.0f;
     vm->uv_scale_u = vm->uv_scale_v = 1.0f;
     vm->uv_velocity_u = vm->uv_velocity_v = 0.0f;
@@ -2901,6 +2923,18 @@ void anm_execute_script(AnmVm* vm)
             break;
         }
 
+        case 418: // 47b2b4: capture the current native corners once.
+            update_corner_uv(vm);
+            vm->script_cursor+=length;
+            break;
+        case 419: { // 47b337: expression-capable low bit selects automatic capture.
+            uint32_t value=*reinterpret_cast<const uint32_t*>(payload);
+            if(mask&1)value=anm_vm_get_var(vm,value);
+            vm->flags3=(vm->flags3&~0x8000u)|((value&1u)<<15);
+            vm->script_cursor+=length;
+            break;
+        }
+
         case 302: // flags2 的渲染类型位 0x7c000000 = value << 26
         {
             uint32_t value = *reinterpret_cast<const uint32_t*>(payload);
@@ -3425,6 +3459,9 @@ static void update_vm_scaled(AnmVm* vm)
 
     // 478580 tail: flags2 bit0x8000 folds the STD camera delta into +0x5f0..8.
     if (vm->flags2 & 0x8000u) stage_background_apply_camera_delta(vm);
+
+    // 47b785: capture after camera delta, before color/transform interpolation.
+    if(vm->flags3&0x8000u)update_corner_uv(vm);
 
     // sub_47c750：每帧从插值块把当前值算回 VM 字段（位置/旋转/缩放）。
     uint8_t* raw = reinterpret_cast<uint8_t*>(vm);

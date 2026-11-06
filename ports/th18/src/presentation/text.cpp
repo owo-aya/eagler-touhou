@@ -615,8 +615,8 @@ void draw_sjis_texture(AnmVm* vm, uint32_t color, uint32_t outline_color,
     auto* texture = static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture));
     D3DSURFACE_DESC desc;
     texture->GetLevelDesc(0, &desc);
-    const RECT rect{static_cast<LONG>(vm->uv[0] * desc.Width), static_cast<LONG>(vm->uv[1] * desc.Height),
-                    static_cast<LONG>(vm->uv[2] * desc.Width), static_cast<LONG>(vm->uv[3] * desc.Height)};
+    const RECT rect{static_cast<LONG>(vm->uv[0][0] * desc.Width), static_cast<LONG>(vm->uv[0][1] * desc.Height),
+                    static_cast<LONG>(vm->uv[3][0] * desc.Width), static_cast<LONG>(vm->uv[3][1] * desc.Height)};
     const int copy_y = g_meiryo && font != 2 && font != 6 ? 6 : 0;
     D3DLOCKED_RECT locked;
     texture->LockRect(0, &locked, &rect, 0);

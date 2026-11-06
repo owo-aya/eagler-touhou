@@ -529,10 +529,16 @@ void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
     const float top = anchor_y == 1 ? 0.0f : anchor_y == 2 ? -height : -height * 0.5f;
     uint32_t color = vm_color(vm);
     if (type == 6) color = billboard_color(bg, vm, color, position);
-    const float u0 = vm->uv[0] + vm->uv_offset_u, u1 = vm->uv[2] + vm->uv_offset_u;
-    const float v0 = vm->uv[1] + vm->uv_offset_v, v1 = vm->uv[3] + vm->uv_offset_v;
-    Vertex vertices[4] = {{left, top, 0.0f, color, u0, v0}, {left + width, top, 0.0f, color, u1, v0},
-        {left, top + height, 0.0f, color, u0, v1}, {left + width, top + height, 0.0f, color, u1, v1}};
+    Vertex vertices[4] = {
+        {left, top, 0.0f, color, vm->uv[0][0]+vm->uv_offset_u, vm->uv[0][1]+vm->uv_offset_v},
+        {left+width, top, 0.0f, color, 0, vm->uv[1][1]+vm->uv_offset_v},
+        {left, top+height, 0.0f, color, vm->uv[2][0]+vm->uv_offset_u, 0},
+        {left+width, top+height, 0.0f, color, 0, 0}
+    };
+    vertices[1].u=(vm->uv[1][0]-vm->uv[0][0])*vm->uv_scale_u+vertices[0].u;
+    vertices[3].u=(vm->uv[3][0]-vm->uv[2][0])*vm->uv_scale_u+vertices[2].u;
+    vertices[2].v=(vm->uv[2][1]-vm->uv[0][1])*vm->uv_scale_v+vertices[0].v;
+    vertices[3].v=(vm->uv[3][1]-vm->uv[1][1])*vm->uv_scale_v+vertices[1].v;
     const float cz = std::cos(vm->rot_z), sz = std::sin(vm->rot_z);
     const float cx = std::cos(vm->rot_a), sx = std::sin(vm->rot_a);
     const float cy = std::cos(vm->rot_b), sy = std::sin(vm->rot_b);

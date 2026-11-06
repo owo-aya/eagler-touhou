@@ -127,9 +127,7 @@ struct AnmVm {
     float    scale_x;            // +0x054
     float    scale_y;            // +0x058
     float    scale_extra_x;      // +0x05c 原版第二套X缩放
-    // +0x060 原版是第二套变换矩阵分量（sub_47d8b0 写 +0x064/+0x068）；
-    // 本层把当前精灵的 UV 存进这段（anm_set_sprite 写入，绘制时取用）。
-    float    uv[4];              // +0x060 u0,v0,u1,v1
+    uint8_t  pad_060[0x10];      // +0x060 port transform fields live below.
     uint8_t  pad_070[0x04];      // +0x070
     float    rot_x;              // +0x074 图元宽/圆半径（611）
     float    rot_y;              // +0x078 图元高/圆环线宽（611）
@@ -142,7 +140,8 @@ struct AnmVm {
     uint32_t ref_count;          // +0x134
     uint8_t  pad_138[0x5c];      // +0x138
     uint32_t flags;              // +0x194 位 0x100/0x200/0x400/0x800/0x1000/0x1800
-    uint8_t  pad_198[0x234];     // +0x198
+    uint8_t  pad_198[0x214];     // +0x198
+    float    uv[4][2];          // +0x3ac TL, TR, BL, BR; 418/419 use native pixels.
     float    uv_velocity_u;      // +0x3cc op425，sub_47bce0每帧积分
     float    uv_velocity_v;      // +0x3d0 op426
     float    matrix_src[16];     // +0x3d4 变换源（16 float）

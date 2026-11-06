@@ -281,9 +281,9 @@ void extra_maple_draw(AnmVm* vm) {
         const float length=std::hypot(d.x,d.y);
         // D3DXVec3Normalize returns zero for the initial zero-length tangent.
         const float nx=length==0?0:d.y/length*5,ny=length==0?0:-d.x/length*5;
-        const float u=vm->uv[0]+(vm->uv[2]-vm->uv[0])*float(n+1)/32;
-        vertices[n*2]={p.x-nx,p.y-ny,p.z,maple.colors[n],u,vm->uv[3]};
-        vertices[n*2+1]={p.x+nx,p.y+ny,p.z,maple.colors[n],u,vm->uv[1]};
+        const float u=vm->uv[0][0]+(vm->uv[1][0]-vm->uv[0][0])*float(n+1)/32;
+        vertices[n*2]={p.x-nx,p.y-ny,p.z,maple.colors[n],u,vm->uv[2][1]};
+        vertices[n*2+1]={p.x+nx,p.y+ny,p.z,maple.colors[n],u,vm->uv[0][1]};
     }
     auto* device=gfx_device();D3DMATRIX world{};world._11=world._22=world._33=world._44=1;
     device->SetTransform(D3DTS_WORLD,&world);texture_state(device);anm_apply_blend(vm);

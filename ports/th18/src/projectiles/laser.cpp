@@ -459,7 +459,7 @@ void draw_curve(Laser& l) {
             if(i)normal=wrap(normal+wrap(wrap(l.nodes[i-1].angle+turn)-normal)*0.5f);
             const float x=std::cos(normal)*half_width,y=std::sin(normal)*half_width;
             vertices[i*2+side]={(n.x+x+224+shake_x)*raster_scale,(n.y+y+16+shake_y)*raster_scale,
-                0,1,0xffffffff,u,l.body->uv[side==0?1:3]};
+                0,1,0xffffffff,u,l.body->uv[side==0?0:2][1]};
         }
         u+=u_step;
     }
