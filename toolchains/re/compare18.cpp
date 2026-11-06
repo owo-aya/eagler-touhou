@@ -719,6 +719,26 @@ bool next_original() {
             } else {
                 std::printf("ORIGINAL_EXCEPTION code=%08lx address=%p first=%lu tick=%u\n", code,
                     e.u.Exception.ExceptionRecord.ExceptionAddress, e.u.Exception.dwFirstChance, original.tick);
+                if (code == EXCEPTION_ACCESS_VIOLATION) {
+                    CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+                    GetThreadContext(original.threads.at(thread_id), &ctx);
+                    const auto& fault = e.u.Exception.ExceptionRecord;
+                    std::printf("ORIGINAL_EXCEPTION_AV thread=%lu operation=%lu access=%08lx "
+                        "eip=%08lx eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx "
+                        "esi=%08lx edi=%08lx esp=%08lx ebp=%08lx flags=%08lx\n",
+                        thread_id, static_cast<DWORD>(fault.ExceptionInformation[0]),
+                        static_cast<DWORD>(fault.ExceptionInformation[1]), ctx.Eip,
+                        ctx.Eax, ctx.Ebx, ctx.Ecx, ctx.Edx, ctx.Esi, ctx.Edi, ctx.Esp, ctx.Ebp, ctx.EFlags);
+                    // Raw stack words, including possible return addresses; no unwinding.
+                    uint32_t stack[16]{}; SIZE_T stack_bytes = 0;
+                    ReadProcessMemory(original.process.hProcess, reinterpret_cast<void*>(ctx.Esp),
+                        stack, sizeof(stack), &stack_bytes);
+                    std::printf("ORIGINAL_EXCEPTION_STACK esp=%08lx bytes=%zu", ctx.Esp, stack_bytes);
+                    for (SIZE_T i = 0; i < stack_bytes / sizeof(stack[0]); ++i)
+                        std::printf(" %08x", stack[i]);
+                    std::putchar('\n');
+                    std::fflush(stdout);
+                }
                 status = DBG_EXCEPTION_NOT_HANDLED;
             }
             if (hook) {
