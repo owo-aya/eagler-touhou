@@ -909,7 +909,17 @@ void stage_session_load(StageSession* s) {
     storage_log("session: obj mgr ok");
     laser::create_laser_manager();
     storage_log("session: laser mgr ok");
+    // 443103..44316d: Demo skips music setup; spell practice skips only
+    // the ordinary stop, then both native resource slots are registered.
+    if(!app_context()->demo_playback) {
+        const bool spell_practice=session().mode==GameMode::SpellPractice ||
+            (replay_mode()==ReplayMode::Playback && (replay_info().mode_flags&2)!=0);
+        if(!spell_practice)bgm_stop();
+        const int music=stage_index==7?15:(int(stage_index)-1)*2+1;
+        bgm_prepare_slot(0,music);bgm_prepare_slot(1,music+1);
+    }
     replay_reset_slow_rate(); // 44313a, also on cross-stage continuation.
+    bgm_flush(); // 443153: finish registration/preload before publishing the loaded session.
     storage_log("session create: threads");
 
     // 44319d -> 45d5e0: refresh after replay/card/resource loading, rather
@@ -923,6 +933,7 @@ void stage_session_load(StageSession* s) {
 void stage_session_start(StageSession* s) {
     // 444198 / 4443fa: clear the transfer flag before Player/card callbacks
     // and the 462ea0 replay restoration boundary.
+    const bool music_transition=(s->flags&0x800u)!=0;
     s->flags&=~0x800u;
     player_stage_start();
     // 4441e5..444203 / 44442f..44444d: both entry branches reset these
@@ -930,7 +941,6 @@ void stage_session_start(StageSession* s) {
     g_status.counter_00c = g_status.counter_010 = g_status.counter_014 = 0;
     replay_start_stage();stage::SpawnArgs main_args{};stage::create_enemy("main",main_args);
     // 443e60 still enters "main"; ECL -9907 routes to the chosen spell.
-    if(g_status.spell_id < 0 && !app_context()->demo_playback)bgm_play(session().stage==7?15:(session().stage-1)*2+1);
     g_stage_started=true;
     s->task_logic->flags|=2;static_cast<Thread*>(g_player->thread_logic)->flags|=2;
     // 443e60 / 4444b2 refresh again after replay restoration and main creation.
@@ -940,12 +950,18 @@ void stage_session_start(StageSession* s) {
     stage::hud_start_cards(); // 443e60/4443c0: player -> replay -> main -> HUD (407f10).
     s->event_timer=0;*reinterpret_cast<float*>(s->pad014)=0;
     text_loading_stop();app_finish_stage_loading();
+    if(g_status.spell_id<0 && !app_context()->demo_playback) {
+        if(music_transition)bgm_stop(); // 4445b9, unlike the first-entry 444398 path.
+        bgm_play_registered(0);
+    }
 }
 
 // 0x004432c0 的端口子集：停会话任务、销毁对象管理器/敌机管理器/关卡对象与会话对象。
 void stage_session_destroy(StageSession* s) {
     platform_set_frame_wait_slot(0); // 443830, including a null session
     if (s == nullptr) return;
+    const bool stop_music=!app_context()->demo_playback && replay_mode()!=ReplayMode::Playback &&
+        session().mode!=GameMode::Replay && session().mode!=GameMode::SpellPractice;
     while (g_bomb_shakes != nullptr) {
         BombShake* shake = g_bomb_shakes;
         g_bomb_shakes = shake->next;
@@ -975,7 +991,9 @@ void stage_session_destroy(StageSession* s) {
             stage::hud_destroy();
             stage::stage_destroy(stage::g_stage);
         }
-        thread_remove(s->task_render);g_stage_session=nullptr;g_stage_started=false;delete s;return;
+        thread_remove(s->task_render);g_stage_session=nullptr;g_stage_started=false;
+        if(stop_music){bgm_stop();bgm_clear_stream_name();}
+        delete s;return;
     }
     if(stage::active_shop) {
         thread_remove(stage::shop_task);stage::shop_task=nullptr;
@@ -1009,6 +1027,9 @@ void stage_session_destroy(StageSession* s) {
         stage::stage_destroy(stage::g_stage);
     }
     if (g_stage_session == s) g_stage_session = nullptr;
+    // 44372x/443762: only ordinary live sessions stop and clear the stream name.
+    // Replay, Demo and the spell-practice retain branch preserve the music owner.
+    if(stop_music){bgm_stop();bgm_clear_stream_name();}
     delete s;g_stage_loaded=g_stage_started=false;
     if(!carry)stage::g_speed_scale=1.0f;
 }

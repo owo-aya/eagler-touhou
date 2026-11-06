@@ -303,8 +303,7 @@ void msg_start(int entry)
     // Negative 0043e360 entries are stage/boss music and stage completion.
     if (entry == -1 || entry == -3) {
         const int boss = entry == -1 ? 1 : 0;
-        bgm_play((session().stage == 7 ? 15 : (session().stage - 1) * 2 + 1) + boss);
-        create_effect(g_logo, boss + 1);
+        if(bgm_stage_music(boss))create_effect(g_logo,boss+1);
         return;
     }
     if (entry == -2) {
@@ -493,8 +492,8 @@ void msg_update()
             for (AnmVm* word : g_words) label(word, 3);
             break;
         case MSG_BOSS_MUSIC:
-            bgm_play(session().stage == 7 ? 16 : session().stage * 2);
-            create_effect(g_logo, 2);
+            bgm_play_registered(1); // 440b38 calls 4546a0 directly, without the -1 same-name check.
+            create_effect(g_logo,2);
             g_status.counter_014 = 0; // 440b59: replay fast-forward BGM seek clock.
             break;
         case MSG_BOSS_NAME: {

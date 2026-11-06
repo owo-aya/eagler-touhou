@@ -38,7 +38,11 @@ struct BgmPlayer {
     uint8_t* preloaded[kMaxTracks]; // 原版 476970 的曲目预载区
     BgmFmtEntry tracks[kMaxTracks];
     int track_count;
-    int track;                    // 当前曲目下标；-1 = 停止
+    int track;                    // Active source FMT; retained by kind3.
+    int current_track;            // FMT index of stream-name 56d104; an empty name resolves to 0.
+    int registered_track[kMaxTracks]; // 56f384: registered names, indexed by native resource slot.
+    int memory_slot;              // Resource slot owning the active memory PCM.
+    bool memory_source;           // CWaveFile+7c, independent of cached PCM availability.
     int volume;                   // 0..100
     int fade_remaining;           // 原版 CStreamingSound+0x18
     int fade_total;               // +0x1c
@@ -49,7 +53,6 @@ struct BgmPlayer {
 IDirectSound8* g_ds = nullptr;
 IDirectSoundBuffer* g_primary = nullptr;
 BgmPlayer g_bgm = {};
-bool g_bgm_enabled = true;
 CRITICAL_SECTION g_bgm_lock;
 LARGE_INTEGER g_clock_frequency;
 
@@ -337,13 +340,13 @@ void fill_pcm(void* destination, DWORD size) {
     while (size != 0) {
         if (g_bgm.read_position == static_cast<DWORD>(entry.track_size)) {
             g_bgm.read_position = entry.intro_size;
-            if (g_bgm.preloaded[g_bgm.track] == nullptr)
+            if (!g_bgm.memory_source)
                 SetFilePointer(g_bgm.file, entry.track_offset + entry.intro_size, nullptr, FILE_BEGIN);
         }
         DWORD count = entry.track_size - g_bgm.read_position;
         if (count > size) count = size;
-        if (g_bgm.preloaded[g_bgm.track] != nullptr) {
-            std::memcpy(out, g_bgm.preloaded[g_bgm.track] + g_bgm.read_position, count);
+        if (g_bgm.memory_source) {
+            std::memcpy(out, g_bgm.preloaded[g_bgm.memory_slot] + g_bgm.read_position, count);
         } else {
             DWORD read;
             ReadFile(g_bgm.file, out, count, &read, nullptr);
@@ -378,7 +381,7 @@ DWORD WINAPI bgm_thread(LPVOID) {
                         restored = g_bgm.buffer->Restore();
                     } while (restored != DS_OK);
                     g_bgm.read_position = 0;
-                    if (g_bgm.preloaded[g_bgm.track] == nullptr)
+                    if (!g_bgm.memory_source)
                         SetFilePointer(g_bgm.file, g_bgm.tracks[g_bgm.track].track_offset, nullptr, FILE_BEGIN);
                     void* pcm;
                     DWORD bytes;
@@ -402,8 +405,8 @@ DWORD WINAPI bgm_thread(LPVOID) {
 
 // 4895a0 / 489e90 / 48a1a0: same buffer creation for a new track and 48af10 seek.
 // The owner creates the events/thread once; seek retains them and the source.
-void create_bgm_buffer() {
-    const BgmFmtEntry& entry = g_bgm.tracks[g_bgm.track];
+void create_bgm_buffer(int format_track) {
+    const BgmFmtEntry& entry = g_bgm.tracks[format_track];
     DSBUFFERDESC desc = {};
     desc.dwSize = sizeof(desc);
     desc.dwFlags = DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPOSITIONNOTIFY |
@@ -420,51 +423,253 @@ void create_bgm_buffer() {
         positions[block] = {(block + 1) * g_bgm.block_size - 1, g_bgm.notification};
     notify->SetNotificationPositions(8, positions);
     notify->Release();
-    void* pcm;
-    DWORD bytes;
-    g_bgm.buffer->Lock(0, g_bgm.buffer_size, &pcm, &bytes, nullptr, nullptr, 0);
-    fill_pcm(pcm, bytes);
-    g_bgm.buffer->Unlock(pcm, bytes, nullptr, 0);
-    g_bgm.buffer->SetVolume(volume_db(0));
+}
+
+// 48a1a0 is a separate request phase from 489e90 buffer construction.
+void fill_bgm_buffer() {
+    void* pcm;DWORD bytes;
+    g_bgm.buffer->Lock(0,g_bgm.buffer_size,&pcm,&bytes,nullptr,nullptr,0);
+    fill_pcm(pcm,bytes);g_bgm.buffer->Unlock(pcm,bytes,nullptr,0);
     g_bgm.buffer->SetCurrentPosition(0);
 }
 
-void start_track(int track, double seconds) {
-    if (g_ds == nullptr || track < 0 || track >= g_bgm.track_count) return;
-    const BgmFmtEntry& entry = g_bgm.tracks[track];
-    g_bgm.track = track;
-    g_bgm.block_size = entry.wave_format.samples_per_sec * entry.wave_format.block_align / 2;
-    g_bgm.block_size -= g_bgm.block_size % entry.wave_format.block_align;
-    g_bgm.buffer_size = g_bgm.block_size * 8;
-    g_bgm.refill_offset = 0;
-    int position = static_cast<int>(entry.wave_format.samples_per_sec * seconds) *
-                   entry.wave_format.block_align - entry.wave_format.block_align;
-    if (position < 0) position = 0;
-    if (position >= entry.track_size) position += entry.intro_size - entry.track_size;
-    g_bgm.read_position = position;
-    // 476970：预载以请求的曲目为单位，保留源 PCM；播放端仍按 4898f0 分块。
-    if ((storage_config().data[0x50] & 0x10) != 0 && g_bgm.preloaded[track] == nullptr) {
-        open_dat();
-        g_bgm.preloaded[track] = static_cast<uint8_t*>(std::malloc(entry.preload_size));
-        SetFilePointer(g_bgm.file, entry.track_offset, nullptr, FILE_BEGIN);
-        DWORD read;
-        ReadFile(g_bgm.file, g_bgm.preloaded[track], entry.preload_size, &read, nullptr);
-        CloseHandle(g_bgm.file);
-        g_bgm.file = INVALID_HANDLE_VALUE;
+void reset_bgm_source() {
+    g_bgm.read_position=g_bgm.refill_offset=0;
+    if(!g_bgm.memory_source)
+        SetFilePointer(g_bgm.file,g_bgm.tracks[g_bgm.track].track_offset,nullptr,FILE_BEGIN);
+}
+
+// 48a620: kind3 stops without destroying the CStreamingSound/worker.
+void stop_bgm_buffer(bool close_file) {
+    if(g_bgm.buffer==nullptr)return;
+    EnterCriticalSection(&g_bgm_lock);
+    g_bgm.playing=false;g_bgm.fading=false;
+    InterlockedExchange(&g_bgm.paused,0);
+    g_bgm.buffer->Stop();g_bgm.buffer->SetCurrentPosition(0);
+    if(close_file && !g_bgm.memory_source) {
+        CloseHandle(g_bgm.file);g_bgm.file=INVALID_HANDLE_VALUE;
     }
-    if (g_bgm.preloaded[track] == nullptr) {
-        open_dat();
-        SetFilePointer(g_bgm.file, entry.track_offset + position, nullptr, FILE_BEGIN);
+    LeaveCriticalSection(&g_bgm_lock);
+}
+
+void destroy_bgm_owner() {
+    CloseHandle(g_bgm.thread);CloseHandle(g_bgm.quit_event);CloseHandle(g_bgm.notification);
+    g_bgm.thread=nullptr;
+    g_bgm.buffer->Release();g_bgm.buffer=nullptr;
+    // CSound's registered/stream names outlive the CStreamingSound owner.
+}
+
+// 476b40: kind1's synchronous release before replacing registered PCM.
+void release_bgm() {
+    if(g_bgm.buffer==nullptr)return;
+    stop_bgm_buffer(true);
+    SetEvent(g_bgm.quit_event);WaitForSingleObject(g_bgm.thread,INFINITE);
+    destroy_bgm_owner();
+}
+
+// 476970: cached data does not itself select a memory-backed active source.
+void register_bgm_slot(int slot,int track) {
+    if(g_bgm.registered_track[slot]==track && g_bgm.preloaded[slot]!=nullptr)return;
+    g_bgm.registered_track[slot]=track;
+    if((storage_config().data[0x50]&0x10)==0 || g_ds==nullptr)return;
+    std::free(g_bgm.preloaded[slot]);g_bgm.preloaded[slot]=nullptr;
+    const BgmFmtEntry& entry=g_bgm.tracks[track];
+    HANDLE file=CreateFileA("thbgm.dat",GENERIC_READ,FILE_SHARE_READ,nullptr,
+        OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
+    g_bgm.preloaded[slot]=static_cast<uint8_t*>(std::malloc(entry.preload_size));
+    SetFilePointer(file,entry.track_offset,nullptr,FILE_BEGIN);
+    DWORD read;ReadFile(file,g_bgm.preloaded[slot],entry.preload_size,&read,nullptr);
+    CloseHandle(file);
+}
+
+// 4895a0/4898f0: create an owner once, retaining it for streamed requests.
+void create_bgm_owner(int track,bool memory_source,int slot) {
+    const BgmFmtEntry& entry=g_bgm.tracks[track];
+    g_bgm.track=track;g_bgm.memory_source=memory_source;g_bgm.memory_slot=slot;
+    g_bgm.block_size=entry.wave_format.samples_per_sec*entry.wave_format.block_align/2;
+    g_bgm.block_size-=g_bgm.block_size%entry.wave_format.block_align;
+    g_bgm.buffer_size=g_bgm.block_size*8;
+    g_bgm.refill_offset=g_bgm.read_position=0;g_bgm.playing=false;
+    g_bgm.fading=false;g_bgm.fade_remaining=g_bgm.fade_total=0;
+    g_bgm.initial_seconds=g_bgm.paused_seconds=0;
+    g_bgm.started.QuadPart=g_bgm.paused_at.QuadPart=0;
+    InterlockedExchange(&g_bgm.paused,0);
+    if(!memory_source){open_dat();SetFilePointer(g_bgm.file,entry.track_offset,nullptr,FILE_BEGIN);}
+    g_bgm.notification=CreateEventA(nullptr,FALSE,FALSE,nullptr);
+    g_bgm.quit_event=CreateEventA(nullptr,TRUE,FALSE,nullptr);
+    create_bgm_buffer(track);
+    g_bgm.thread=CreateThread(nullptr,0,bgm_thread,nullptr,0,nullptr);
+}
+
+// 48a440 resets transport/fade state when a prepared buffer starts playing.
+void play_bgm_buffer() {
+    g_bgm.fading=false;g_bgm.fade_remaining=g_bgm.fade_total=0;
+    InterlockedExchange(&g_bgm.paused,0);
+    g_bgm.initial_seconds=g_bgm.paused_seconds=0;
+    QueryPerformanceCounter(&g_bgm.started);g_bgm.playing=true;
+    g_bgm.buffer->SetVolume(volume_db(0));
+    g_bgm.buffer->Play(0,0,DSBPLAY_LOOPING);
+}
+
+// TH18 477a50/476d20: 31 request entries plus the original empty sentinel.
+struct BgmRequest {int kind,param,phase,track;};
+BgmRequest g_bgm_requests[32];
+int g_bgm_request_count;
+void request_bgm(int kind,int param=0,int track=0) {
+    if(g_bgm_request_count==31)return; // 477a84: original bounded request buffer.
+    g_bgm_requests[g_bgm_request_count++]={kind,param,0,track};
+}
+void pop_bgm_request() {
+    --g_bgm_request_count;
+    std::memmove(g_bgm_requests,g_bgm_requests+1,g_bgm_request_count*sizeof(BgmRequest));
+}
+
+void pause_bgm_now() {
+    // 47712a reads the current configuration, independently of playback's
+    // stream/preload gate (mode 0 may still play through the stream path).
+    if (storage_config().data[0x45] == 1 && g_bgm.buffer != nullptr) {
+        EnterCriticalSection(&g_bgm_lock);
+        DWORD status;
+        g_bgm.buffer->GetStatus(&status);
+        const bool playing = (status & DSBSTATUS_PLAYING) != 0;
+        InterlockedExchange(&g_bgm.paused, playing ? 1 : 0);
+        if (playing) {
+            g_bgm.playing = false;
+            g_bgm.buffer->Stop();
+            QueryPerformanceCounter(&g_bgm.paused_at);
+            if (!g_bgm.memory_source) {
+                CloseHandle(g_bgm.file);
+                g_bgm.file = INVALID_HANDLE_VALUE;
+            }
+        }
+        LeaveCriticalSection(&g_bgm_lock);
     }
-    g_bgm.notification = CreateEventA(nullptr, FALSE, FALSE, nullptr);
-    g_bgm.quit_event = CreateEventA(nullptr, TRUE, FALSE, nullptr);
-    create_bgm_buffer();
-    g_bgm.initial_seconds = seconds;
-    g_bgm.paused_seconds = 0;
-    QueryPerformanceCounter(&g_bgm.started);
-    g_bgm.playing = true;
-    g_bgm.thread = CreateThread(nullptr, 0, bgm_thread, nullptr, 0, nullptr);
-    g_bgm.buffer->Play(0, 0, DSBPLAY_LOOPING);
+}
+
+void resume_bgm_now() {
+    // 4771de tests mode before touching the saved pause state.
+    if (storage_config().data[0x45] == 1 && g_bgm.buffer != nullptr &&
+        InterlockedExchange(&g_bgm.paused, 0) != 0) {
+        EnterCriticalSection(&g_bgm_lock);
+        if (!g_bgm.memory_source) {
+            open_dat();
+            SetFilePointer(g_bgm.file, g_bgm.tracks[g_bgm.track].track_offset + g_bgm.read_position, nullptr, FILE_BEGIN);
+        }
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        g_bgm.paused_seconds += static_cast<double>(now.QuadPart - g_bgm.paused_at.QuadPart) / g_clock_frequency.QuadPart;
+        g_bgm.playing = true;
+        g_bgm.buffer->Play(0, 0, DSBPLAY_LOOPING);
+        LeaveCriticalSection(&g_bgm_lock);
+    }
+}
+
+// Each call matches one 476d20 request-consumer invocation, including rescans.
+void process_bgm_requests() {
+    while(g_bgm_request_count!=0) {
+        BgmRequest& q=g_bgm_requests[0];
+        switch(q.kind) {
+        case 1:
+            if((storage_config().data[0x50]&0x10)!=0)release_bgm();
+            register_bgm_slot(q.param,q.track);
+            pop_bgm_request();continue; // Only kind1 continues within this call.
+        case 2:
+            // 476e42 re-reads the rewritten param on every invocation.
+            if((storage_config().data[0x50]&0x10)==0 || q.param<0) {
+                if(g_bgm.buffer==nullptr)break;
+                if(q.phase==0)stop_bgm_buffer(false);
+                else if(q.phase==1) {
+                    const int track=q.param<0?q.track:g_bgm.registered_track[q.param];
+                    g_bgm.current_track=track;q.param=track;
+                    EnterCriticalSection(&g_bgm_lock);
+                    g_bgm.buffer->Release();create_bgm_buffer(track);
+                    LeaveCriticalSection(&g_bgm_lock);
+                } else if(q.phase==2) {
+                    // 48adc0 leaves a memory-backed source unchanged.
+                    if(!g_bgm.memory_source) {
+                        g_bgm.track=q.param;
+                        if(g_bgm.file==INVALID_HANDLE_VALUE)open_dat();
+                        reset_bgm_source();
+                    }
+                } else if(q.phase==3) {
+                    EnterCriticalSection(&g_bgm_lock);
+                    reset_bgm_source();q.param=g_bgm.tracks[g_bgm.track].track_size!=0;
+                    fill_bgm_buffer();LeaveCriticalSection(&g_bgm_lock);
+                } else if(q.phase==4) {
+                    EnterCriticalSection(&g_bgm_lock);play_bgm_buffer();LeaveCriticalSection(&g_bgm_lock);
+                } else if(q.phase>6)break;
+            } else {
+                if(q.phase==0) {
+                    const int slot=q.param;
+                    if(g_ds==nullptr || storage_config().data[0x45]==0 || g_bgm.preloaded[slot]==nullptr)break;
+                    create_bgm_owner(g_bgm.registered_track[slot],true,slot);
+                } else if(q.phase==2) {
+                    reset_bgm_source();
+                } else if(q.phase==5) {
+                    EnterCriticalSection(&g_bgm_lock);
+                    q.param=g_bgm.tracks[g_bgm.track].track_size!=0;
+                    fill_bgm_buffer();LeaveCriticalSection(&g_bgm_lock);
+                } else if(q.phase==7) {
+                    EnterCriticalSection(&g_bgm_lock);play_bgm_buffer();LeaveCriticalSection(&g_bgm_lock);
+                } else if(q.phase>19)break;
+            }
+            ++q.phase;return;
+        case 3:
+            if(g_bgm.buffer!=nullptr && q.phase==0){stop_bgm_buffer(true);++q.phase;return;}
+            break;
+        case 4:
+            if(g_bgm.buffer==nullptr)break;
+            if(q.phase==0)stop_bgm_buffer(true);
+            else if(q.phase==1)SetEvent(g_bgm.quit_event);
+            else if(q.phase==2) {
+                if(WaitForSingleObject(g_bgm.thread,0x100)!=WAIT_OBJECT_0) {
+                    SetEvent(g_bgm.quit_event);return;
+                }
+            } else if(q.phase==3)destroy_bgm_owner();
+            else if(q.phase==10)break;
+            ++q.phase;return;
+        case 5:
+            if(g_bgm.buffer!=nullptr) {
+                g_bgm.fade_total=int(float(q.param)*60.0f);
+                g_bgm.fade_remaining=g_bgm.fade_total;g_bgm.fading=true;
+            }
+            break;
+        case 6:pause_bgm_now();break;
+        case 7:resume_bgm_now();break;
+        case 8:if(g_bgm.buffer!=nullptr)g_bgm.buffer->SetVolume(volume_db(0));break;
+        }
+        pop_bgm_request();return;
+    }
+}
+
+void request_registered_play(int slot) {
+    if((storage_config().data[0x50]&0x10)!=0)request_bgm(4);
+    request_bgm(2,slot);
+}
+void mark_bgm_heard(int track) {
+    constexpr int music_index[]={0,1,2,3,4,5,6,7,8,9,10,11,12,15,16,13,14,0};
+    score_data().state[0x26+music_index[track]]=1;
+}
+
+void consume_se_requests() {
+    if (!g_se_enabled) return;
+    for (int index = 0; index < g_se_request_count; ++index) {
+        const SeRequest& request = g_se_requests[index];
+        SePlayer& se = g_se[request.id];
+        if (request.count < 0) {
+            DWORD status;
+            se.buffer->GetStatus(&status);
+            se.resume = (status & DSBSTATUS_PLAYING) != 0;
+            se.buffer->Stop();
+        } else {
+            se.buffer->Stop();
+            se.buffer->SetCurrentPosition(0);
+            se.buffer->SetPan(request.pan_sum / request.count);
+            se.buffer->SetVolume(se_volume_db(request.id));
+            se.buffer->Play(0, 0, kSeDefinitions[request.id].play_flags);
+        }
+    }
+    g_se_request_count = 0;
 }
 
 }  // namespace
@@ -489,14 +694,18 @@ void sound_init() {
     InitializeCriticalSection(&g_bgm_lock);
     QueryPerformanceFrequency(&g_clock_frequency);
     g_bgm.file = INVALID_HANDLE_VALUE;
-    g_bgm.track = -1;
-    g_bgm.volume = 100;
+    g_bgm.track=g_bgm.current_track=0;
+    std::memset(g_bgm.registered_track,0,sizeof(g_bgm.registered_track));
+    g_bgm_request_count=0;
+    g_bgm.volume = storage_config().data[0x4a]; // 453db0 initializes the field without a kind8 request.
     load_tracks();
+    // 453db0 creates the stream owner at startup when preloading is off.
+    if((storage_config().data[0x50]&0x10)==0)create_bgm_owner(0,false,0);
 }
 
 // sub_476320: CSound::Shutdown。
 void sound_shutdown() {
-    bgm_stop();
+    request_bgm(4);bgm_flush();
     DeleteCriticalSection(&g_bgm_lock);
     for (uint8_t*& pcm : g_bgm.preloaded) {
         std::free(pcm);
@@ -546,6 +755,8 @@ void sound_stop_se(int id) {
 }
 
 void sound_update() {
+    if(g_ds==nullptr)return; // 476d4a: the actual consumer requires DirectSound.
+    process_bgm_requests();
     // sub_453460：先消费 kind 5，再在同一逻辑帧递减，SE 开关不影响 BGM。
     if (g_bgm.fading) {
         --g_bgm.fade_remaining;
@@ -560,24 +771,7 @@ void sound_update() {
             g_bgm.buffer->SetVolume(volume_db(step));
         }
     }
-    if (!g_se_enabled) return;
-    for (int index = 0; index < g_se_request_count; ++index) {
-        const SeRequest& request = g_se_requests[index];
-        SePlayer& se = g_se[request.id];
-        if (request.count < 0) {
-            DWORD status;
-            se.buffer->GetStatus(&status);
-            se.resume = (status & DSBSTATUS_PLAYING) != 0;
-            se.buffer->Stop();
-        } else {
-            se.buffer->Stop();
-            se.buffer->SetCurrentPosition(0);
-            se.buffer->SetPan(request.pan_sum / request.count);
-            se.buffer->SetVolume(se_volume_db(request.id));
-            se.buffer->Play(0, 0, kSeDefinitions[request.id].play_flags);
-        }
-    }
-    g_se_request_count = 0;
+    consume_se_requests();
 }
 
 void sound_pause_se() {
@@ -604,15 +798,24 @@ void sound_set_se_enabled(bool enabled) {
     g_se_enabled = enabled;
 }
 
-// sub_4546a0: 切换曲目。
-void bgm_play(int track) {
-    bgm_stop();
-    if (g_bgm_enabled) start_track(track, 0);
-    // 4546a0/43e360: music-room order differs from the last four FMT entries.
-    // GameOver's th128_08 also writes the title-song flag in the original.
-    constexpr int music_index[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 13, 14, 0};
-    score_data().state[0x26 + music_index[track]] = 1;
+// 454620 registers a filename; 4546a0 consumes an already registered slot.
+void bgm_prepare_slot(int slot,int track) {request_bgm(1,slot,track);}
+void bgm_play_registered(int slot) {
+    request_registered_play(slot);mark_bgm_heard(g_bgm.registered_track[slot]);
 }
+bool bgm_stage_music(int slot) {
+    // 43e4c5 compares the requested name before queueing or creating its effect.
+    if(g_bgm.current_track==g_bgm.registered_track[slot])return false;
+    bgm_play_registered(slot);return true;
+}
+void bgm_play(int track) {
+    bgm_prepare_slot(0,track);request_registered_play(0);mark_bgm_heard(track);
+}
+void bgm_flush() {
+    // 443153 / 458afe: explicitly drain the original consumer, not logic frames.
+    while(g_ds!=nullptr && g_bgm_request_count!=0){process_bgm_requests();consume_se_requests();}
+}
+void bgm_clear_stream_name() {g_bgm.current_track=0;} // 56d104[0]=0; 476890 resolves empty to FMT0.
 
 void bgm_preview(const char* name) {
     const char* basename = std::strrchr(name, '/');
@@ -622,7 +825,7 @@ void bgm_preview(const char* name) {
     bgm_stop();
     for (int track = 0; track < g_bgm.track_count; ++track) {
         if (std::strcmp(filename, g_bgm.tracks[track].filename) == 0) {
-            if (g_bgm_enabled) start_track(track, 0);
+            bgm_prepare_slot(0,track);request_registered_play(0);
             break;
         }
     }
@@ -630,7 +833,7 @@ void bgm_preview(const char* name) {
     score_data().state[0x26] = 1;
 }
 
-int bgm_current_track() { return g_bgm.track; }
+int bgm_current_track() { return g_bgm.current_track; }
 
 double bgm_position() {
     if (g_bgm.buffer == nullptr) return 0;
@@ -645,9 +848,10 @@ double bgm_position() {
     return seconds;
 }
 
-void bgm_play_at(int track, double seconds) {
-    bgm_stop();
-    if (g_bgm_enabled) start_track(track, seconds);
+void bgm_play_at(int track,double seconds) {
+    // 458e40 queues kind2/-1, drains it, then performs the saved-time seek.
+    request_bgm(2,-1,track);bgm_flush();
+    if(g_bgm.buffer!=nullptr)bgm_seek(seconds);
 }
 
 void bgm_seek(double seconds) {
@@ -660,7 +864,7 @@ void bgm_seek(double seconds) {
     int position = static_cast<int>(entry.wave_format.samples_per_sec * seconds) *
                    entry.wave_format.block_align - entry.wave_format.block_align;
     if (position < 0) position = 0;
-    if (g_bgm.preloaded[g_bgm.track] == nullptr) {
+    if (!g_bgm.memory_source) {
         // 48acc0 adjusts a stream position by one loop segment only.
         if (position >= entry.track_size) position += entry.intro_size - entry.track_size;
         SetFilePointer(g_bgm.file, entry.track_offset + position, nullptr, FILE_BEGIN);
@@ -670,7 +874,7 @@ void bgm_seek(double seconds) {
     }
     g_bgm.read_position = position;
     g_bgm.refill_offset = 0;
-    create_bgm_buffer();
+    create_bgm_buffer(g_bgm.track);fill_bgm_buffer();
     // 48a440: clear fade/pause state, restore volume, restart the position clock.
     g_bgm.fading = false;
     g_bgm.fade_remaining = g_bgm.fade_total = 0;
@@ -679,87 +883,19 @@ void bgm_seek(double seconds) {
     g_bgm.initial_seconds = seconds;
     QueryPerformanceCounter(&g_bgm.started);
     g_bgm.playing = true;
+    g_bgm.buffer->SetVolume(volume_db(0));
     g_bgm.buffer->Play(0, 0, DSBPLAY_LOOPING);
     LeaveCriticalSection(&g_bgm_lock);
 }
 
-void bgm_stop() {
-    g_bgm.fading = false;
-    if (g_bgm.buffer != nullptr) {
-        // 476d20 kind4：退出并等待填充线程后才能释放缓冲、事件和文件。
-        SetEvent(g_bgm.quit_event);
-        WaitForSingleObject(g_bgm.thread, INFINITE);
-        CloseHandle(g_bgm.thread);
-        CloseHandle(g_bgm.quit_event);
-        CloseHandle(g_bgm.notification);
-        g_bgm.thread = nullptr;
-        g_bgm.buffer->Stop();
-        g_bgm.buffer->Release();
-        g_bgm.buffer = nullptr;
-        if (g_bgm.file != INVALID_HANDLE_VALUE) CloseHandle(g_bgm.file);
-        g_bgm.file = INVALID_HANDLE_VALUE;
-    }
-    g_bgm.playing = false;
-    g_bgm.track = -1;
-    InterlockedExchange(&g_bgm.paused, 0);
-}
-
-// 476d20 kind6/7：保留已填充 PCM 和读入游标，停播时关闭文件，续播重开定位。
-void bgm_pause() {
-    if (g_bgm_enabled && g_bgm.buffer != nullptr) {
-        EnterCriticalSection(&g_bgm_lock);
-        DWORD status;
-        g_bgm.buffer->GetStatus(&status);
-        const bool playing = (status & DSBSTATUS_PLAYING) != 0;
-        InterlockedExchange(&g_bgm.paused, playing ? 1 : 0);
-        if (playing) {
-            g_bgm.playing = false;
-            g_bgm.buffer->Stop();
-            QueryPerformanceCounter(&g_bgm.paused_at);
-            if (g_bgm.preloaded[g_bgm.track] == nullptr) {
-                CloseHandle(g_bgm.file);
-                g_bgm.file = INVALID_HANDLE_VALUE;
-            }
-        }
-        LeaveCriticalSection(&g_bgm_lock);
-    }
-}
-
-void bgm_resume() {
-    if (g_bgm_enabled && g_bgm.buffer != nullptr &&
-        InterlockedExchange(&g_bgm.paused, 0) != 0) {
-        EnterCriticalSection(&g_bgm_lock);
-        if (g_bgm.preloaded[g_bgm.track] == nullptr) {
-            open_dat();
-            SetFilePointer(g_bgm.file, g_bgm.tracks[g_bgm.track].track_offset + g_bgm.read_position, nullptr, FILE_BEGIN);
-        }
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        g_bgm.paused_seconds += static_cast<double>(now.QuadPart - g_bgm.paused_at.QuadPart) / g_clock_frequency.QuadPart;
-        g_bgm.playing = true;
-        g_bgm.buffer->Play(0, 0, DSBPLAY_LOOPING);
-        LeaveCriticalSection(&g_bgm_lock);
-    }
-}
+void bgm_stop() {request_bgm((storage_config().data[0x50]&0x10)!=0?4:3);}
+void bgm_pause() {request_bgm(6);bgm_flush();} // Every actual pause caller drains before capture.
+void bgm_resume() {request_bgm(7);} // 45a249: normal unpause leaves consumption to A1.
 
 // sub_454720 / sub_476d20 kind 5：MSG 已在调用前按游戏速度换算秒数。
-void bgm_fade(float seconds) {
-    if (g_bgm.buffer != nullptr) {
-        g_bgm.fade_total = static_cast<int>(static_cast<float>(static_cast<int>(seconds)) * 60.0f);
-        g_bgm.fade_remaining = g_bgm.fade_total;
-        g_bgm.fading = true;
-    }
-}
+void bgm_fade(float seconds) {request_bgm(5,static_cast<int>(seconds));}
 
 // CSound+0x5730 音量。
 void bgm_set_volume(int volume) {
-    g_bgm.volume = volume;
-    if (g_bgm.buffer != nullptr) {
-        // 476d20 kind 8：立即恢复正常音量，不清除正在进行的淡出计时。
-        g_bgm.buffer->SetVolume(volume_db(0));
-    }
-}
-
-void bgm_set_enabled(bool enabled) {
-    g_bgm_enabled = enabled;
+    g_bgm.volume=volume;request_bgm(8);
 }

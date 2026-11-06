@@ -258,8 +258,6 @@ int platform_run(HINSTANCE hinst) {
     sound_init();
     sound_set_se_enabled(storage_config().data[0x46]!=0);
     sound_set_se_volume(storage_config().data[0x4b]);
-    bgm_set_volume(storage_config().data[0x4a]);
-    bgm_set_enabled(!(storage_config().data[0x50]&0x10) || storage_config().data[0x45]!=0);
     storage_log("init: sound ok");
 
     // 原版 FUN_00453db0：app 主线程进入 A 队列，优先级 1；创建时处于暂停标记。

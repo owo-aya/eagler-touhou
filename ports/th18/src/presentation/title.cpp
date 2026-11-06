@@ -1160,6 +1160,9 @@ ThreadStatus title_menu_logic_step(void* ctx)
     // 00464ed0, +5c48/+5c4c: a newly entered ordinary title requests track 0
     // after 30 menu ticks. Returning from Rank/Player keeps the same request.
     if (menu->music_timer >= 0 && ++menu->music_timer >= 30) {
+        // 4650be..465100: this title reset has its own kind3/4 stop and
+        // stream-name clear before registration; ordinary 4546a0 does not.
+        bgm_stop();bgm_clear_stream_name();
         bgm_play(0);
         menu->music_timer = -1;
     }
@@ -1212,6 +1215,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             // slot saved by 467b10, and runs its initializer immediately.
             replay_close();
             session().mode = GameMode::Full;
+            bgm_stop();bgm_clear_stream_name(); // 464ed0 reason 2 takes the immediate 4650be reset.
             bgm_play(0);
             menu->selection = 4;
             menu->state = 12;

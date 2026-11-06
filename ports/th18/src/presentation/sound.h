@@ -28,7 +28,7 @@
 // CSound::Init（sub_476410）。窗口句柄取 platform/gfx.h 的 gfx_hwnd()。
 // 原版八块 DirectSound 通知缓冲；填充线程随曲目建立，停止时先等待退出。
 void sound_init();
-// CSound::Shutdown（sub_476320）。
+// CSound cleanup after draining kind4; retains original request/worker lifetime.
 void sound_shutdown();
 
 // sub_476be0 / sub_476c70：同一轮合并同编号请求；x 是游戏坐标，中心为 0。
@@ -48,8 +48,15 @@ void sound_set_se_enabled(bool enabled);
 
 // sub_4546a0: 播放 thbgm.fmt 的第 track 条曲目（0 起）。曲末回到该条目的 intro_size。
 void bgm_play(int track);
+// 454620 kind1 and 4546a0 kind2; stage loading registers slots 0/1 before playback.
+void bgm_prepare_slot(int slot,int track);
+void bgm_play_registered(int slot);
+bool bgm_stage_music(int slot); // 43e360: same-name check, including skipped title effect.
+void bgm_flush(); // Only original explicit request-drain call sites.
+void bgm_clear_stream_name(); // 443762, separate from kind3/kind4 stopping.
 // 0046aff0: musiccmt.txt names are auditioned without unlocking that song.
 void bgm_preview(const char* name);
+// 4546f0: kind3 for streaming (retains owner), kind4 for preloaded playback.
 void bgm_stop();
 // 原477a50 kind6/7：保留当前播放位置与曲目，不释放/重开缓冲。
 void bgm_pause();
@@ -57,16 +64,14 @@ void bgm_resume();
 // 原GameOver 458a30保存曲名/48ae50秒位置，Continue 48af10在原曲位置恢复。
 int bgm_current_track();
 double bgm_position();
+// Continue kind2/-1: restore by saved name on an existing owner, independent of mode.
 void bgm_play_at(int track, double seconds);
 // 48af10: reposition the current source, recreate its buffer and restart playback.
 // Keeps the track/file/worker, resets fade/pause state; preloaded PCM starts at 0.
 void bgm_seek(double seconds);
 // sub_454720 / kind 5：seconds 已由 MSG 按速度换算；原版先截断秒数再乘 60。
-// 事件触发时调一次，由 sound_update 每逻辑帧推进（BGM 暂停也继续计时）；结束仅停止，保留缓冲。
+// 事件触发时入队kind5，由A1实际消费后推进；结束仅停止，保留缓冲。
 void bgm_fade(float seconds);
 // BGM 音量：0..100（原版 CSound+0x5730，初始 100）。平方曲线转 DirectSound 百分之一分贝。
-// 实时变更立即应用正常音量；下一逻辑帧仍按现有淡出计时更新。
+// 更新配置音量字段并入队kind8；A1消费时恢复正常音量，不清渐隐时钟。
 void bgm_set_volume(int volume);
-// sub_476d20：预载路径只在 cfg[0x45] != 0 时播放；流式路径不查此模式。
-// 配置调用方传 !(cfg[0x50] & 0x10) || cfg[0x45] != 0；影响下一次 bgm_play。
-void bgm_set_enabled(bool enabled);
