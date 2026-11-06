@@ -864,8 +864,8 @@ void stage_replay_input_start() {if(g_input_dispatcher)g_input_dispatcher->flags
 // before constructing or reusing the per-stage managers. Stage IDs are 1..7.
 static unsigned __stdcall stage_loader(void* context) {
     int32_t result=0;
-    if (compare_stage_load_enter()) result=stage_session_load(static_cast<StageSession*>(context));
-    compare_stage_load_leave();
+    if (compare_load_enter()) result=stage_session_load(static_cast<StageSession*>(context));
+    compare_load_leave();
     return static_cast<unsigned>(result);
 }
 StageSession* stage_session_create(uint32_t stage_index,uint32_t flags) {

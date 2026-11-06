@@ -35,7 +35,7 @@ static ThreadStatus app_logic_step(void* ctx) {
     sound_update();
     input_update(compare_enabled() ? compare_input() : input_sample_device());
     frame_update(input_frame());
-    if (!compare_service_stage_loading()) return THREAD_STOP_ZERO;
+    if (!compare_service_loading()) return THREAD_STOP_ZERO;
     return app_context_step(ctx);
 }
 

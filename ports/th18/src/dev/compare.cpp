@@ -333,7 +333,7 @@ void compare_checkpoint(uint32_t phase) {
     if (started) publish(static_cast<ComparePhase>(phase));
 }
 
-bool compare_stage_load_enter() {
+bool compare_load_enter() {
     if (!enabled || !started) return true;
     if (quitting) return false;
     ResetEvent(load_allowed);
@@ -347,16 +347,17 @@ bool compare_stage_load_enter() {
     return !quitting;
 }
 
-void compare_stage_load_leave() {
+void compare_load_leave() {
     if (!enabled || !started) return;
     loading = false;
     SetEvent(load_finished);
 }
 
-bool compare_service_stage_loading() {
+bool compare_service_loading() {
     if (!enabled || !started) return true;
     if (quitting) return false;
-    if (stage_session() == nullptr || (stage_session_flags() & 4) == 0) return true;
+    if ((stage_session() == nullptr || (stage_session_flags() & 4) == 0) &&
+        !title_compare_loading()) return true;
 
     // The creation frame has already published FrameEnd. The worker is held
     // before its loading body, including when its OS entry has not run yet.

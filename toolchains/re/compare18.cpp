@@ -36,8 +36,9 @@ struct Original {
     DWORD stepping_thread = 0;
     DWORD held_thread = 0;
     std::vector<std::pair<Hook*, DWORD>> deferred;
-    DWORD stage_loader = 0;
-    bool loader_parked = false, upload_active = false, main_parked = false;
+    DWORD stage_loader = 0, title_loader = 0;
+    bool loader_parked = false, title_loader_parked = false;
+    bool upload_active = false, main_parked = false;
     CONTEXT upload_context{};
     std::vector<HANDLE> suspended;
     bool held = false, input_seen = false, started = false, exited = false;
@@ -79,6 +80,15 @@ void read(uint32_t address, void* data, size_t size) {
         throw std::runtime_error("ReadProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
 }
 uint32_t word(uint32_t address) { uint32_t result; read(address, &result, 4); return result; }
+bool title_load_pending() {
+    const uint32_t menu = word(kMenuPointer);
+    if (!menu) return false;
+    const uint32_t task = word(menu + 8);
+    if (task && (word(task + 4) & 2)) return false;
+    const uint32_t scene = word(kTitleScenePointer);
+    // 464c30 waits for the real signature frames before publishing A8.
+    return !scene || word(scene + 0x648) >= 180;
+}
 void laser_parameters(CompareLaserParameters& out, uint32_t args) {
     read(args, out.fields, 14 * sizeof(uint32_t));
     out.fields[14] = word(args + 0x458); out.fields[15] = word(args + 0x45c);
@@ -436,7 +446,7 @@ void add_hook(uint32_t address, ComparePhase phase = FrameEnd) {
     patch(original.hooks.back(), true);
 }
 void execute_hook(Hook& hook, DEBUG_EVENT& event, CONTEXT& context, DWORD thread_id) {
-    // These TH18 sites each have one calling thread (main or session loader).
+    // These TH18 sites each have one calling thread (main or a loading worker).
     // A different site can trap concurrently; defer only that trapped thread.
     patch(hook, false);
     context.Eip = hook.address;
@@ -546,10 +556,16 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
         write(kUserPath, path, strlen(path) + 1);
     } else if (address == kStageLoaderEntry) {
         original.stage_loader = thread_id;
+    } else if (address == kTitleLoaderEntry && original.started) {
+        original.title_loader = thread_id;
     } else if (address == kResourcePollBegin) {
         const uint32_t session = word(kSessionPointer);
-        if (!original.upload_active && original.started && session &&
-            (word(session + 0xb0) & 4)) {
+        const bool title_pending = original.started && title_load_pending();
+        if (!original.upload_active && original.started &&
+            ((session && (word(session + 0xb0) & 4)) || title_pending)) {
+            // 464cb0 publishes this ID before the following A1, including
+            // when the new worker has not reached its entry hook yet.
+            if (title_pending) original.title_loader = word(word(kMenuPointer) + 0x5d84);
             original.upload_active = true;
             original.upload_context = ctx;
             original.upload_context.Eip = kResourcePollBegin;
@@ -558,12 +574,16 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
                 ResumeThread(original.threads.at(original.stage_loader));
                 original.loader_parked = false;
             }
+            if (original.title_loader_parked) {
+                ResumeThread(original.threads.at(original.title_loader));
+                original.title_loader_parked = false;
+            }
         }
     } else if (address == kResourcePollEnd && original.upload_active) {
         // Session loading bit 4 survives a real failure (which also sets bit 8).
         // AppWorker::working covers creation before the entry hook; its thread
         // ID keeps the service active until the worker has actually exited.
-        if (original.stage_loader || word(0x4cd894) != 0) {
+        if (original.stage_loader || original.title_loader || word(0x4cd894) != 0) {
             // 486880 waits for this main-thread upload loop.
             // 4424e0 also waits at 443166 for the BGM request queue to drain.
             // Run its native processor only with a pending request, returning
@@ -668,7 +688,7 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            original.hooks.reserve(24);
+            original.hooks.reserve(25);
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -676,6 +696,7 @@ bool next_original() {
             add_hook(kReplayStageStart, StageStart);
             add_hook(kReplayShopResult, ShopResult);
             add_hook(kStageLoaderEntry);
+            add_hook(kTitleLoaderEntry);
             add_hook(kResourcePollBegin);
             add_hook(kResourcePollEnd);
             add_hook(0x471c86);
@@ -685,8 +706,9 @@ bool next_original() {
         } else if (e.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateThread.hThread;
         } else if (e.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT) {
-            if (e.dwThreadId == original.stage_loader) {
-                original.stage_loader = 0;
+            if (e.dwThreadId == original.stage_loader || e.dwThreadId == original.title_loader) {
+                if (e.dwThreadId == original.stage_loader) original.stage_loader = 0;
+                if (e.dwThreadId == original.title_loader) original.title_loader = 0;
                 if (original.main_parked) {
                     ResumeThread(original.threads.at(original.process.dwThreadId));
                     original.main_parked = false;
@@ -715,6 +737,9 @@ bool next_original() {
                 if (completed == kStageLoaderEntry && !original.upload_active) {
                     SuspendThread(original.threads.at(thread_id));
                     original.loader_parked = true;
+                } else if (completed == kTitleLoaderEntry && original.started && !original.upload_active) {
+                    SuspendThread(original.threads.at(thread_id));
+                    original.title_loader_parked = true;
                 }
                 // Another thread may already have trapped before SuspendThread
                 // took effect. Its event was continued while that thread stayed

@@ -7,6 +7,7 @@ constexpr uint32_t kStatus = 0x4cccdc;
 constexpr uint32_t kInput = 0x4ca210;
 constexpr uint32_t kBattleInput = 0x4ca428;
 constexpr uint32_t kMenuPointer = 0x4cf43c;
+constexpr uint32_t kTitleScenePointer = 0x4cf3f8;
 constexpr uint32_t kSessionPointer = 0x4cf2e4;
 constexpr uint32_t kReplayPointer = 0x4cf418;
 constexpr uint32_t kCardManagerPointer = 0x4cf298;
@@ -15,6 +16,7 @@ constexpr uint32_t kUserPath = 0x568c61;
 constexpr uint32_t kReplayStageCards = 0x462d20;
 // Loader entry: MOV ECX,[4cf2e4]; JMP 4424e0. No resource lock is held here.
 constexpr uint32_t kStageLoaderEntry = 0x4432b0;
+constexpr uint32_t kTitleLoaderEntry = 0x464b80;
 // 453460: after input sampling and before the state machine/callbacks.
 constexpr uint32_t kResourcePollBegin = 0x45357e;
 constexpr uint32_t kResourcePollEnd = 0x4535d4;

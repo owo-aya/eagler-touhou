@@ -11,6 +11,7 @@
 #include "core/input.h"
 #include "core/thread.h"
 #include "core/game_session.h"
+#include "dev/compare.h"
 #include "replay/replay.h"
 #include "replay/replay_menu.h"
 #include "gameplay/score_data.h"
@@ -1530,6 +1531,10 @@ static unsigned __stdcall title_worker(void* context) {
     return 0;
 }
 static unsigned __stdcall menu_worker(void* context) {
+    if (!compare_load_enter()) {
+        compare_load_leave();
+        return 0;
+    }
     auto* menu = static_cast<TitleMenu*>(context);
     menu->anm = anm_get(16, "title.anm");
     menu->anm_v = anm_get(17, "title_v.anm");
@@ -1540,9 +1545,10 @@ static unsigned __stdcall menu_worker(void* context) {
         anm_release_resource(1);
     }
     menu->logic_thread->flags |= 2;
-    platform_set_frame_wait_slot(1); // 464c6f: publish menu pacing after enabling A8.
+    platform_set_frame_wait_slot(1); // 464c6e: publish menu pacing after enabling A8.
     menu->worker.working = 0;
     menu->worker.done = 1;
+    compare_load_leave();
     return 0;
 }
 
@@ -1580,6 +1586,13 @@ void title_compare_state(uint32_t& state, uint32_t& substate) {
     auto* menu = static_cast<TitleMenu*>(app_context()->title_menu);
     state = menu ? uint32_t(menu->state) : 0xffffffffu;
     substate = menu ? uint32_t(menu->substate) : 0xffffffffu;
+}
+
+bool title_compare_loading() {
+    auto* menu = static_cast<TitleMenu*>(app_context()->title_menu);
+    if (menu == nullptr || (menu->logic_thread->flags & 2u) != 0) return false;
+    auto* scene = static_cast<TitleScene*>(app_context()->title_obj);
+    return scene == nullptr || scene->frames >= 180;
 }
 
 TitleMenu* title_menu_create()
