@@ -525,6 +525,7 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     } else if (address == kFastPresentParameters) {
         // 473b20: the local parameter block is complete, before every
         // CreateDevice/Reset attempt. Success copies it back for direct Reset.
+        put(0x56ac70, word(0x56ac70) & ~0x80u); // 473b7e precedes the native IMMEDIATE interval write.
         put(ctx.Ebp - 0xc, 0x80000000u); // D3DPRESENT_INTERVAL_IMMEDIATE
     } else if (address == 0x471c86) {
         std::printf("ORIGINAL_DEVICE_REBUILD after_tick=%u cooperative=%08x platform_flags=%08x app_flags=%08x\n",

@@ -41,7 +41,7 @@ void psyco_reflect_bullets(float x,float y,int timer);
 void miko_flash_cancel();
 int kaname_cancel_bullets(float x,float y);
 void cancel_bullet_point(float x,float y,int kind);
-void laser_cancel_effect(float x,float y,int kind,int type,int color,bool rectangle);
+void laser_cancel_effect(float x,float y,float z,int kind,int type,int color,bool rectangle);
 void player_graze(float x,float y);
 void fire_enemy_bullet_slot(const bullet::Slot& slot,float x,float y);
 int bullet_sprite_for_vm(const AnmVm* vm,int logical);

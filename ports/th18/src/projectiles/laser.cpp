@@ -188,9 +188,9 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
             if(!line && !rectangle) {
                 // 44e050 requests the reward before testing the animation bounds.
                 stage::cancel_bullet_point(px,py,kind);
-                if(px>-224 && px<224 && py>-32 && py<480)
-                    stage::laser_cancel_animation(px,py,l.type,l.color,false);
-            } else stage::laser_cancel_effect(px,py,kind,l.type,l.color,rectangle);
+                if(px+32>-192 && px-32<192 && py+32>0 && py-32<448)
+                    stage::laser_cancel_animation(px,py,l.z,l.type,l.color,false);
+            } else stage::laser_cancel_effect(px,py,l.z,kind,l.type,l.color,rectangle);
         }
         px+=step_x;py+=step_y;
         if(rectangle){rect_x+=rect_step_x;rect_y+=rect_step_y;}
@@ -213,8 +213,11 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         }
         l.length=retained;
         for(size_t i=run;i<hit.size();) {
-            while(i<hit.size() && hit[i])++i;const size_t begin=i;
-            while(i<hit.size() && !hit[i])++i;
+            // 44b411/44c2a3/44d781/44e5b5 advance one hit, then test the
+            // outer endpoint. A residual starts only on an unhit sample.
+            if(hit[i]){++i;continue;}
+            const size_t begin=i;
+            do {++i;}while(i<hit.size() && !hit[i]);
             if(line && (i-begin)*16<=24)continue;
             LineArgs part{};
             if(line)part=l.line;
@@ -224,7 +227,7 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
                 part.angle=l.angle;part.end_travel=l.infinite.max_length-float(begin*16);part.width=l.width;part.speed=8;part.type=l.type;part.color=l.color;
                 if(rectangle){part.flags=(l.infinite.flags>>1)&1;part.se=part.transform_se=-1;}
             }
-            if(line || rectangle || (part.pos[0]>-224 && part.pos[0]<224 && part.pos[1]>-32 && part.pos[1]<480))create_laser(0,&part);
+            if(line || rectangle || (part.pos[0]+32>-192 && part.pos[0]-32<192 && part.pos[1]+32>0 && part.pos[1]-32<448))create_laser(0,&part);
         }
     }
     return count;
@@ -444,7 +447,7 @@ int cancel_curve(Laser& l,float x,float y,float a,float b,float angle,int kind,b
     for(size_t i=0;i<l.nodes.size();++i) {
         const auto& n=l.nodes[i];const float dx=n.x-x,dy=n.y-y;
         hit[i]=rectangle?std::fabs(c*dx+s*dy)<=a*0.5f && std::fabs(c*dy-s*dx)<=b*0.5f:dx*dx+dy*dy<=a*a;
-        if(hit[i]){++count;if(i%10==0)stage::laser_cancel_effect(n.x,n.y,kind,0,l.color,rectangle);}
+        if(hit[i]){++count;if(i%10==0)stage::laser_cancel_effect(n.x,n.y,n.z,kind,0,l.color,rectangle);}
     }
     if(count==0)return 0;
     if(count==int(hit.size())){l.flags=(l.flags&~4u)|2;return count;}
@@ -537,10 +540,25 @@ void draw_axis(Laser& l) {
 }
 void clear_one(Laser& l,int kind) {
     if(l.kind==Type::Beam){l.flags=(l.flags&~4u)|2;return;}
-    if(l.kind==Type::Curve){for(size_t i=0;i<l.nodes.size();i+=3)stage::laser_cancel_effect(l.nodes[i].x,l.nodes[i].y,0,0,l.color,false);l.state=1;return;}
+    if(l.kind==Type::Curve) {
+        // 452590 creates every third node's animation without calling 4290e0.
+        for(size_t i=0;i<l.nodes.size();i+=3)
+            stage::laser_cancel_animation(l.nodes[i].x,l.nodes[i].y,l.nodes[i].z,0,l.color,false);
+        l.state=1;return;
+    }
+    // 44c469/44e858 use the same radius-8 polar result and repeated radius-16
+    // steps as partial cancellation, before marking state 1 for later removal.
+    float offset[2];cancel_offset(l.angle,offset);
+    float x=l.x+offset[0],y=l.y+offset[1];
+    const float step_x=offset[0]+offset[0],step_y=offset[1]+offset[1];
     for(float step=8;step+8<l.length;step+=16) {
-        const float x=l.x+std::cos(l.angle)*step,y=l.y+std::sin(l.angle)*step;
-        if(l.kind==Type::Line || (x>-208 && x<208 && y>-16 && y<464))stage::laser_cancel_effect(x,y,kind,l.type,l.color,false);
+        if(l.kind==Type::Line || (x+16>-192 && x-16<192 && y+16>0 && y-16<448)) {
+            // Full cancellation ticks and queues the animation before 4290e0;
+            // the four partial-cancellation callbacks request the reward first.
+            stage::laser_cancel_animation(x,y,l.z,l.type,l.color,false);
+            stage::cancel_bullet_point(x,y,kind);
+        }
+        x+=step_x;y+=step_y;
     }
     l.state=1;
 }
