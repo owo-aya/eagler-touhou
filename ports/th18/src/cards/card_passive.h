@@ -23,7 +23,8 @@ void card_passive_detach_player(AbilityCard* card);
 // Original 0042ed40 increments this once for each nonzero enemy damage event.
 void card_passive_damage_event();
 void card_passive_clear_damage_events(); // DAT_004cf2d4, confirmed death / Bomb
-// MUKADE's original virtual slots 14/15 store the shared damage-event counter.
+int32_t card_passive_damage_events(); // 4110a0 reads the live counter for the HUD.
+// MUKADE's 411350/411360 slots 14/15 store only the instance's +54 cache.
 void card_passive_set_value(AbilityCard* card, int32_t value);
 int32_t card_passive_value(AbilityCard* card);
 // SHT hit callback installed by MAINSHOT_SP (0040c440 -> 0040c4f0).

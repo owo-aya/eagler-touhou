@@ -557,6 +557,7 @@ void card_passive_destroy(AbilityCard* card) {
 
 void card_passive_damage_event() { ++g_damage_events; }
 void card_passive_clear_damage_events() { g_damage_events=0; }
+int32_t card_passive_damage_events() { return g_damage_events; }
 
 void card_passive_detach_player(AbilityCard* card) {
     remove_visuals(card);
@@ -571,7 +572,7 @@ void card_passive_detach_player(AbilityCard* card) {
 }
 
 void card_passive_set_value(AbilityCard* card, int32_t value) {
-    g_damage_events = value;
+    // 411350 restores only the instance cache; construction resets the counter.
     card->extra_54 = value;
 }
-int32_t card_passive_value(AbilityCard*) { return g_damage_events; }
+int32_t card_passive_value(AbilityCard* card) { return card->extra_54; }

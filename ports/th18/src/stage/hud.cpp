@@ -527,7 +527,7 @@ void hud_render_cards() {
         const float offset = 64.0f / platform_display_scale();
         const TextPos pos{position[0] * 2.0f - offset, position[1] * 2.0f + offset, 0.0f};
         const uint32_t alpha = anm_find_child(icon, 6)->color & 0xff000000u;
-        card->extra_54 = card_passive_value(card); // live DAT_004cf2d4, not the last shot's cache.
+        card->extra_54 = card_passive_damage_events(); // 4110a0 refreshes the cache from DAT_004cf2d4.
         const float multiplier = std::min(1.8f, 1.0f + card->extra_54 / 20000.0f);
         auto* raw = reinterpret_cast<uint8_t*>(text_manager());
         char value[32];
