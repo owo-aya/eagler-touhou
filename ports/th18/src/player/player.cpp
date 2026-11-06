@@ -1767,11 +1767,29 @@ void player_confirm_death(Player* p) {
 }
 }
 
+int player_collision_rectangle(float x, float y, float width, float height, bool query) {
+    Player* p=g_player;
+    const float hx=get_f32(p,p->focus_mode?0x479b0:0x479a4);
+    const float hy=get_f32(p,p->focus_mode?0x479b4:0x479a8);
+    const float left=p->x-hx,right=p->x+hx,top=p->y-hy,bottom=p->y+hy;
+    const float half_width=width*0.5f,half_height=height*0.5f;
+    if(left<=x+half_width && top<=y+half_height && x-half_width<=right && y-half_height<=bottom) {
+        if(!msg_active()) {
+            if(query)return 2;
+            if(p->state!=2 && p->state!=3 && p->state!=4) {
+                if(p->invuln<1)player_hit();
+                return 1;
+            }
+        }
+    } else if(left<=x+24.0f && top<=y+24.0f && x-24.0f<=right && y-24.0f<=bottom)return 2;
+    return 0;
+}
+
 int player_collision_circle(float x, float y, float radius, bool query) {
     Player* p=g_player;
     const float dx=p->x-x,dy=p->y-y,distance=dx*dx+dy*dy;
     float size=get_f32(p,p->focus_mode?0x479a0:0x4799c);
-    if(p->flags_4779c&0x10)size=size*p->invuln_alpha*3.6f;
+    if(p->flags_4779c&0x10)size*=p->invuln_alpha*3.6f;
     if(distance<size*size+radius*radius) {
         if(!msg_active()) {
             if(query)return 2;

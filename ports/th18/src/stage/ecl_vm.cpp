@@ -74,6 +74,8 @@ struct EnemyBullet {
     int cancel_script,cancel_flag; // +674 / +678, independent of the drop mode.
     bool suspended; // +20 bit 0x200, set while ET4000000 is waiting.
     float acceleration[32],accel_angle[32]; // ET4 +b18/+b1c, ET200000 +da0/+da4.
+    float collision_height; // +65c; +658 is radius for circles, width for rectangles.
+    uint32_t collision_flags=0x12; // +20 bits 1 (enabled), 4 (circle), 6 (scaled).
 };
 static constexpr int bullet_render_buckets[]={5,5,5,5,3,3,3,3,4,4,4,3,4,4,4,4,3,3,1,1,2,2,2,1,1,2,2,2,2,1,1,3,0,2,5,4,4,3,2,3,3,3,3,2,1,1,0,0};
 static std::list<EnemyBullet> g_enemy_bullets;
@@ -963,6 +965,7 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         g_enemy_bullets.push_front(EnemyBullet{position[0],position[1],speed,angle,def.radius,type,color,vm});
         EnemyBullet& b=g_enemy_bullets.front();
         b.z=0.1f; // 425247 initializes native Bullet+640 before ET execution.
+        b.collision_height=def.radius;
         b.cancel_script=bullet_cancel_script(type,color);
         b.transform_se=slot.type;
         b.render_bucket=bullet_render_buckets[type];
@@ -1334,6 +1337,7 @@ static void bullet_extra_start(EnemyBullet& b) {
         }
         case 0x400000: {
             b.effect_flags|=x.type;
+            b.collision_flags|=0x40;
             auto* q=reinterpret_cast<float*>(b.size_interp);auto* clock=reinterpret_cast<int32_t*>(q);
             q[0]=x.f[0];q[1]=x.f[1];q[2]=q[3]=0;
             clock[5]=-1;clock[6]=0;q[7]=0;clock[8]=0;clock[9]=1;clock[10]=x.i[0];clock[11]=x.i[1];
@@ -1394,6 +1398,7 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x100:b.effect_flags|=0x100;b.timers[bit]=float(x.i[0]);break;
         case 0x200: {
             b.type=x.i[0];b.color=x.i[1]&0x7fff;const auto& def=kBulletTypes[b.type];b.radius=def.radius;b.render_bucket=bullet_render_buckets[b.type];
+            b.collision_height=def.radius;b.collision_flags|=0x10;
             b.cancel_script=bullet_cancel_script(b.type,b.color);
             // 425c60 ET200 reloads the template and restores the same
             // coordinate mode as creation, before the next ANM update.
@@ -1431,7 +1436,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             bullet_polar(b.angle,b.speed,&b.vx);break;
         case 0x100000:b.vm->flags2=(b.vm->flags2&~0x1e0u)|(x.i[0]==2?0x40u:x.i[0]==1?0x20u:0u);break;
         case 0x2000000:b.render_bucket=x.i[0];break;
-        case 0x20000000:b.radius=x.f[0]<0?kBulletTypes[b.type].radius:x.f[0];break;
+        case 0x20000000:b.radius=x.f[0]<0?kBulletTypes[b.type].radius:x.f[0];b.collision_height=b.radius;break;
         case 0x10000:
             // 426931..42697a: jumps re-enter this same 425c60 scan.
             // Only an exhausted positive count advances past the jump itself.
@@ -1605,9 +1610,11 @@ static void bullet_extra_update(EnemyBullet& b) {
     } while(completed);
 }
 static int bullet_player_collision(EnemyBullet& b,bool query) {
-    if(b.radius<=0)return 0;
-    // 424fe0 sets bit 0x10 on ordinary bullets; ET20000000 changes this radius.
-    const int collision=player_collision_circle(b.x,b.y,b.radius*b.size_scale,query);
+    if((b.collision_flags&2)==0 || b.radius<=0)return 0;
+    const float scale=(b.collision_flags&0x40)?b.size_scale:1.0f;
+    const int collision=(b.collision_flags&0x10)?
+        player_collision_circle(b.x,b.y,b.radius*scale,query):
+        player_collision_rectangle(b.x,b.y,b.radius*scale,b.collision_height*scale,query);
     if(collision==1) {
         if(b.delay!=0)return collision;
     } else {
@@ -1655,7 +1662,10 @@ static void bullets_update() {
         // 423e10 advances scaling once per frame, before the ET execution loop.
         if(b.effect_flags&0x400000) {
             b.size_scale=interp_eval1(b.size_interp);
-            if(*reinterpret_cast<int32_t*>(b.size_interp+0x28)==0)b.effect_flags&=~0x400000u;
+            if(*reinterpret_cast<int32_t*>(b.size_interp+0x28)==0) {
+                b.effect_flags&=~0x400000u;
+                if(b.size_scale==1.0f)b.collision_flags&=~0x40u;
+            }
         }
         if(!b.appearing && b.cancel_state==0)bullet_extra_update(b);
         if(b.removed){anm_vm_free(b.vm);g_enemy_bullets.erase(current);continue;}
