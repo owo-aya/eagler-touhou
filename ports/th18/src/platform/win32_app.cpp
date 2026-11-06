@@ -345,6 +345,8 @@ int platform_run(HINSTANCE hinst) {
                 continue;
             }
             compare_visual_rng_logic();
+            // 471ada / 472e80 / 472fd9: flush and select camera 2 before A.
+            gfx_select_camera(2);
             int32_t rc = thread_run_logic();
             compare_end_frame();
             if (rc <= 0) {

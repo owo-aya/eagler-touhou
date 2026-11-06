@@ -291,7 +291,9 @@ void anm_queue_remove(uint32_t handle);
 // sub_488260: 绘制某一层。
 void anm_draw_layer(int layer);
 // Consecutive screen sprites only; end/foreign primitive flushes preserve order.
+// 47e6e0 / 47e730: frame lifetime and an ordered submission boundary.
 void anm_begin_batch();
+void anm_flush_batch();
 void anm_end_batch();
 // sub_481210: 绘制单个 VM（按类型分派）。
 void anm_draw_vm(AnmVm* vm);

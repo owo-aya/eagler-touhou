@@ -101,7 +101,6 @@ static ThreadStatus bullets_logic_task(void*) {
 static ThreadStatus bullets_render_task(void*) {
     if(!stage_session_started() || (stage_session_flags()&4u))return THREAD_CONTINUE;
     gfx_select_camera(3);
-    anm_begin_batch();
     for(int bucket=0;bucket<6;++bucket)
         for(auto* entry=g_bullet_render_heads[bucket];entry;entry=entry->render_next) {
             auto& bullet=*entry;
@@ -125,7 +124,6 @@ static ThreadStatus bullets_render_task(void*) {
                 anm_draw_vm(bullet.vm);
             }
         }
-    anm_end_batch();
     return THREAD_CONTINUE;
 }
 static void bullet_fire(Enemy& self,int slot);
@@ -146,6 +144,18 @@ static int32_t enemy_update(Enemy& self);
 static void reset_phase_timer(Enemy& e) {
     if((e.phase_flags&1u)==0){e.phase_latch=0;e.phase_flags|=1u;}
     e.phase_previous=-1;e.phase_time=0;e.phase_fraction=0;
+}
+// 405d10 / 409750: damage protection, contact protection and last-hit clocks.
+static void set_enemy_countdown(int32_t* timer,int32_t value) {
+    if((timer[4]&1)==0){timer[3]=0;timer[4]|=1;}
+    timer[0]=value-1;timer[1]=value;*reinterpret_cast<float*>(timer+2)=float(value);
+}
+static void decrement_enemy_countdown(int32_t* timer) {
+    if(timer[3]!=0)timer[3]=0;
+    timer[0]=timer[1];
+    float& fraction=*reinterpret_cast<float*>(timer+2);
+    fraction-=g_speed_scale>0.99f && g_speed_scale<1.01f?1.0f:g_speed_scale;
+    timer[1]=int32_t(fraction);
 }
 // 405990: the two clocks at +14fc and +14e8 advance independently.
 static void advance_enemy_timer(int32_t* timer) {
@@ -457,6 +467,8 @@ Enemy* create_enemy(const char* sub_name, const SpawnArgs& args) {
     *reinterpret_cast<float*>(base+0x62f8)=32;*reinterpret_cast<float*>(base+0x62fc)=32;
     reset_drop_timer(*enemy);
     enemy->state6318=-1;
+    // 42e38a..42e3cb: independent contact-protection clock, initially zero.
+    set_enemy_countdown(reinterpret_cast<int32_t*>(base+0x6330),0);
     enemy->health = args.health;
     enemy->drop_kind=args.drop_kind;
     enemy->health_max = args.health;
@@ -918,16 +930,18 @@ static int32_t enemy_update(Enemy& e) {
                     e.health=(e.health_scaled-e.phase_health_threshold*7)/7+e.phase_health_threshold;
                 }
             }
+            // 42f322: a nonzero hit sets this clock even while HP is protected.
+            set_enemy_countdown(reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&e)+0x6344),30);
             e.health_previous=e.health;e.phase_health_threshold=0;
             for(const auto& event:e.interrupts)if(event.health>=0){e.health_previous-=event.health;e.phase_health_threshold=event.health;break;}
-            if(!enemy_phase_change(e) && e.health<=0 && (e.flag&0x80)==0){enemy_defeat(e);return 1;}
+            enemy_phase_change(e);
             if(e.flag&0x2000000)return 1;
+            // 42f4fb returns to 42f392: the new phase also undergoes death handling.
+            if(e.health<=0 && (e.flag&0x80)==0){enemy_defeat(e);return 1;}
             e.flag|=0x200000;
         }
     }
     if(e.flags6238&2){enemy_defeat(e);return 1;}
-    extra_aura_update(e);
-    if(e.flag&0x2000000)return 1;
     if((e.flag&0x4000022u)==0 && *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(&e)+0x6334)<1 &&
        (!card_manager_owned(Koishi) || (e.flag&0x800000)!=0)) {
         int collision;
@@ -972,6 +986,12 @@ static int32_t enemy_update(Enemy& e) {
             }
         }
     }
+    auto* raw=reinterpret_cast<uint8_t*>(&e);
+    // 42f863 precedes 42ff80's aura and visual-position updates.
+    auto* hit_timer=reinterpret_cast<int32_t*>(raw+0x6344);
+    if(hit_timer[1]>0)decrement_enemy_countdown(hit_timer);
+    extra_aura_update(e);
+    if(e.flag&0x2000000)return 1;
     for(int slot=0;slot<14;++slot)if(auto* vm=e.visual[slot]) {
         vm->extra_x=e.x;vm->extra_y=e.y;vm->extra_z=e.z;
         if(!(e.flag&0x4000000u)) {
@@ -987,13 +1007,6 @@ static int32_t enemy_update(Enemy& e) {
             }
         }
     }
-    if(e.state6320>0) {
-        e.state631c=e.state6320;e.state6328=0;
-        float& remaining=*reinterpret_cast<float*>(&e.field6324);
-        remaining-=g_speed_scale>0.99f && g_speed_scale<1.01f?1.0f:g_speed_scale;
-        e.state6320=int32_t(remaining);
-    }
-    auto* raw=reinterpret_cast<uint8_t*>(&e);
     *reinterpret_cast<int32_t*>(raw+0x62f0)=0;
     *reinterpret_cast<int32_t*>(raw+0x62e4)=*reinterpret_cast<int32_t*>(raw+0x62e8);
     if(g_speed_scale>0.99f && g_speed_scale<1.01f) {
@@ -1003,6 +1016,10 @@ static int32_t enemy_update(Enemy& e) {
         *reinterpret_cast<float*>(raw+0x62ec)+=g_speed_scale;
         *reinterpret_cast<int32_t*>(raw+0x62e8)=int32_t(*reinterpret_cast<float*>(raw+0x62ec));
     }
+    // 4301de / 4301f3: the two independent protection clocks follow the drop clock.
+    if(e.state6320>0)decrement_enemy_countdown(&e.state631c);
+    auto* contact_timer=reinterpret_cast<int32_t*>(raw+0x6330);
+    if(contact_timer[1]>0)decrement_enemy_countdown(contact_timer);
     advance_enemy_timer(reinterpret_cast<int32_t*>(e.elapsed_timer));
     advance_enemy_timer(&e.phase_previous);
     return 0;
@@ -2395,6 +2412,9 @@ static int32_t enemy_exec(void* host) {
         e.health_scaled=e.health*7;
         if(e.flag&0x800000u)e.flag|=0x40000000u;
         break;
+    case 572:
+        // 433b64: replace current HP and its sevenfold value; retain phase/max HP.
+        e.health=arg_int(e,0);e.health_scaled=e.health*7;break;
     case 513:reset_phase_timer(e);break;
     case 512: {
         const int slot=arg_int(e,0);
@@ -2415,10 +2435,11 @@ static int32_t enemy_exec(void* host) {
         }
         break;
     }
-    case 515:
-        e.state631c=-1;e.state6320=arg_int(e,0);
-        *reinterpret_cast<float*>(&e.field6324)=float(e.state6320);
-        e.state6328=0;e.flags632c|=1;break;
+    case 515:case 541: {
+        // 433c1e / 433c38 share 405d10 but write separate protection clocks.
+        auto* timer=reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&e)+(op==515?0x631c:0x6330));
+        set_enemy_countdown(timer,arg_int(e,0));break;
+    }
     case 516:sound_play_se_at(arg_int(e,0),e.x);break;
     case 517:stage_screen_shake(arg_int(e,0),arg_int(e,1),arg_int(e,2));break;
     case 518: {
@@ -2503,6 +2524,7 @@ static int32_t enemy_exec(void* host) {
     }
     case 563:e.flag=(e.flag&~0x1000u)|((uint32_t(arg_int(e,0))&1u)<<12);break;
     case 564:e.collision_angle=arg_float(e,0);break;
+    case 565:e.alpha=arg_float(e,0);break; // 43397e: Bomb damage multiplier.
     case 570:
         if(e.field6828!=0 && e.field6824==g_status.unk_008) {
             *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&g_status)+0x90)+=e.field6828;e.field6828=0;

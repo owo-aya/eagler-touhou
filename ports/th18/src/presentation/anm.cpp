@@ -126,55 +126,68 @@ struct SpriteBatch {
     const void* texture=nullptr;
     uint32_t blend=0,sampling=0;
     std::vector<ScreenVertex> vertices;
+    size_t first_vertex=0; // 3820e74; vertices.size() is 3820e70.
 } g_sprite_batch;
 
 void flush_sprite_batch() {
     auto& batch=g_sprite_batch;
-    if(batch.vertices.empty())return;
+    const size_t count=batch.vertices.size()-batch.first_vertex;
+    if(count==0)return;
     auto* dev=gfx_device();
-    dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
-    dev->SetRenderState(D3DRS_LIGHTING,FALSE);
-    dev->SetRenderState(D3DRS_ZENABLE,batch.depth?TRUE:FALSE);
-    dev->SetRenderState(D3DRS_ZWRITEENABLE,batch.depth_write);
-    dev->SetRenderState(D3DRS_FOGENABLE,batch.fog);
-    dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
-    AnmVm state{};state.flags2=batch.blend<<5;
-    anm_apply_blend(&state);
-    dev->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(batch.texture)));
+    // 47e730 consumes only this batch; 47e6e0 resets the frame's write cursor.
     dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
-    dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
-    dev->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
     dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
-    const DWORD filter=(batch.sampling&0x2000)?D3DTEXF_POINT:D3DTEXF_LINEAR;
-    dev->SetSamplerState(0,D3DSAMP_MINFILTER,filter);
-    dev->SetSamplerState(0,D3DSAMP_MAGFILTER,filter);
-    const D3DTEXTUREADDRESS address[]={D3DTADDRESS_WRAP,D3DTADDRESS_CLAMP,D3DTADDRESS_MIRROR};
-    const uint32_t address_u=(batch.sampling>>2)&3,address_v=batch.sampling&3;
-    if(address_u<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSU,address[address_u]);
-    if(address_v<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSV,address[address_v]);
+    dev->SetTextureStageState(0,D3DTSS_COLORARG0,0);
+    dev->SetTextureStageState(0,D3DTSS_ALPHAARG0,0);
     dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-    dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(batch.vertices.size()/3),batch.vertices.data(),sizeof(ScreenVertex));
-    batch.vertices.clear();
+    dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(count/3),batch.vertices.data()+batch.first_vertex,sizeof(ScreenVertex));
+    batch.first_vertex=batch.vertices.size();
 }
 
 void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
     auto& batch=g_sprite_batch;
+    auto* dev=gfx_device();
     const uint32_t blend=(vm->flags2>>5)&15,sampling=vm->flags3&0x200fu;
     DWORD depth_write=FALSE,fog=FALSE;
     if(depth) {
-        // STD's 41cee0 chooses these per quad; B05/B09 overlays inherit
-        // their pass's disabled writes. Preserve them across batch flushes.
-        gfx_device()->GetRenderState(D3DRS_ZWRITEENABLE,&depth_write);
-        gfx_device()->GetRenderState(D3DRS_FOGENABLE,&fog);
+        dev->GetRenderState(D3DRS_ZWRITEENABLE,&depth_write);
+        dev->GetRenderState(D3DRS_FOGENABLE,&fog);
     }
-    // 47dce0/47e800: texture/state boundaries flush, never sort translucent sprites.
+    // 47dce0/47d910: submit before changing the state of pending vertices.
     if(batch.texture!=vm->texture || batch.blend!=blend || batch.sampling!=sampling || batch.depth!=depth ||
-       batch.depth_write!=depth_write || batch.fog!=fog ||
-       (batch.vertices.size()+6)*sizeof(ScreenVertex)>=0x700000)flush_sprite_batch();
+       batch.depth_write!=depth_write || batch.fog!=fog)flush_sprite_batch();
+    if(batch.first_vertex==batch.vertices.size()) {
+        // 47e182 binds before 47d910 applies VM state. The device retains
+        // this texture while its resource owner can release its own reference.
+        dev->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
+        dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+        dev->SetRenderState(D3DRS_LIGHTING,FALSE);
+        dev->SetRenderState(D3DRS_ZENABLE,depth?TRUE:FALSE);
+        dev->SetRenderState(D3DRS_ZWRITEENABLE,depth_write);
+        dev->SetRenderState(D3DRS_FOGENABLE,fog);
+        dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+        // Raw passes can replace the separate-alpha state between batches.
+        dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
+        dev->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
+        dev->SetRenderState(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
+        dev->SetRenderState(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
+        anm_apply_blend(vm);
+        dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+        dev->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+        dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+        dev->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+        const DWORD filter=(sampling&0x2000)?D3DTEXF_POINT:D3DTEXF_LINEAR;
+        dev->SetSamplerState(0,D3DSAMP_MINFILTER,filter);
+        dev->SetSamplerState(0,D3DSAMP_MAGFILTER,filter);
+        const D3DTEXTUREADDRESS address[]={D3DTADDRESS_WRAP,D3DTADDRESS_CLAMP,D3DTADDRESS_MIRROR};
+        const uint32_t address_u=(sampling>>2)&3,address_v=sampling&3;
+        if(address_u<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSU,address[address_u]);
+        if(address_v<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSV,address[address_v]);
+    }
     batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;batch.depth=depth;
     batch.depth_write=depth_write;batch.fog=fog;
+    // 47e810: a full frame arena rejects the append; flushing does not rewind it.
+    if((batch.vertices.size()+6)*sizeof(ScreenVertex)>=0x700000)return;
     for(int index:{0,1,2,1,2,3})batch.vertices.push_back(vertices[index]);
 }
 
@@ -895,13 +908,25 @@ void anm_queue_remove(uint32_t handle)
 
 // sub_488260：按层号绘制队列中匹配的 VM。
 // 层号换算与原版一致：0x26..0x2d 归一到 0x19..0x20，第一队列其余按原值。
-void anm_begin_batch() {g_sprite_batch.active=true;}
-void anm_end_batch() {flush_sprite_batch();g_sprite_batch.active=false;}
+void anm_begin_batch() {
+    // 47e6e0 and 4553b0: once per drawn frame, independently of logic skips.
+    g_sprite_batch.vertices.clear();
+    g_sprite_batch.first_vertex=0;
+    g_sprite_batch.texture=nullptr;
+    g_sprite_batch.active=true;
+    g_last_blend=11;
+}
+void anm_flush_batch() {flush_sprite_batch();}
+void anm_end_batch() {
+    flush_sprite_batch();
+    gfx_device()->SetTexture(0,nullptr); // 471bdb/472f31/47308a, before EndScene.
+    g_sprite_batch.texture=nullptr;
+    g_sprite_batch.active=false;
+}
 
 void anm_draw_layer(int layer)
 {
     anm_lock(); // 488260 holds 521738 across the queue traversal and drawing.
-    anm_begin_batch();
     AnmManager* manager = anm_manager();
     for (int second = 0; second < 2; ++second)
       for (AnmVm* vm = static_cast<AnmVm*>(second ? manager->queue_head2 : manager->queue_head); vm != nullptr; vm = static_cast<AnmVm*>(vm->node_next))
@@ -922,7 +947,6 @@ void anm_draw_layer(int layer)
             continue;
         anm_draw_vm(vm);
       }
-    anm_end_batch();
     anm_unlock();
 }
 
@@ -933,6 +957,7 @@ void anm_apply_blend(AnmVm* vm)
     IDirect3DDevice9* dev = gfx_device();
     const int mode = (vm->flags2 >> 5) & 15;
     if (g_last_blend != mode) {
+        flush_sprite_batch(); // 47d932 precedes every blend-mode transition.
         g_last_blend = mode;
         // sub_47d910先恢复独立alpha；406d00随后可覆盖它用于loading遮罩。
         dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
