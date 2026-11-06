@@ -963,9 +963,9 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                     if(result>=0)damage=result;
                 }
                 else {
-                    if(a.handler_d==1 || a.handler_d==5) {
-                        // 45f9d0 / 460f30: both consume 4cf280 and create effect149.
-                        // Only the needle reverses the angle and randomizes RGBA.
+                    if(a.handler_d==1 || a.handler_d==5 || a.handler_d==6) {
+                        // 45f9d0 / 460f30 / 461080 consume 4cf280 and create effect149.
+                        // The needle reverses direction; handler6 adds scale/RGB below.
                         const float random=rng_float_pm1(card_rng());
                         const float spread=0.349065840f;
                         float angle_jitter;
@@ -978,21 +978,35 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                         }
                         float angle=a.motion.angle+angle_jitter;
                         for(int turn=0;turn<(a.handler_d==1?2:1);++turn) {
-                            while(angle>3.141592741f)angle-=6.283185482f;
-                            while(angle< -3.141592741f)angle+=6.283185482f;
+                            int wraps=0;
+                            while(angle>3.141592741f){angle-=6.283185482f;if(wraps++>0x20)break;}
+                            while(angle< -3.141592741f){angle+=6.283185482f;if(wraps++>0x20)break;}
                             if(a.handler_d==1 && turn==0)angle+=3.141592741f;
                         }
                         AnmResource* resource=anm_get(8,"effect.anm");
                         AnmVm* effect=anm_vm_alloc(resource);
                         anm_vm_bind_script(effect,resource,149);effect->flags3|=0x1000u;
                         effect->extra_x=a.motion.x;effect->extra_y=a.motion.y;effect->extra_z=a.motion.z;
-                        effect->rot_z=angle;anm_vm_update(effect);anm_queue_add(effect);
+                        effect->rot_z=angle;anm_vm_update_self(effect);anm_queue_add(effect);
                         if(a.handler_d==1) {
                             auto* rgba=reinterpret_cast<uint8_t*>(&effect->color);
                             rgba[2]=uint8_t((rng_next(card_rng())&127)+127);
                             rgba[1]=uint8_t((rng_next(card_rng())&63)+64);
                             rgba[0]=uint8_t((rng_next(card_rng())&63)+64);
                             rgba[3]=uint8_t((rng_next(card_rng())&63)+96);
+                        }
+                        if(a.handler_d==6) {
+                            // 4614b0: retain the template's other interpolation words.
+                            auto* scale=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(effect)+0x1f8);
+                            auto* clock=reinterpret_cast<int32_t*>(scale);
+                            scale[0]=scale[1]=1;scale[2]=scale[3]=3;
+                            clock[15]=20;clock[16]=0;
+                            if(!(clock[14]&1)){clock[13]=0;clock[14]|=1;}
+                            clock[10]=-1;clock[11]=0;scale[12]=0;
+                            auto* rgba=reinterpret_cast<uint8_t*>(&effect->color);
+                            rgba[2]=uint8_t((rng_next(card_rng())&127)+127);
+                            rgba[1]=uint8_t((rng_next(card_rng())&127)+64);
+                            rgba[0]=uint8_t((rng_next(card_rng())&63)+64);
                         }
                         anm_manage_vm(effect,nullptr);
                     }
