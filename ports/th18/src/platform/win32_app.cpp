@@ -3,6 +3,7 @@
 #include <timeapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 
 #include "core/app.h"
@@ -25,9 +26,10 @@
 #include "stage/session.h"
 
 static float g_frame_fps=0.0f;
-static int g_frame_wait_slot;
-void platform_set_frame_wait_slot(int slot) {g_frame_wait_slot=slot;}
-int platform_frame_wait_slot() {return g_frame_wait_slot;}
+// Title's worker publishes +20d0 while Present/Sleep can block the main thread.
+static std::atomic<int> g_frame_wait_slot{0};
+void platform_set_frame_wait_slot(int slot) {g_frame_wait_slot.store(slot,std::memory_order_relaxed);}
+int platform_frame_wait_slot() {return g_frame_wait_slot.load(std::memory_order_relaxed);}
 float platform_frame_fps() {return g_frame_fps;}
 
 static ThreadStatus app_logic_step(void* ctx) {
@@ -197,6 +199,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 int platform_run(HINSTANCE hinst) {
     compare_parse_command_line();
     timeBeginPeriod(1);
+    // 4726ef/4726ff: establish the clock before window/resource initialization.
+    LARGE_INTEGER freq,origin;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&origin);
+    double clock_offset=0;
+    const auto seconds=[&]() {
+        LARGE_INTEGER value;QueryPerformanceCounter(&value);
+        const double elapsed=double(value.QuadPart-origin.QuadPart)/double(freq.QuadPart);
+        if(elapsed<clock_offset)clock_offset=elapsed; // 473414..473459.
+        return elapsed-clock_offset;
+    };
     dat_init();
 
     char game_dir[520];
@@ -258,6 +271,13 @@ int platform_run(HINSTANCE hinst) {
     // FUN_00453460 每帧还会推进文字系统（DAT_004cf2ac）与 BGM（CSound）。
     game_data_init();
     storage_log("init: game_data ok");
+    // 4719c0 and 4719d8 are separate samples, both preceding App/FPS creation.
+    double deadline=seconds(),last_clock=deadline;
+    double last_present=seconds(),before_present=last_present;
+    // 453719..453736 clears the entire FPS object, including its +10 origin.
+    double fps_start=0;
+    uint32_t fps_frames=0;
+    g_frame_fps=0;
     Thread* fps_task=thread_create(draw_fps);fps_task->flags|=2;
     thread_set_priority(fps_task,0x52);thread_enqueue_render(fps_task);
     storage_log("init: text ok");
@@ -274,15 +294,6 @@ int platform_run(HINSTANCE hinst) {
     thread_enqueue_logic(app_thread);
 
     const double step = 1.0 / LOGIC_FPS;
-    LARGE_INTEGER freq;
-    QueryPerformanceFrequency(&freq);
-    const auto seconds=[&]() {
-        LARGE_INTEGER value;QueryPerformanceCounter(&value);
-        return double(value.QuadPart)/double(freq.QuadPart);
-    };
-    double deadline=seconds(),last_clock=deadline,last_present=deadline,before_present=deadline;
-    double fps_start=deadline;
-    uint32_t fps_frames=0;
     int draw_cycle=-4; // 471a91 startup presentation delay.
     const int sleep_limit[4]={15,12,12,8};
     int sleep_budget[4]={15,12,12,8};
@@ -378,23 +389,29 @@ int platform_run(HINSTANCE hinst) {
                 thread_run_render();
                 gfx_end();
                 draw_cycle=0;
-                const int slot=g_frame_wait_slot;
                 if(raster) {
                     // 472b50: four independent adaptive post-Present sleep budgets.
                     now=seconds();
+                    int slot=platform_frame_wait_slot(); // 472b6f.
                     const int remaining=int((last_present+step-now)*1000.0-2.5);
                     if(sleep_budget[slot]<remaining) {
-                        if(++sleep_recovery[slot]>=15) {
-                            if(sleep_budget[slot]<sleep_limit[slot])++sleep_budget[slot];
+                        ++sleep_recovery[slot];
+                        slot=platform_frame_wait_slot(); // 472bd2.
+                        if(sleep_recovery[slot]>=15) {
+                            if(sleep_budget[slot]<sleep_limit[slot]) {
+                                ++sleep_budget[slot];
+                                slot=platform_frame_wait_slot(); // 472c00.
+                            }
                             sleep_recovery[slot]=0;
                         }
                     } else {
                         sleep_budget[slot]=std::max(remaining,0);
-                        sleep_recovery[slot]=0;
+                        sleep_recovery[platform_frame_wait_slot()]=0; // 472bb5.
                     }
                     now=seconds();
                     if(now<before_present)before_present=now;
                     if(now-before_present>=0.019) {
+                        slot=platform_frame_wait_slot(); // 472ced.
                         if(sleep_budget[slot]>0)--sleep_budget[slot];
                     } else if(g_display_mode<3) {
                         while(seconds()-before_present<0.013)Sleep(1);
@@ -419,16 +436,18 @@ int platform_run(HINSTANCE hinst) {
                 if(sampled<fps_start)fps_start=sampled;
                 const double elapsed=sampled-fps_start;
                 if(elapsed>=1.0) {
+                    fps_start+=elapsed; // 4728e7: advance by the measured window.
                     g_frame_fps=float(double(fps_frames)/elapsed);
                     replay_sample_slow_rate(g_frame_fps);
                     stage_session_fps_window_end();
-                    fps_start=sampled;fps_frames=0;
+                    fps_frames=0;
                 }
                 fps_frames+=skip+1;
                 if(raster) {
-                    if(sleep_budget[slot]>0) {
+                    seconds(); // 472d75 precedes both post-Present slot reads.
+                    if(sleep_budget[platform_frame_wait_slot()]>0) { // 472d7a.
                         timeBeginPeriod(1);
-                        Sleep(sleep_budget[slot]);
+                        Sleep(sleep_budget[platform_frame_wait_slot()]); // 472d95.
                         timeEndPeriod(1);
                     }
                     last_present=seconds();

@@ -31,7 +31,6 @@ static LoadSurfaceFromSurface g_load_surface = nullptr;
 static D3DPRESENT_PARAMETERS g_present;
 static bool g_reset_pending = false;
 static bool g_raster_wait;
-static bool g_initial_display_mode=true;
 static D3DCOLOR g_clear_color = 0xff000000; // DAT_004cd948
 static float g_render_scale = 1.0f;
 
@@ -84,10 +83,9 @@ bool gfx_init(HWND hwnd) {
     ReleaseDC(hwnd,dc);
     const auto& cfg=storage_config();
     g_raster_wait=cfg.data[0x48]==0 && cfg.data[0x4d]==2 && refresh==60;
-    // 473df0 initial device: windowed settings 0/1 leave interval DEFAULT.
+    // 473fea always enters 473b20: its final parameters select ONE at 60Hz.
     pp.PresentationInterval=compare_enabled() || cfg.data[0x4d]==3 || refresh!=60 ?
-        D3DPRESENT_INTERVAL_IMMEDIATE:
-        cfg.data[0x47]>=3 && !g_raster_wait ? D3DPRESENT_INTERVAL_DEFAULT:D3DPRESENT_INTERVAL_ONE;
+        D3DPRESENT_INTERVAL_IMMEDIATE:D3DPRESENT_INTERVAL_ONE;
     g_present = pp;
 
     HRESULT hr = g_d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
@@ -123,18 +121,14 @@ static bool reset_device() {
 }
 
 void gfx_set_display_mode(bool fullscreen, int width, int height) {
-    // The first mode applies 473df0's startup parameters; later mode changes
-    // enter 473b20, which explicitly selects ONE unless wait=3/non-60Hz.
-    if(!g_initial_display_mode) {
-        HDC dc=GetDC(g_hwnd);
-        const int refresh=GetDeviceCaps(dc,VREFRESH);
-        ReleaseDC(g_hwnd,dc);
-        if(refresh!=60 || storage_config().data[0x4d]==3)g_raster_wait=false;
-        g_present.PresentationInterval=compare_enabled() ||
-            storage_config().data[0x4d]==3 || refresh!=60 ?
-            D3DPRESENT_INTERVAL_IMMEDIATE:D3DPRESENT_INTERVAL_ONE;
-    }
-    g_initial_display_mode=false;
+    // 473b20 selects the final interval on startup and subsequent mode changes.
+    HDC dc=GetDC(g_hwnd);
+    const int refresh=GetDeviceCaps(dc,VREFRESH);
+    ReleaseDC(g_hwnd,dc);
+    if(refresh!=60 || storage_config().data[0x4d]==3)g_raster_wait=false;
+    g_present.PresentationInterval=compare_enabled() ||
+        storage_config().data[0x4d]==3 || refresh!=60 ?
+        D3DPRESENT_INTERVAL_IMMEDIATE:D3DPRESENT_INTERVAL_ONE;
     g_present.Windowed = fullscreen ? FALSE : TRUE;
     g_present.BackBufferWidth = width;
     g_present.BackBufferHeight = height;
