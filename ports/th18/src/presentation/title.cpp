@@ -98,7 +98,6 @@ struct TitleMenu {
     int return_reason = 1; // DAT_004cf438 during Practice return-page restoration.
     int selection;
     int rank_selection;
-    int normal_rank_selection;
     bool extra_unlocked[4];
     int player_selection;
     int player_focus;
@@ -111,6 +110,7 @@ struct TitleMenu {
 namespace {
 
 int g_remembered_player = 0; // DAT_004cf42c, process lifetime.
+int g_remembered_difficulty = 1; // DAT_004c9ab0; Extra does not replace it.
 int g_practice_selection = 0;
 int g_demo_idle_frames = 0; // DAT_004cccd4; only title state 1 advances it.
 int g_demo_index = 0; // DAT_004cccd8, process lifetime, no RNG consumption.
@@ -241,6 +241,9 @@ ThreadStatus title_render_step(void* ctx)
 
 void enter_main_menu(TitleMenu* menu)
 {
+    menu->state=1;
+    // 465aa0 case0 restores bank0 on every Main entry, including page returns.
+    card_manager_restore_deck(0);
     // 00465aa0 / 004647c0: each character unlocks Extra with a no-continue
     // clear on any of the four ordinary difficulties.
     for (int player = 0; player < 4; ++player) {
@@ -248,27 +251,38 @@ void enter_main_menu(TitleMenu* menu)
         for (int rank = 0; rank < 4; ++rank)
             menu->extra_unlocked[player] |= card_profile_cleared(player, rank);
     }
+    if(session().mode==GameMode::Practice || session().mode==GameMode::SpellPractice) {
+        menu->selection=session().mode==GameMode::SpellPractice?3:2;
+        session().mode=GameMode::Full; // 465b8d -> 4630b0(mode=0).
+    }
     // 00465aa0: only these two roots are created. Their op500 instructions
     // create the background, character, logo and copyright children.
+    set_substate(menu,1);
     if (menu->first_entry) {
         menu->title = create_vm(menu->anm, 7);
+        anm_manage_vm(menu->title,&menu->title);
         menu->logo = create_vm(menu->anm, 0x22);
+        anm_manage_vm(menu->logo,&menu->logo);
         menu->first_entry = false;
-        set_substate(menu, 1);
     } else {
         // 464ed0 sends label 2 when Option destroys itself, one logic frame
         // before 465aa0 rebuilds the logo. Other pages send it here.
+        // Native handle lookup keeps each root that is still alive.
+        if(menu->title==nullptr) {
+            menu->title=create_vm(menu->anm,7);anm_manage_vm(menu->title,&menu->title);
+            anm_interrupt(menu->title,2);
+        }
+        if(menu->logo==nullptr) {
+            menu->logo=create_vm(menu->anm,0x22);anm_manage_vm(menu->logo,&menu->logo);
+            anm_interrupt(menu->logo,2);
+        }
         if (!menu->options_return) anm_interrupt(menu->title, 2);
         menu->options_return = false;
-        anm_vm_free(menu->logo);
-        menu->logo = create_vm(menu->anm, 0x22);
-        anm_interrupt(menu->logo, 2);
-        anm_vm_free(menu->version);
-        menu->version = create_vm(menu->anm_v, 0);
-        set_substate(menu, 1);
         menu->timer = 0x78;
+        if(menu->version==nullptr) {
+            menu->version=create_vm(menu->anm_v,0);anm_manage_vm(menu->version,&menu->version);
+        }
     }
-    menu->state = 1;
 }
 
 void enter_rank_menu(TitleMenu* menu)
@@ -279,21 +293,27 @@ void enter_rank_menu(TitleMenu* menu)
         create_ambient(menu);
     // 00466280: script 59 contains the four ordinary ranks; script 60
     // contains Extra alone, whose local selection index is zero.
-    anm_vm_free(menu->rank);
-    anm_vm_free(menu->rank_heading);
+    if(menu->rank) {
+        anm_set_label(menu->rank,1);
+        anm_manage_vm(menu->rank,nullptr);
+    }
     const bool extra = menu->rank_selection == 4;
     menu->rank = create_vm(menu->anm, extra ? 0x3c : 0x3b);
+    anm_manage_vm(menu->rank,&menu->rank);
     anm_interrupt(menu->rank, 3);
     anm_set_label(menu->rank, extra ? 0xd : menu->rank_selection + 0xd);
-    for (int rank = extra ? 4 : 0; rank < (extra ? 5 : 4); ++rank) {
-        // 00464810 shows the rank stamp after all four characters clear it.
-        bool cleared = true;
-        for (int player = 0; player < 4; ++player)
-            cleared &= card_profile_cleared(player, rank);
-        if (!cleared)
-            child_vm(menu->rank, rank + 0x1b)->flags2 &= ~2u;
+    if(menu->return_reason!=4) {
+        for (int rank = extra ? 4 : 0; rank < (extra ? 5 : 4); ++rank) {
+            // 00464810 shows the rank stamp after all four characters clear it.
+            bool cleared = true;
+            for (int player = 0; player < 4; ++player)
+                cleared &= card_profile_cleared(player, rank);
+            if (!cleared)
+                child_vm(menu->rank, rank + 0x1b)->flags2 &= ~2u;
+        }
+        menu->rank_heading = create_vm(menu->anm, 0x25);
+        anm_manage_vm(menu->rank_heading,&menu->rank_heading);
     }
-    menu->rank_heading = create_vm(menu->anm, 0x25);
     menu->state = 5;
     set_substate(menu, 1);
 }
@@ -565,7 +585,7 @@ void update_player_data(TitleMenu* menu)
     } else if(menu->substate==4 && menu->timer>5) {
         anm_set_label(menu->data_heading,1);
         finish_ambient(menu);
-        enter_main_menu(menu);
+        menu->state=1;set_substate(menu,0); // 468ab9/468ad9: dispatch Main next A8.
     }
 }
 
@@ -574,6 +594,7 @@ void enter_clear_result(TitleMenu* menu)
 {
     bgm_play(17);
     menu->title = create_vm(menu->anm, 7);
+    anm_manage_vm(menu->title,&menu->title);
     anm_interrupt(menu->title, 3);
     menu->first_entry = false;
     create_ambient(menu);
@@ -743,6 +764,7 @@ void update_replay_page(TitleMenu* menu)
         if (menu->title == nullptr) {
             // 464ed0 return reason 2 enters 467b10 directly in this frame.
             menu->title = create_vm(menu->anm, 7);
+            anm_manage_vm(menu->title,&menu->title);
             anm_interrupt(menu->title, 3);
             menu->first_entry = false;
         }
@@ -838,8 +860,10 @@ void update_main_menu(TitleMenu* menu)
         enter_main_menu(menu);
         break;
     case 1:
-        if (menu->timer == 0x78)
+        if (menu->timer == 0x78 && menu->version == nullptr) {
             menu->version = create_vm(menu->anm_v, 0);
+            anm_manage_vm(menu->version,&menu->version);
+        }
         if (menu->timer > 0x82)
             set_substate(menu, 2);
         break;
@@ -874,6 +898,7 @@ void update_main_menu(TitleMenu* menu)
             menu->confirm_timer = 30;
             if (menu->selection != 9) {
                 anm_set_label(menu->logo, 1);
+                if(menu->logo)anm_manage_vm(menu->logo,nullptr); // 465aa0 clears +420; its fade remains queued.
                 anm_set_label(menu->version, 1);
             }
             set_substate(menu, 4);
@@ -886,7 +911,7 @@ void update_main_menu(TitleMenu* menu)
                 session().mode = menu->selection == 2 ? GameMode::Practice : GameMode::Full;
                 app_context()->selected_spell = -1;
                 app_context()->practice_lives = 0;
-                menu->rank_selection = menu->selection == 1 ? 4 : menu->normal_rank_selection;
+                menu->rank_selection = menu->selection == 1 ? 4 : g_remembered_difficulty;
                 app_context()->difficulty = menu->rank_selection;
                 g_status.difficulty = menu->rank_selection;
                 // 465aa0 changes state through 4646e0; 466280 creates the
@@ -949,22 +974,27 @@ void update_rank_menu(TitleMenu* menu)
         }
         if ((input.pressed & (ACTION_MENU_CANCEL | ACTION_BOMB)) != 0) {
             sound_play_se(9);
-            anm_set_label(menu->rank, 1);
+            if(menu->rank) {
+                anm_set_label(menu->rank,1);
+                anm_manage_vm(menu->rank,nullptr);
+            }
             set_substate(menu, 4);
         } else if ((input.pressed & (ACTION_MENU_OK | ACTION_SHOT)) != 0) {
             sound_play_se(7);
             anm_set_label(menu->rank, 6);
             set_child_label(menu->rank, menu->rank_selection + 0x31, 2);
-            app_context()->difficulty = menu->rank_selection;
-            if (menu->rank_selection < 4)
-                menu->normal_rank_selection = menu->rank_selection;
             set_substate(menu, 3);
         }
         break;
     }
     case 3:
         if (menu->timer > 0xd) {
-            anm_set_label(menu->rank_heading, 1);
+            if(menu->rank_heading) {
+                anm_set_label(menu->rank_heading,1);
+                anm_manage_vm(menu->rank_heading,nullptr);
+            }
+            app_context()->difficulty = menu->rank_selection;
+            if(menu->rank_selection<4)g_remembered_difficulty=menu->rank_selection; // 466640.
             g_status.difficulty = menu->rank_selection;
             // 46665d/466669 restore the remembered character before the player page.
             menu->player_selection = g_remembered_player;
@@ -975,14 +1005,17 @@ void update_rank_menu(TitleMenu* menu)
         break;
     case 4:
         if (menu->timer > 5) {
-            anm_set_label(menu->rank_heading, 1);
+            if(menu->rank_heading) {
+                anm_set_label(menu->rank_heading,1);
+                anm_manage_vm(menu->rank_heading,nullptr);
+            }
+            if(menu->rank_selection<4)g_remembered_difficulty=menu->rank_selection;
+            g_status.difficulty = g_remembered_difficulty;
+            app_context()->difficulty = g_remembered_difficulty;
+            menu->state=1;set_substate(menu,0); // 4666be/4666f4: initializer runs next A8.
             if (menu->rank_selection == 4 || menu->selection == 2) {
                 finish_ambient(menu);
-            } else {
-                menu->normal_rank_selection = menu->rank_selection;
             }
-            g_status.difficulty = menu->normal_rank_selection;
-            enter_main_menu(menu);
         }
         break;
     }
@@ -1286,11 +1319,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
         bgm_play(0);
         menu->music_timer = -1;
     }
-    update_vm(menu->title);
-    update_vm(menu->logo);
-    update_vm(menu->version);
-    update_vm(menu->rank);
-    update_vm(menu->rank_heading);
+    // Main/Rank roots follow their native A22 queue, including label1 exits.
     update_vm(menu->player);
     update_vm(menu->player_heading);
     update_vm(menu->result_heading);
@@ -1317,7 +1346,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             app->demo_playback = false;
             app->difficulty = g_demo_saved_difficulty;
             g_status.difficulty = app->difficulty;
-            menu->rank_selection = menu->normal_rank_selection = app->difficulty;
+            menu->rank_selection = app->difficulty;
             replay_close();
             session().mode = GameMode::Full;
             enter_main_menu(menu);
@@ -1325,6 +1354,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             app_context()->return_to_achievements=false;
             menu->selection=5;menu->data_selection=3;
             menu->title=create_vm(menu->anm,7);menu->first_entry=false;
+            anm_manage_vm(menu->title,&menu->title);
             anm_interrupt(menu->title,3);
             create_ambient(menu);
             menu->achievements=achievement_menu_create(true);menu->state=23;
@@ -1345,17 +1375,18 @@ ThreadStatus title_menu_logic_step(void* ctx)
         }
         else if (app_context()->prev_state == 7 && session().mode == GameMode::Practice) {
             menu->selection = 2;
-            menu->rank_selection = menu->normal_rank_selection = app_context()->difficulty;
+            menu->rank_selection = app_context()->difficulty;
             menu->player_selection = g_remembered_player;
             menu->return_reason = 4;
             // 465416 runs only the rank initializer now; 46662b leaves state 6/0.
             menu->title = create_vm(menu->anm, 7);
+            anm_manage_vm(menu->title,&menu->title);
             menu->first_entry = false;
             anm_interrupt(menu->title, 3);
             enter_rank_menu(menu);
             anm_interrupt(menu->rank, menu->rank_selection + 7);
             anm_interrupt(menu->rank, 6);
-            anm_set_label(menu->rank_heading, 1);
+            if(menu->rank_selection<4)g_remembered_difficulty=menu->rank_selection; // 466624/466640.
             g_status.player = g_remembered_player; // 466669 also runs on return reason 4.
             menu->state = 6;
             set_substate(menu, 0);
@@ -1365,6 +1396,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             menu->selection = 3;
             // Return reason 5 creates the background root without the main-menu logo.
             menu->title = create_vm(menu->anm, 7);
+            anm_manage_vm(menu->title,&menu->title);
             menu->first_entry = false;
             enter_spell_practice(menu, true);
             menu->music_timer = 0;
@@ -1402,7 +1434,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             spell_practice_destroy(menu->spell_practice);
             menu->spell_practice = nullptr;
             finish_ambient(menu);
-            enter_main_menu(menu);
+            menu->state=1;set_substate(menu,0); // 46c02b: no redispatch in this callback.
         }
     } else if (menu->state == 15) {
         update_clear_result(menu);
@@ -1411,7 +1443,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
     } else if (menu->state == 14 && music_room_update(menu->music_room)) {
         music_room_destroy(menu->music_room);
         menu->music_room = nullptr;
-        enter_main_menu(menu);
+        menu->state=1;set_substate(menu,0); // 46bba4: Main initialization follows next A8.
     }
     if (menu->cards != nullptr)
         card_select_update(menu->cards);
@@ -1603,8 +1635,7 @@ TitleMenu* title_menu_create()
     // 455040 cases 4/10 restore bank 0 through 407da0(1) before the menu.
     card_manager_restore_deck(0);
     menu->scene = static_cast<TitleScene*>(app_context()->title_obj);
-    menu->rank_selection = 1;
-    menu->normal_rank_selection = 1;
+    menu->rank_selection = g_remembered_difficulty;
     menu->first_entry = true;
     menu->logic_thread = thread_create(title_menu_logic_step);
     menu->logic_thread->flags &= ~2u;
