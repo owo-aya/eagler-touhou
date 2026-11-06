@@ -60,7 +60,7 @@ void laser_parameters(CompareLaserParameters& out, const laser::LineArgs& a) {
     for (uint32_t i = uint32_t(a.cursor); i < 24 && a.extras[i].type; ++i) {
         const uint32_t n = out.extra_count++;
         out.extra_index[n] = i; out.extra_type[n] = a.extras[i].type; out.extra_async[n] = a.extras[i].async;
-        if (a.extras[i].type == 0x10000 || a.extras[i].type == 0x80000000) out.extra_i0[n] = a.extras[i].i[0];
+        if (a.extras[i].type == 0x10000 || a.extras[i].type == 0x80000000 || a.extras[i].type == 0x800) out.extra_i0[n] = a.extras[i].i[0];
         if (a.extras[i].type == 0x10000) out.extra_i1[n] = a.extras[i].i[1];
     }
 }

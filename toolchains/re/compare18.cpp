@@ -82,7 +82,7 @@ void laser_parameters(CompareLaserParameters& out, uint32_t args) {
         if (!type) break;
         const uint32_t n = out.extra_count++;
         out.extra_index[n] = i; out.extra_type[n] = type; out.extra_async[n] = word(extra + 0x24);
-        if (type == 0x10000 || type == 0x80000000) out.extra_i0[n] = word(extra + 0x10);
+        if (type == 0x10000 || type == 0x80000000 || type == 0x800) out.extra_i0[n] = word(extra + 0x10);
         if (type == 0x10000) out.extra_i1[n] = word(extra + 0x14);
     }
 }

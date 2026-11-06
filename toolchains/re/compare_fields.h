@@ -110,7 +110,7 @@ inline constexpr const char* kCompareLaserParameterNames[] = {
 struct CompareLaserParameters {
     uint32_t fields[16];
     uint32_t extra_count, extra_index[24], extra_type[24], extra_async[24];
-    uint32_t extra_i0[24], extra_i1[24]; // Actual wait/jump operands in this program only.
+    uint32_t extra_i0[24], extra_i1[24]; // Actual wait/jump/SE operands in this program only.
 };
 struct CompareLaserBirth {
     uint32_t tick;
