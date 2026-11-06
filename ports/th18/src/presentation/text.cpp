@@ -343,7 +343,6 @@ void text_render(TextManager* text, uint32_t group) {
     TextItem* queue = reinterpret_cast<TextItem*>(base + kQueueOffset);
     // 41a180 -> 41a2b0 -> 47dce0/47e800: keep queue order, including each
     // glyph's shadow, in the same buffer used by ANM layers and bullets.
-    anm_begin_batch();
     for (int32_t i = 0; i < count; ++i) {
         TextItem* item = &queue[i];
         if (item->dirty_128 != group) continue;
@@ -451,7 +450,7 @@ void text_render(TextManager* text, uint32_t group) {
     }
     // 41a180 calls 47e730 before restoring camera 2. Sampling/texture/blend
     // changes already flush through append_sprite without reordering glyphs.
-    anm_end_batch();
+    anm_flush_batch();
 }
 // 入队前的属性设置：直接写 TextManager 的全局字段（原版 HUD 每帧这么写）。
 void text_set_color(uint32_t argb) {

@@ -558,6 +558,7 @@ void draw_curve(Laser& l) {
     }
     // 480f70: custom strip vertices retain white color, but obey VM visibility/sampling.
     if((l.body->flags2&3)==3 && (l.body->color>>24)!=0) {
+    anm_flush_batch(); // 480fa6: custom curve strips follow pending ANM quads.
     auto* dev=gfx_device();dev->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(l.body->texture)));
     dev->SetRenderState(D3DRS_ZENABLE,FALSE);dev->SetRenderState(D3DRS_LIGHTING,FALSE);dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
     dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);dev->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);dev->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);dev->SetRenderState(D3DRS_DESTBLEND,(l.body->flags2&0x1e0)==0x20?D3DBLEND_ONE:D3DBLEND_INVSRCALPHA);

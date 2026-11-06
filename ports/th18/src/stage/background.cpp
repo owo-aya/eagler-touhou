@@ -495,10 +495,15 @@ uint32_t billboard_color(const Background& bg, const AnmVm* vm, uint32_t color, 
 void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
     AnmVm* vm = quad.vm;
     const uint32_t type = (vm->flags2 >> 26) & 31;
-    // 41cee0 changes fog and opcode305's depth-write state before 481210,
-    // including the RHW type0..7 path. A preceding type8 must not fog it again.
-    gfx_device()->SetRenderState(D3DRS_FOGENABLE,type==8 || type==24);
-    gfx_device()->SetRenderState(D3DRS_ZWRITEENABLE,(vm->flags2&0x2000u)==0);
+    // 41d118/41d13a/41d176/41d198: submit old quads before changing fog/write.
+    auto* device=gfx_device();
+    DWORD previous_fog,previous_write;
+    device->GetRenderState(D3DRS_FOGENABLE,&previous_fog);
+    device->GetRenderState(D3DRS_ZWRITEENABLE,&previous_write);
+    const DWORD fog=type==8 || type==24,write=(vm->flags2&0x2000u)==0;
+    if(previous_fog!=fog || previous_write!=write)anm_flush_batch();
+    device->SetRenderState(D3DRS_FOGENABLE,fog);
+    device->SetRenderState(D3DRS_ZWRITEENABLE,write);
     if(type<=7) {
         // 41cee0 writes the instance position/explicit dimensions before 481210.
         if(type>=4) {
@@ -516,6 +521,8 @@ void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
         return;
     }
     if ((vm->flags2 & 3) != 3 || (vm->flags3 & 0x180) != 0) return;
+    anm_flush_batch(); // 480160/480f70 direct geometry follows the RHW batch.
+    device->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
     const bool billboard = type == 4 || type == 6;
     const StdQuad& definition = *quad.definition;
     const Vec3 position{definition.x + instance.x + vm->pos_x,
@@ -557,7 +564,6 @@ void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
         transformed = add(transformed, position);
         vertex.x = transformed.x; vertex.y = transformed.y; vertex.z = transformed.z;
     }
-    IDirect3DDevice9* device = gfx_device();
     // 41cee0: type 8/24 selects fog; opcode 305's bit disables depth writes.
     device->SetRenderState(D3DRS_FOGENABLE, type == 8 || type == 24);
     device->SetRenderState(D3DRS_ZWRITEENABLE, (vm->flags2 & 0x2000) == 0);
@@ -575,6 +581,7 @@ void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
 }
 
 void draw_overlay(BackgroundOverlay& overlay) {
+    anm_flush_batch(); // 41e350 -> 4548e0 before the overlay camera.
     IDirect3DDevice9* device = gfx_device();
     const D3DMATRIX view = identity();
     D3DMATRIX projection{};
@@ -590,6 +597,7 @@ void draw_overlay(BackgroundOverlay& overlay) {
     // 41d260 / 41e350 pass the script position unchanged. Only XYZ geometry
     // consumes this projection; 47bef0/481210 screen primitives bypass it.
     anm_draw_vm(overlay.vm);
+    anm_flush_batch(); // 41e460/41e507 before restoring the STD pass.
 }
 
 void create_depth(Background& bg) {
@@ -776,6 +784,7 @@ void stage_background_interrupt(int label) {
 static void render_background(Background& bg, int first_layer, int last_layer) {
     if (bg.retiring && static_cast<int>(bg.transition_time) < 1) return;
     if (bg.incoming && static_cast<int>(bg.transition_time) >= 60) return;
+    anm_flush_batch(); // STD pass entry changes camera, depth surface and fog.
     // 41c290/41c700 publish their object's camera even while its geometry is
     // hidden. B05/B09 inherit the last STD pass, including the outgoing STD.
     g_render_background = &bg;
@@ -818,6 +827,7 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     for (int layer = first_layer; layer < last_layer; ++layer) {
         for (BackgroundOverlay& overlay : bg.overlays)
             if (overlay.vm != nullptr && overlay.layer == layer) draw_overlay(overlay);
+        anm_flush_batch(); // 41cf13: each STD layer enters its 3D state after overlays.
         device->SetTransform(D3DTS_WORLD, &world);
         device->SetTransform(D3DTS_VIEW, &bg.view);
         device->SetTransform(D3DTS_PROJECTION, &bg.projection);
@@ -842,6 +852,7 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
                 for (BackgroundQuad& quad : object.quads) draw_quad(bg, quad, *instance);
         }
     }
+    anm_flush_batch();
     device->SetRenderState(D3DRS_FOGENABLE, previous_fog);
     device->SetRenderState(D3DRS_ZENABLE, previous_z);
     device->SetRenderState(D3DRS_ZWRITEENABLE, previous_zwrite);
@@ -901,7 +912,7 @@ ThreadStatus draw_fade(void*) {
     const Vertex vertices[] = {{x,y,0,1,color},{x+width,y,0,1,color},
                                {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
     IDirect3DDevice9* device = gfx_device();
-    anm_end_batch();
+    anm_flush_batch();
     AnmVm blend{};
     anm_apply_blend(&blend);
     device->SetTexture(0, nullptr);
@@ -957,6 +968,7 @@ void stage_background_begin_transition() {
 }
 
 void stage_background_render_anm(int layer) {
+    anm_flush_batch();
     // B0x05/layer0 and B0x09/layer2 use the STD camera left by the background.
     // 4876b0 switches to the screen camera at B0x0a.
     Background& bg = *g_render_background;
@@ -986,6 +998,7 @@ void stage_background_render_anm(int layer) {
     device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
     g_anm_background_camera=true;
     anm_draw_layer(layer);
+    anm_flush_batch(); // Keep the inherited viewport/depth/fog until submission.
     g_anm_background_camera=false;
     device->SetRenderState(D3DRS_ZENABLE, z);
     device->SetRenderState(D3DRS_ZWRITEENABLE, zwrite);

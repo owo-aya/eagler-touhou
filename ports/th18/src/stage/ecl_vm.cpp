@@ -100,7 +100,6 @@ static ThreadStatus bullets_logic_task(void*) {
 static ThreadStatus bullets_render_task(void*) {
     if(!stage_session_started() || (stage_session_flags()&4u))return THREAD_CONTINUE;
     gfx_select_camera(3);
-    anm_begin_batch();
     for(int bucket=0;bucket<6;++bucket)
         for(auto* entry=g_bullet_render_heads[bucket];entry;entry=entry->render_next) {
             auto& bullet=*entry;
@@ -124,7 +123,6 @@ static ThreadStatus bullets_render_task(void*) {
                 anm_draw_vm(bullet.vm);
             }
         }
-    anm_end_batch();
     return THREAD_CONTINUE;
 }
 static void bullet_fire(Enemy& self,int slot);

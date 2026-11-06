@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "platform/gfx.h"
+#include "presentation/anm.h"
 #include "platform/win32_app.h"
 #include "stage/stage.h"
 #include "stage/background.h"
@@ -170,11 +171,12 @@ bool gfx_begin() {
     if (g_reset_pending) return false;
     g_dev->SetRenderTarget(0, g_scene_surface);
     g_dev->BeginScene();
-    gfx_select_camera(2);
+    anm_begin_batch();
     return true;
 }
 
 void gfx_select_camera(int camera, bool clipped) {
+    anm_flush_batch(); // 4548e0, including reselection of the same camera.
     g_camera = camera;
     // Keep the 1280x960 virtual canvas; the viewport selects native raster pixels.
     const D3DVIEWPORT9 viewport{0, 0, DWORD(640 * g_render_scale), DWORD(480 * g_render_scale), 0, 1};
@@ -281,14 +283,17 @@ void gfx_get_camera_shake(int camera, float& x, float& y) {
 void gfx_set_clear_color(D3DCOLOR color) { g_clear_color = color; }
 
 void gfx_clear() {
+    anm_flush_batch();
     g_dev->SetRenderTarget(0, g_scene_surface);
     const D3DVIEWPORT9 viewport{0, 0, DWORD(640 * g_render_scale), DWORD(480 * g_render_scale), 0, 1};
     g_dev->SetViewport(&viewport);
     g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
     g_dev->Clear(0, nullptr, D3DCLEAR_TARGET, g_clear_color, 1.0f, 0);
+    gfx_select_camera(2); // 4553b0 B01 -> 455512, separately from the pre-A selection.
 }
 
 void gfx_end() {
+    anm_end_batch();
     g_dev->EndScene();
     g_dev->SetRenderTarget(0, g_backbuffer);
     const D3DVIEWPORT9 viewport{0, 0, g_present.BackBufferWidth, g_present.BackBufferHeight, 0, 1};
@@ -327,6 +332,7 @@ void gfx_copy_game_surface(IDirect3DSurface9* destination, const RECT& rectangle
 }
 
 IDirect3DTexture9* gfx_sample_scene() {
+    anm_flush_batch(); // 455610: commit the source before changing its RT.
     // 455610/455530 keep @R on the GPU. Copy into a second render target
     // so the distortion never reads back into a MANAGED texture each frame.
     struct Vertex {float x,y,z,rhw,u,v;};
