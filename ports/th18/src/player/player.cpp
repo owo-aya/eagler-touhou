@@ -851,19 +851,42 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
         AnmVm* spark = anm_vm_alloc(resource);
         anm_vm_bind_script(spark, resource, script);
         spark->flags3 |= 0x1000u;
-        spark->extra_x = a.motion.x+c*a.half_width;
-        spark->extra_y = a.motion.y+s*a.half_width;
+        // 4606a0/460706 -> 4615c0: multiply before the float store.
+        const float spark_angle=a.motion.angle,spark_length=a.half_width,spark_speed=64.0f;
+        float spark_position[2],spark_velocity[2];
+        __asm {
+            fld spark_angle
+            fsincos
+            fmul spark_length
+            lea eax,spark_position
+            fstp dword ptr [eax]
+            fmul spark_length
+            fstp dword ptr [eax+4]
+            fld spark_angle
+            fsincos
+            fmul spark_speed
+            lea eax,spark_velocity
+            fstp dword ptr [eax]
+            fmul spark_speed
+            fstp dword ptr [eax+4]
+        }
+        spark->extra_x = a.motion.x+spark_position[0];
+        spark->extra_y = a.motion.y+spark_position[1];
         spark->extra_z = 0;
         spark->rot_z = 0;
         anm_vm_update_self(spark);
         spark->rot_z = a.motion.angle;
         spark->flags2 |= 4u;
         auto* block = reinterpret_cast<uint8_t*>(spark)+0x90;
-        std::memset(block,0,0x58);
         auto* values = reinterpret_cast<float*>(block);
         auto* fields = reinterpret_cast<int32_t*>(block);
-        values[3]=c*64.0f; values[4]=s*64.0f;
-        fields[15]=-1; fields[19]=1; fields[20]=20; fields[21]=4;
+        // 429ad0 preserves the template's +c0/+c4/+c8 and timer flags.
+        values[0]=values[1]=values[2]=values[5]=0;
+        values[3]=spark_velocity[0]; values[4]=spark_velocity[1];
+        for(int i=6;i<12;++i)values[i]=0;
+        fields[20]=20; fields[21]=4;
+        if(!(fields[19]&1)){fields[18]=0;fields[19]|=1;}
+        fields[15]=-1; fields[16]=0; values[17]=0;
         anm_manage_vm(spark,nullptr);
         anm_queue_add(spark);
     }
@@ -1034,6 +1057,11 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                     // 45f6f0 / needle / missile callbacks return Attack+9c.
                     if(a.damage>=0)damage=a.damage;
                 }
+            } else if (b.kind == 2) {
+                // 460ab0: return the old Attack+9c contribution, then set it to 1.
+                AttackObject& a=player_attack_pool(p)[b.attack_id];
+                if(a.damage>=0)damage=a.damage;
+                a.damage=1;
             } else if (b.kind == 3) {
                 bomb_marisa_hit(pos); // Native returns -1: retain the hitbox's base damage.
             }
