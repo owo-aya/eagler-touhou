@@ -115,7 +115,22 @@ int transform_se(const Laser& l){return l.kind==Type::Line?l.line.transform_se:l
 void transform_sound(const Laser& l){const int se=transform_se(l);if(se>=0)sound_play_se(se);}
 void fire_extra(Laser& l,const Extra& x,const Extra& next);
 
+// 452c90 keeps both trig results in x87 until after the radius multiplication.
+// Shared by Line/Curve motion construction and the axis cancellation callbacks.
+void polar(float angle,float radius,float* destination) {
+    __asm {
+        mov eax,destination
+        fld angle
+        fsincos
+        fmul radius
+        fstp dword ptr [eax]
+        fmul radius
+        fstp dword ptr [eax+4]
+    }
+}
+
 void line_extras(Laser& l) {
+    const float timer_step=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
     bool completed;
     do {
         completed=false;
@@ -129,7 +144,7 @@ void line_extras(Laser& l) {
             case 1:l.effects|=1;break;
             case 4: {
                 const float angle=x.f[1]<=-990?l.angle:x.f[1]>=990?aim(l.x,l.y):x.f[1];
-                l.accel_x=std::cos(angle)*x.f[0];l.accel_y=std::sin(angle)*x.f[0];l.effects|=4;
+                polar(angle,x.f[0],&l.accel_x);l.effects|=4;
                 if(record!=0)transform_sound(l);break;
             }
             case 8:l.effects|=8;if(record!=0)transform_sound(l);break;
@@ -171,8 +186,9 @@ void line_extras(Laser& l) {
                 if(time>=x.i[0])end=true;
                 else {l.speed+=x.f[0]*stage::g_speed_scale;l.vx+=l.accel_x*stage::g_speed_scale;l.vy+=l.accel_y*stage::g_speed_scale;if(l.vx!=0||l.vy!=0)l.angle=std::atan2(l.vy,l.vx);time+=stage::g_speed_scale;}
             } else if(flag==0x10 && x.i[2]==0) {
-                if(time<x.i[0]) {const float v=l.speed*(1-time/x.i[0]);l.vx=std::cos(l.angle)*v;l.vy=std::sin(l.angle)*v;time+=stage::g_speed_scale;}
-                else {transform_sound(l);l.angle=wrap(l.angle+l.turn_angle);l.speed=l.turn_speed;l.vx=std::cos(l.angle)*l.speed;l.vy=std::sin(l.angle)*l.speed;time=0;end=++l.turn_count>=x.i[1];}
+                // 44a1f0: multiply/divide/subtract in that order; turns keep the raw angle.
+                if(time<x.i[0]) {const float v=l.speed-(time*l.speed)/float(x.i[0]);polar(l.angle,v,&l.vx);time+=timer_step;}
+                else {transform_sound(l);l.angle+=l.turn_angle;l.speed=l.turn_speed;polar(l.angle,l.speed,&l.vx);time=0;end=++l.turn_count>=x.i[1];if(!end)time+=timer_step;}
             } else if(flag==0x40) {
                 const float c=std::cos(l.angle),s=std::sin(l.angle),tx=l.x+c*l.length,ty=l.y+s*l.length;
                 const bool edges[]={ty<0 && (x.i[1]&1),ty>448 && (x.i[1]&2),tx<-192 && (x.i[1]&4),tx>192 && (x.i[1]&8)};
@@ -189,27 +205,13 @@ void line_extras(Laser& l) {
     }while(completed);
 }
 
-// 452c90 as used by the four axis cancellation callbacks, always radius 8.
-void cancel_offset(float angle,float* destination) {
-    const float radius=8.0f;
-    __asm {
-        mov eax,destination
-        fld angle
-        fsincos
-        fmul radius
-        fstp dword ptr [eax]
-        fmul radius
-        fstp dword ptr [eax+4]
-    }
-}
-
 int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect) {
     if(respect && l.immune!=0)return 0;
     const bool line=l.kind==Type::Line;
     if(line?l.length<16:rectangle?l.length<16:l.length<=16)return 0;
     std::vector<bool> hit;
     const float old_x=l.x,old_y=l.y;
-    float offset[2];cancel_offset(l.angle,offset);
+    float offset[2];polar(l.angle,8,offset);
     float px=old_x+offset[0],py=old_y+offset[1];
     const float step_x=offset[0]+offset[0],step_y=offset[1]+offset[1];
     float rect_x=0,rect_y=0,rect_step_x=0,rect_step_y=0;
@@ -222,7 +224,7 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         const float dx=old_x-x,dy=old_y-y;
         rect_x=cosine*dx-sine*dy;
         rect_y=sine*dx+cosine*dy;
-        cancel_offset(wrap(l.angle-angle),offset);
+        polar(wrap(l.angle-angle),8,offset);
         rect_x=offset[0]+rect_x;rect_y=offset[1]+rect_y;
         rect_step_x=offset[0]+offset[0];rect_step_y=offset[1]+offset[1];
     }
@@ -418,6 +420,7 @@ void fire_extra(Laser& l,const Extra& x,const Extra& next) {
     if(next.i[2]!=0)clear_one(l,0);
 }
 void curve_extras(Laser& l) {
+    const float timer_step=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
     bool completed;
     do {
         completed=false;
@@ -455,8 +458,9 @@ void curve_extras(Laser& l) {
             if(flag==0x100){t-=stage::g_speed_scale;if(t<1)end=true;}
             else if(flag==0x80000000u){if(int(t)<1)end=true;else t-=stage::g_speed_scale;}
             else if(flag==0x10 && x.i[2]==0) {
-                if(t<x.i[0]){const float speed=l.speed*(1-t/x.i[0]);l.vx=std::cos(l.angle)*speed;l.vy=std::sin(l.angle)*speed;t+=stage::g_speed_scale;}
-                else{transform_sound(l);l.angle=wrap(l.angle+l.turn_angle);l.speed=l.turn_speed;l.vx=std::cos(l.angle)*l.speed;l.vy=std::sin(l.angle)*l.speed;t=0;end=++l.turn_count>=x.i[1];}
+                // 451290 uses the same stop/turn arithmetic as Line's 44a1f0.
+                if(t<x.i[0]){const float speed=l.speed-(t*l.speed)/float(x.i[0]);polar(l.angle,speed,&l.vx);t+=timer_step;}
+                else{transform_sound(l);l.angle+=l.turn_angle;l.speed=l.turn_speed;polar(l.angle,l.speed,&l.vx);t=0;end=++l.turn_count>=x.i[1];if(!end)t+=timer_step;}
             }
             if(end){l.effects&=~flag;completed=true;}
         }
@@ -465,8 +469,6 @@ void curve_extras(Laser& l) {
 }
 void init_curve(Laser& l) {
     auto& a=l.curve;l.type=a.style;l.color=a.color;l.cursor=a.cursor;l.state=l.field14=2;
-    l.angle=a.angle;l.width=a.width;l.speed=a.speed;l.x=a.pos[0]+std::cos(a.angle)*a.offset;l.y=a.pos[1]+std::sin(a.angle)*a.offset;l.z=a.pos[2];
-    a.pos[0]=l.x;a.pos[1]=l.y;a.offset=0;l.vx=std::cos(l.angle)*l.speed;l.vy=std::sin(l.angle)*l.speed;
     l.body=new_vm(&l,a.style==1?0:3);
     anm_vm_set_script(l.body,static_cast<AnmResource*>(manager->bullet_anm),a.style==1?322:142+a.style);
     l.body->label=2;anm_vm_update_self(l.body);
@@ -474,6 +476,10 @@ void init_curve(Laser& l) {
     l.tip=new_vm(&l,0);anm_vm_bind_script(l.tip,static_cast<AnmResource*>(manager->bullet_anm),56+a.color);
     anm_vm_update_self(l.tip);l.tip->label=2;anm_vm_update_self(l.tip);
     l.tip->flags2=(l.tip->flags2&0x87fffe3fu)|0x4000020;l.tip->flags3=(l.tip->flags3&~0x200000u)|0x100000;
+    // 44ed70 computes motion after both VMs have run their initialization.
+    l.angle=a.angle;l.width=a.width;l.speed=a.speed;l.x=a.pos[0];l.y=a.pos[1];l.z=a.pos[2];
+    if(a.offset!=0){float offset[2];polar(a.angle,a.offset,offset);l.x+=offset[0];l.y+=offset[1];a.pos[0]=l.x;a.pos[1]=l.y;a.offset=0;}
+    polar(l.angle,l.speed,&l.vx);
     l.age=a.start_time;l.nodes.resize(a.node_count);
     for(auto& n:l.nodes){n.x=l.x;n.y=l.y;n.z=l.z;n.angle=l.angle;n.length=l.speed;}
     if(a.path_clone) {
@@ -482,7 +488,7 @@ void init_curve(Laser& l) {
         l.path.prev=nullptr;
         a.path_clone=nullptr;l.cursor=99;
     } else {
-        l.path.start=0;l.path.end=999999;l.path.type=0;l.path.direction[0]=std::cos(l.angle);l.path.direction[1]=std::sin(l.angle);
+        l.path.start=0;l.path.end=999999;l.path.type=0;polar(l.angle,1,l.path.direction);
         l.path.pos[0]=l.x;l.path.pos[1]=l.y;l.path.pos[2]=l.z;l.path.angle=wrap(l.angle);l.path.speed=l.speed;
     }
     curve_geometry(l);if(a.se>=0)sound_play_se_at(a.se,0);
@@ -595,7 +601,7 @@ void clear_one(Laser& l,int kind) {
     }
     // 44c469/44e858 use the same radius-8 polar result and repeated radius-16
     // steps as partial cancellation, before marking state 1 for later removal.
-    float offset[2];cancel_offset(l.angle,offset);
+    float offset[2];polar(l.angle,8,offset);
     float x=l.x+offset[0],y=l.y+offset[1];
     const float step_x=offset[0]+offset[0],step_y=offset[1]+offset[1];
     for(float step=8;step+8<l.length;step+=16) {
@@ -631,10 +637,7 @@ void create_laser(int32_t type,const void* args) {
     if(l->kind==Type::Line) {
         l->line=*static_cast<const LineArgs*>(args);auto& a=l->line;l->type=a.type;l->color=a.color;l->cursor=a.cursor;
         compare_laser_birth(l,&a);
-        l->angle=a.angle;l->speed=a.speed;l->length=a.start_length;l->width=a.width;
-        l->x=a.pos[0]+std::cos(l->angle)*a.offset;l->y=a.pos[1]+std::sin(l->angle)*a.offset;l->z=a.pos[2];
-        l->vx=std::cos(l->angle)*l->speed;l->vy=std::sin(l->angle)*l->speed;
-        l->traveled=a.start_length>a.max_length?0.01f:0;l->state=2;
+        l->state=2;
         // 4490d0: callback survives raw initialization; label 2 then ticks self.
         l->body=new_vm(l,2);
         anm_vm_set_script(l->body,static_cast<AnmResource*>(manager->bullet_anm),kBulletTypes[l->type].script);
@@ -651,6 +654,12 @@ void create_laser(int32_t type,const void* args) {
         if(l->type<0x12||l->type==0x26)l->tip->flags2=(l->tip->flags2&0xfffffe3fu)|0x20;
         l->tip->flags3=(l->tip->flags3&~0x200000u)|0x100000;
         if(a.se>=0)sound_play_se_at(a.se,0);
+        // 4493e0..44948f compute motion after ANM and sound initialization.
+        l->angle=a.angle;l->speed=a.speed;l->length=a.start_length;l->width=a.width;
+        l->x=a.pos[0];l->y=a.pos[1];l->z=a.pos[2];
+        if(a.offset!=0){float offset[2];polar(l->angle,a.offset,offset);l->x+=offset[0];l->y+=offset[1];}
+        l->traveled=a.start_length>a.max_length?0.01f:0;
+        polar(l->angle,l->speed,&l->vx);
     } else if(l->kind==Type::Infinite) {
         l->infinite=*static_cast<const InfiniteArgs*>(args);auto& a=l->infinite;
         l->type=a.type;l->color=a.color;l->cursor=a.cursor;l->angle=a.angle;l->length=a.start_length;l->width=2;l->speed=a.growth;l->state=3;l->field14=1;l->label=a.label;
