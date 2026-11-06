@@ -1413,7 +1413,7 @@ ThreadStatus title_menu_render_step(void* ctx)
 static AppWorker g_front_worker;
 static volatile bool g_front_ready;
 static unsigned __stdcall front_worker(void*) {
-    anm_get(5, "fronttr.anm");
+    anm_get(5, "front.anm"); // 43a870 passes the string at 4b65b4.
     g_front_ready = true;
     return 0;
 }
