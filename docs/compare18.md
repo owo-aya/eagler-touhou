@@ -4,7 +4,9 @@
 
 更新于 **2026-11-07**。工具用于原版同输入运行和首差定位。历史ReimuL在f4eecc8上的G01/G02保留，须随最终源码重新运行；首差、调用链和修复入口统一见[总交接](2026-10-29-未解决机制补充与修复交接.md)。
 
-主运行产物为游戏`f350400`、工具`a5448d8`，严格字段33项，主构建均通过。此前d0fe6d2加速N到六面尾部94934无首差；e552c05用用户原live输入严格加速通过12999、退出0，小槌入场钟149/149后到150/150。之后e1c542c补练习确认终段，6a1cfd1补原始键盘链，f350400修卡牌初载/重开/退出及子机重建；Practice同输入已过旧122/244/246至314，早苗实际右移/射击一致，其余三段继续。新生命周期修后再跑`build/native/compare18-live-stage-entry.input`（用户至四面，含四次Continue和卡14携带），随后Reimu E/H/L→Sakuya四份且L优先。原始数字/暗码键不在现有compare动作位中。
+主运行产物为游戏`f3a2b2b`、工具`051c431`，33基础字段及当前启用对象比较，主构建均通过。四段同pair的Practice早苗→Normal早苗→Practice魔理沙→Practice咲夜已严格0～1815通过，实际移动/自机弹一致，q退出0；输入为`build/native/compare18-practice-selection.input`。051c431上的旧live动作已严格到四面入场42799，含三次跨关、两次Continue与实际卡10携带，38716激光速度末位差由7fee27d修复并实跑关闭；最终f3正复跑后段。此前d0fe6d2的N到94934无首差。接续Reimu E/H/L→Sakuya四份且L优先；原始数字/暗码键不在compare动作位中。
+
+051c431把标题worker加入原加载服务，覆盖旧501的Debugger冻结所有原线程、候只等主线程的不对称；保留真实ready/180门槛，首次MenuReady前不开启，不推进输入/ANM/fade、不新增phase/字段。`compare18-live-stage-entry.input`只保存原操作与种子；比较档写入的解锁进度影响商店抽选，旧用户live携带14、本轮实际10，不能把同操作复跑说成初始进度和卡组也已冻结。
 
 a5448d8把省等待加速限制在两边MenuReady/seed握手之后：原仍在创建设备时准备IMMEDIATE，对齐前保留472DD0的1/60逻辑期限；候compare_unpaced仅握手后省QPC等待。输入和资源泵不变。该项恢复启动边界，尚不宣称原score/WAV共享LZSS窗口及候startup AV已动态关闭。
 
