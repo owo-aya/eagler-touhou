@@ -37,12 +37,15 @@ struct CardManager {
     int32_t slot_objects[256];   // +0x58 FUN_00408d00 遍历的 256 个槽
     uint8_t unk_458[0xc58 - 0x458]; // +0x458..+0xc57 未整理区
     float lily_multiplier;       // +0xc58 Lily 卡的道具价值倍率（FUN_0040fe70 读取）
-    uint8_t unk_c5c[0xc84 - 0xc5c]; // +0xc5c..+0xc83
+    uint8_t unk_c5c[4];
+    volatile int32_t resources_ready; // +0xc60 4082b0 publishes after all three ANMs.
+    uint8_t unk_c64[0xc84 - 0xc64];
     int32_t owned[kCardIdCount]; // +0xc84 每卡 4 字节，工厂加入时置 1
     int32_t unk_d6c;             // +0xd6c
 };
 
 CardManager* card_manager_create(); // FUN_004082b0 @ 0x4082b0
+void card_manager_shutdown();
 
 // 创建并加入一张卡；返回加入后 count，失败返回 -1。
 // 内部按 id 分配对应派生类对象、写 info 指针、按 flags 调用虚表槽 0/1，

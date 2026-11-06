@@ -89,6 +89,7 @@ static float g_bullet_spawn_clearance_squared;
 static std::list<AnmVm*> g_cancel_effects;
 static AnmResource* g_bullet_anm;
 static AnmResource* g_effect_anm;
+static volatile int g_effect_resources_ready; // EffectManager +203c.
 static void bullets_update();
 static Thread* g_bullet_logic;
 static Thread* g_bullet_render;
@@ -614,8 +615,10 @@ void create_enemy_bullet_manager() {
     initialize_enemy_bullet_pool();g_enemy_bullet_count=0;
     g_bullet_spawn_clearance_squared=0;
     g_bullet_anm=anm_get(7,"bullet.anm");
-    g_bullet_logic=thread_create(bullets_logic_task);thread_set_priority(g_bullet_logic,0x1d);thread_enqueue_logic(g_bullet_logic);
-    g_bullet_render=thread_create(bullets_render_task);thread_set_priority(g_bullet_render,0x26);thread_enqueue_render(g_bullet_render);
+    g_bullet_logic=thread_create(bullets_logic_task);g_bullet_logic->flags&=~2u;
+    thread_set_priority(g_bullet_logic,0x1d);thread_enqueue_logic(g_bullet_logic);
+    g_bullet_render=thread_create(bullets_render_task);g_bullet_render->flags&=~2u;
+    thread_set_priority(g_bullet_render,0x26);thread_enqueue_render(g_bullet_render);
 }
 void destroy_enemy_bullet_manager() {
     if(g_bullet_logic==nullptr)return; // 4434c6: no manager before the first load.
@@ -643,6 +646,16 @@ static void recycle_enemy_bullet(std::list<EnemyBullet*>::iterator current) {
 //   分配 0x1098 的 EclResourceInf 并按名字加载 ECL → manager+0x188；
 //   A 队线程 0x0042df50 优先级 0x1b；B 队空任务优先级 0x17；
 //   +0x98 = -1；+0xa4 = 0；+0xa8 |= 1；+0x8c = 99999；+0x164 = 0。
+void effect_manager_load() {
+    g_bullet_anm = anm_get(7, "bullet.anm");
+    g_effect_anm = anm_get(8, "effect.anm");
+    g_effect_resources_ready = 1;
+}
+
+void effect_manager_wait() {
+    while (g_effect_resources_ready == 0) Sleep(1);
+}
+
 EnemyManager* create_enemy_manager(const char* ecl_name) {
     auto* manager = new EnemyManager{};
     g_enemy_manager = manager;
@@ -659,14 +672,21 @@ EnemyManager* create_enemy_manager(const char* ecl_name) {
     pickups_create();
 
     manager->task_logic = thread_create(enemy_manager_update);
+    manager->task_logic->flags &= ~2u;
     thread_set_priority(manager->task_logic, 0x1b);
     thread_set_ctx(manager->task_logic, manager);
     thread_enqueue_logic(manager->task_logic);
 
     manager->task_render = thread_create(enemy_manager_render_noop);
+    manager->task_render->flags &= ~2u;
     thread_set_priority(manager->task_render, 0x17);
     thread_enqueue_render(manager->task_render);
     return manager;
+}
+
+void bullet_manager_start() {
+    g_bullet_logic->flags |= 2;
+    g_bullet_render->flags |= 2;
 }
 
 // 0x0042d210：销毁敌机管理器（停任务线程、释放全部敌机与 ECL 资源）。
@@ -1067,9 +1087,12 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         // their ANM script does not select a draw layer (304).
         vm->flags3=(vm->flags3&~0x200000u)|0x100000u;
         if(b.extras[b.cursor].type==2) {
-            const int label=b.extras[b.cursor++].i[0];
-            b.appearing=true;b.x-=b.vx*4;b.y-=b.vy*4;
-            if(label!=1)anm_set_label(vm,7+label);
+            const int selector=static_cast<int16_t>(b.extras[b.cursor].i[0]);
+            // 425a11 -> 412f20 sets only this embedded VM's pending label.
+            if(selector!=1)vm->label=7+selector;
+            b.appearing=true;
+            b.x-=b.vx*4;b.y-=b.vy*4;b.z-=b.vz*4;
+            ++b.cursor;
         } else vm->label=2; // 425ab9 writes VM+494; the second ANM tick consumes label 2.
         // 424fe0 runs 425c60 and the second tick before publishing draw position.
         bullet_extra_start(b);anm_vm_update_self(vm);vm->extra_x=b.x;vm->extra_y=b.y;
@@ -2946,11 +2969,13 @@ LaserManager* create_laser_manager() {
     g_ingame_menu=ingame_menu_create();
 
     mgr->task_logic = thread_create(laser_update_task);
+    mgr->task_logic->flags &= ~2u;
     thread_set_priority(mgr->task_logic, 0x0c);
     thread_set_ctx(mgr->task_logic, mgr);
     thread_enqueue_logic(mgr->task_logic);
 
     mgr->task_render = thread_create(laser_render_task);
+    mgr->task_render->flags &= ~2u;
     thread_set_priority(mgr->task_render, 0x51);
     thread_set_ctx(mgr->task_render, mgr);
     thread_enqueue_render(mgr->task_render);

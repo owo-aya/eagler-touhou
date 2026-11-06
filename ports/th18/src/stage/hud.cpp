@@ -47,12 +47,15 @@ AnmVm* g_boss_name; // Stage+0xc8, advanced by the first ANM queue.
 AnmVm* g_boss_marker; // Stage+0x8c, front100 in the first ANM queue.
 
 AnmVm* create(AnmResource* resource, int script, bool second_queue) {
+    anm_lock();
     AnmVm* vm = anm_vm_alloc(resource);
-    vm->node_flags = second_queue ? 4u : 0u;
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000u;
     anm_vm_update(vm);
+    vm->node_flags = second_queue ? 4u : 0u;
     anm_queue_add(vm);
+    if(second_queue)vm->flags3&=~0x30000u;
+    anm_unlock();
     return vm;
 }
 
@@ -66,6 +69,7 @@ void clear_card_icons() {
 }
 
 void set_gauge(AnmVm** cells, int value, int fragments, int maximum) {
+    if (cells[0] == nullptr) return; // 441f10/4420e0 accept stock writes before A10 creates the cells.
     // 0x441f10 / 0x4420e0：写 label（494），七格中的已取得/碎片/空格/超过上限四种中断。
     for (int i = 0; i < 7; ++i) {
         cells[i]->extra_x = static_cast<float>(7 - maximum) * 28.0f;
@@ -348,49 +352,66 @@ void hud_show_extend() {
     // 释放旧通知，再新建并推进初帧（478580），与原版替代语义一致。
     anm_vm_free(g_extend);
     AnmResource* front=anm_get(5,"front.anm");
+    anm_lock();
     g_extend=anm_vm_alloc(front);anm_vm_bind_script(g_extend,front,53);
     g_extend->flags3|=0x1000u;
     g_extend->rot_z=0;
     g_extend->extra_x=0;g_extend->extra_y=0;g_extend->extra_z=0;
     anm_vm_update(g_extend);
     g_extend->node_flags=0;
-    anm_queue_add(g_extend);anm_manage_vm(g_extend,&g_extend);
+    anm_queue_add(g_extend);
+    anm_manage_vm(g_extend,&g_extend);
+    anm_unlock();
 }
 
 void hud_create(int difficulty, int player) {
+    // 43a8b0 enables the GUI tasks before constructing its first VM.
+    g_stage->task_logic->flags |= 2;
+    g_stage->task_bg->flags |= 2;
+    g_stage->task_hud->flags |= 2;
     g_boss_spell_count=0;
     // 0x43a8b0：front框、七命/七Bomb、难度及人物标识均由原ANM脚本生成。
     AnmResource* front = anm_get(5, "front.anm");
-    g_frame = create(front, 0, false);
-    g_rank = create(front, 75 + difficulty, false);
-    g_character = create(front, 101 + player, false);
-    for (int i = 0; i < 7; ++i) {
-        g_lives[i] = create(front, 32 + i, true);
-        g_bombs[i] = create(front, 40 + i, true);
-        g_lives[i]->flags3&=~0x30000u;g_bombs[i]->flags3&=~0x30000u;
-        anm_manage_vm(g_lives[i],&g_lives[i]);anm_manage_vm(g_bombs[i],&g_bombs[i]);
+    if (g_frame == nullptr) g_frame = create(front, 0, false);
+    if (g_lives[0] == nullptr) {
+        for (int i = 0; i < 7; ++i) {
+            g_lives[i] = create(front, 32 + i, true);
+            anm_manage_vm(g_lives[i], &g_lives[i]);
+        }
+        for (int i = 0; i < 7; ++i) {
+            g_bombs[i] = create(front, 40 + i, true);
+            anm_manage_vm(g_bombs[i], &g_bombs[i]);
+        }
+        AnmResource* ascii = *reinterpret_cast<AnmResource**>(reinterpret_cast<uint8_t*>(text_manager()) + 0x19260);
+        for (int i = 0; i < 2; ++i) {
+            g_timer_positions[i] = create(ascii, 2 + i, false);
+            g_timer_positions[i]->flags2 &= ~2u;
+            g_timer_positions[i]->flags3 &= ~0x300000u;
+        }
     }
     hud_refresh_lives();hud_refresh_bombs();
-    AnmResource* ascii = *reinterpret_cast<AnmResource**>(reinterpret_cast<uint8_t*>(text_manager()) + 0x19260);
-    for (int i = 0; i < 2; ++i) {
-        g_timer_positions[i] = create(ascii, 2 + i, false);
-        g_timer_positions[i]->flags2 &= ~2u;
-        g_timer_positions[i]->flags3 &= ~0x300000u;
-    }
     // 43ad77: follows the countdown VMs, before the boss marker.
     if (app_context()->demo_playback) {
+        if (g_demo) anm_manage_vm(g_demo, nullptr);
         g_demo = create(front, 0x6e, false);
         anm_manage_vm(g_demo, &g_demo);
     }
     // 43ae2d: created once with the retained GUI; normal stage transfers
     // preserve this VM and its flash script. hud_destroy releases it on exit.
-    g_boss_marker=create(front,100,false);
-    anm_manage_vm(g_boss_marker,&g_boss_marker);
+    if (g_boss_marker == nullptr) {
+        g_boss_marker=create(front,100,false);
+        anm_manage_vm(g_boss_marker,&g_boss_marker);
+    }
+    if (g_rank) anm_manage_vm(g_rank, nullptr);
+    if (g_character) anm_manage_vm(g_character, nullptr);
+    g_rank = create(front, 75 + difficulty, false);
+    g_character = create(front, 101 + player, false);
     // Card VMs are replaced by stage_session_start (443e60/4443c0 -> 407f10),
     // after the background transition rather than during resource loading.
 }
 
 void hud_start_cards() {
+    static_cast<Thread*>(card_manager()->thread_a)->flags |= 2; // 407f10 enables A16.
     // 407f10 creates a fresh script0, retaining manager +40 and its clock.
     // This stage-entry action is not repeated after Blank clears the HUD.
     hud_clear_cards();
@@ -593,11 +614,14 @@ void hud_destroy() {
     anm_vm_free(g_frame);
     g_frame = nullptr;
     anm_vm_free(g_rank);
+    g_rank = nullptr;
     anm_vm_free(g_character);
-    for (AnmVm* vm : g_timer_positions) anm_vm_free(vm);
+    g_character = nullptr;
+    for (AnmVm*& vm : g_timer_positions) { anm_vm_free(vm); vm = nullptr; }
     for (int i = 0; i < 7; ++i) {
         anm_vm_free(g_lives[i]);
         anm_vm_free(g_bombs[i]);
+        g_lives[i] = g_bombs[i] = nullptr;
     }
     // 4432c0's normal stage transfer retains the card manager and card VMs.
     // end_run clears them on exit; hud_start_cards replaces them after the

@@ -741,8 +741,10 @@ void spawn_extra_border_enemies(int effect) {
 
 Manager* create_manager() {
     auto* m=new Manager{};manager=m;m->field79c=0x10000;m->tail=reinterpret_cast<Object*>(&m->root_vtable);m->bullet_anm=anm_get(7,"bullet.anm");
-    m->task_logic=thread_create(update_task);thread_set_priority(m->task_logic,0x1c);thread_set_ctx(m->task_logic,m);thread_enqueue_logic(m->task_logic);
-    m->task_render=thread_create(render_task);thread_set_priority(m->task_render,0x24);thread_set_ctx(m->task_render,m);thread_enqueue_render(m->task_render);return m;
+    m->task_logic=thread_create(update_task);m->task_logic->flags&=~2u;
+    thread_set_priority(m->task_logic,0x1c);thread_set_ctx(m->task_logic,m);thread_enqueue_logic(m->task_logic);
+    m->task_render=thread_create(render_task);m->task_render->flags&=~2u;
+    thread_set_priority(m->task_render,0x24);thread_set_ctx(m->task_render,m);thread_enqueue_render(m->task_render);return m;
 }
 void destroy_manager(Manager* m) {
     thread_remove(m->task_logic);thread_remove(m->task_render);

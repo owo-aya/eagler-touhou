@@ -19,6 +19,10 @@
 // 全局：DAT_004cf2d0 = EnemyManager*，DAT_004cccdc = GameState 本体（+0x24 难度 0..3）。
 namespace stage {
 
+void effect_manager_load(); // 42ac70: bullet/effect resources, then +203c=1.
+void effect_manager_wait(); // 443180 waits for that readiness before completing load.
+void bullet_manager_start(); // 443e60/4443c0 enable A1d/B26 after main/HUD creation.
+
 void laser_cancel_animation(float x,float y,float z,int type,int color,bool rectangle);
 
 struct Enemy;

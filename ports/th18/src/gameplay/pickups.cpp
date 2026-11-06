@@ -38,6 +38,7 @@ AnmResource* bullets;
 AnmResource* cards;
 Thread* logic;
 Thread* drawing;
+Thread* drawing_early;
 std::list<AnmVm*> flashes;
 
 constexpr int item_scripts[20][2]={
@@ -358,13 +359,25 @@ void pickups_create() {
     bullets=anm_get(7,"bullet.anm");cards=anm_get(31,"abcard.anm");ascii=anm_get(2,"ascii.anm");
     anm_vm_reset(&popup_font);popup_font.anm_index=popup_font.anm_table_index=2;
     anm_set_sprite(&popup_font,ascii,289);popup_font.flags3=(popup_font.flags3&~0x1100000u)|0xe00000u;
-    logic=thread_create(update);thread_set_priority(logic,0x1e);thread_enqueue_logic(logic);
-    drawing=thread_create(draw);thread_set_priority(drawing,0x21);thread_enqueue_render(drawing);
-    popup_logic=thread_create(update_popups);thread_set_priority(popup_logic,0x15);thread_enqueue_logic(popup_logic);
-    popup_drawing=thread_create(draw_popups);thread_set_priority(popup_drawing,0x30);thread_enqueue_render(popup_drawing);
+    logic=thread_create(update);logic->flags&=~2u;thread_set_priority(logic,0x1e);thread_enqueue_logic(logic);
+    drawing=thread_create(draw);drawing->flags&=~2u;thread_set_priority(drawing,0x21);thread_enqueue_render(drawing);
+    // 446f20 calls 446d60 with param1=0, so its item-loop body does not run.
+    drawing_early=thread_create([](void*) {return THREAD_CONTINUE;});drawing_early->flags&=~2u;
+    thread_set_priority(drawing_early,0x13);thread_enqueue_render(drawing_early);
+    popup_logic=thread_create(update_popups);popup_logic->flags&=~2u;
+    thread_set_priority(popup_logic,0x15);thread_enqueue_logic(popup_logic);
+    popup_drawing=thread_create(draw_popups);popup_drawing->flags&=~2u;
+    thread_set_priority(popup_drawing,0x30);thread_enqueue_render(popup_drawing);
+}
+void pickups_start() {
+    logic->flags|=2;drawing->flags|=2;drawing_early->flags|=2;
+}
+void pickup_popups_start() {
+    popup_logic->flags|=2;popup_drawing->flags|=2;
 }
 void pickups_destroy() {
-    thread_remove(logic);thread_remove(drawing);thread_remove(popup_logic);thread_remove(popup_drawing);
+    thread_remove(logic);thread_remove(drawing);thread_remove(drawing_early);
+    thread_remove(popup_logic);thread_remove(popup_drawing);
     popups={};popup_cursor=0;
     for(auto& p:items){anm_vm_free(p.card);p.card=nullptr;p.state=0;}
     for(auto* vm:flashes)anm_vm_free(vm);

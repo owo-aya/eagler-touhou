@@ -256,6 +256,10 @@ struct AnmManager {
 
 // 管理器句柄（原版全局对象里含 AnmManager 的那块）。
 AnmManager* anm_manager();
+void anm_lock();
+void anm_unlock();
+void anm_pump_resources();
+void anm_shutdown();
 
 // sub_486880: 取（必要时加载）ANM 资源；贴图上传在另一线程，函数内忙等直到完成。
 AnmResource* anm_get(int index, const char* name);
@@ -348,6 +352,7 @@ inline AnmVm* anm_vm_at(AnmResource* res, int index)
 AnmVm* anm_vm_alloc(AnmResource* res);
 // 释放 anm_vm_alloc 分配的 VM（先摘绘制队列）。
 void anm_vm_free(AnmVm* vm);
+void anm_vm_delete(AnmVm* vm); // 488d50 marks the tree; A0b/A22 reclaim it.
 // 已入队的原托管VM交给A22/A0b；空slot为管理器持有的独立根。
 void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot);
 // 477d60：嵌入VM从原始指令流执行，重置两组时钟、清flags2 bit0后首次推进，

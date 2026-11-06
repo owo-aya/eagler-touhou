@@ -54,6 +54,7 @@ IDirectSound8* g_ds = nullptr;
 IDirectSoundBuffer* g_primary = nullptr;
 BgmPlayer g_bgm = {};
 CRITICAL_SECTION g_bgm_lock;
+CRITICAL_SECTION g_request_lock;
 LARGE_INTEGER g_clock_frequency;
 
 // 原版 0x4b47a0 资源表和 0x4c9b80 编号表；编号表按逻辑 ID 重排。
@@ -516,8 +517,9 @@ struct BgmRequest {int kind,param,phase,track;};
 BgmRequest g_bgm_requests[32];
 int g_bgm_request_count;
 void request_bgm(int kind,int param=0,int track=0) {
-    if(g_bgm_request_count==31)return; // 477a84: original bounded request buffer.
-    g_bgm_requests[g_bgm_request_count++]={kind,param,0,track};
+    EnterCriticalSection(&g_request_lock);
+    if(g_bgm_request_count!=31) g_bgm_requests[g_bgm_request_count++]={kind,param,0,track};
+    LeaveCriticalSection(&g_request_lock);
 }
 void pop_bgm_request() {
     --g_bgm_request_count;
@@ -565,7 +567,7 @@ void resume_bgm_now() {
 }
 
 // Each call matches one 476d20 request-consumer invocation, including rescans.
-void process_bgm_requests() {
+void process_bgm_requests_unlocked() {
     while(g_bgm_request_count!=0) {
         BgmRequest& q=g_bgm_requests[0];
         switch(q.kind) {
@@ -642,6 +644,11 @@ void process_bgm_requests() {
     }
 }
 
+void process_bgm_requests() {
+    EnterCriticalSection(&g_request_lock);
+    process_bgm_requests_unlocked();
+    LeaveCriticalSection(&g_request_lock);
+}
 void request_registered_play(int slot) {
     if((storage_config().data[0x50]&0x10)!=0)request_bgm(4);
     request_bgm(2,slot);
@@ -676,6 +683,7 @@ void consume_se_requests() {
 
 // sub_476410: CSound::Init。
 void sound_init() {
+    InitializeCriticalSection(&g_request_lock);
     if (FAILED(DirectSoundCreate8(nullptr, &g_ds, nullptr))) {
         return;
     }
@@ -689,7 +697,6 @@ void sound_init() {
     g_primary->SetFormat(&format);
 
     g_se_request_count = 0;
-    load_se();
 
     InitializeCriticalSection(&g_bgm_lock);
     QueryPerformanceFrequency(&g_clock_frequency);
@@ -698,6 +705,10 @@ void sound_init() {
     std::memset(g_bgm.registered_track,0,sizeof(g_bgm.registered_track));
     g_bgm_request_count=0;
     g_bgm.volume = storage_config().data[0x4a]; // 453db0 initializes the field without a kind8 request.
+}
+
+void sound_load() {
+    load_se();
     load_tracks();
     // 453db0 creates the stream owner at startup when preloading is off.
     if((storage_config().data[0x50]&0x10)==0)create_bgm_owner(0,false,0);
@@ -707,6 +718,7 @@ void sound_init() {
 void sound_shutdown() {
     request_bgm(4);bgm_flush();
     DeleteCriticalSection(&g_bgm_lock);
+    DeleteCriticalSection(&g_request_lock);
     for (uint8_t*& pcm : g_bgm.preloaded) {
         std::free(pcm);
         pcm = nullptr;
@@ -815,6 +827,16 @@ void bgm_flush() {
     // 443153 / 458afe: explicitly drain the original consumer, not logic frames.
     while(g_ds!=nullptr && g_bgm_request_count!=0){process_bgm_requests();consume_se_requests();}
 }
+void bgm_wait_requests() {
+    for (;;) {
+        EnterCriticalSection(&g_request_lock);
+        const bool empty = g_bgm_request_count == 0;
+        LeaveCriticalSection(&g_request_lock);
+        if (empty) break;
+        Sleep(16);
+    }
+}
+
 void bgm_clear_stream_name() {g_bgm.current_track=0;} // 56d104[0]=0; 476890 resolves empty to FMT0.
 
 void bgm_preview(const char* name) {

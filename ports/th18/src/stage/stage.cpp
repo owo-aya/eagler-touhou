@@ -6,12 +6,15 @@
 #include <windows.h>
 
 #include "core/app.h"
+#include "dev/compare.h"
+#include "presentation/title.h"
 #include "storage/storage.h"
 #include "presentation/msg.h"
 #include "presentation/sound.h"
 #include "gameplay/score_data.h"
 #include "gameplay/shop.h"
 #include "gameplay/spell.h"
+#include "gameplay/pickups.h"
 #include "replay/replay.h"
 #include "core/input.h"
 #include "core/rng.h"
@@ -36,16 +39,13 @@
 #include "storage/storage.h"
 
 static void draw_clear_bonus();
-static bool g_stage_loaded, g_stage_started;
+static volatile bool g_stage_loaded;
+static bool g_stage_started;
 
 namespace stage {
 static Shop* active_shop;
 static Thread* shop_task;
 bool shop_active() {return active_shop!=nullptr;}
-static Thread* background_logic_task;
-static Thread* background_upper_task;
-static ThreadStatus background_logic(void*) {if(g_stage_loaded)stage_background_update();return THREAD_CONTINUE;}
-static ThreadStatus background_upper_render(void*) {if(g_stage_loaded)stage_background_render_upper();return THREAD_CONTINUE;}
 
 Stage* g_stage = nullptr;
 uint32_t g_hud_high_score;
@@ -130,8 +130,8 @@ void load_ecl_includes(void* ecl_resource, void* include_block) {
     auto* anim_list = reinterpret_cast<const ecl::AnimList*>(block);
     const char* name = reinterpret_cast<const char*>(block) + 8;
     for (uint32_t i = 0; i < anim_list->count; ++i) {
-        res->animations[res->animation_count] = anm_get(120 + res->animation_count, name);
-        ++res->animation_count;
+        res->animations[i] = anm_get(10 + i, name);
+        if (res->animation_count < i + 1) res->animation_count = i + 1;
         name += std::strlen(name) + 1;
     }
 
@@ -168,7 +168,7 @@ void* ecl_resource_create(const char* name) {
 void ecl_resource_destroy(void* ecl_resource) {
     if (ecl_resource == nullptr) return;
     auto* res = static_cast<ecl::EclResource*>(ecl_resource);
-    for(uint32_t i=0;i<res->animation_count;++i)anm_release_resource(120+i);
+    for(uint32_t i=0;i<8;++i)anm_release_resource(10+i);
     for (int32_t i = 0; i < res->file_index; ++i) free(res->files[i]);
     delete[] res->files;
     delete[] res->subs;
@@ -206,25 +206,23 @@ Stage* stage_create() {
     auto* stage = new Stage{};
     stage->flags0 = 2;
     g_stage = stage;
+    title_wait_foreground(); // 43b800 waits for 43a870 before using slot 5.
     stage_load_data(*stage);
     msg_load(stage->msg_data,static_cast<AnmResource*>(stage->logo_anm));
 
     stage->task_logic = thread_create(stage_logic);
+    stage->task_logic->flags &= ~2u;
     thread_set_priority(stage->task_logic, 0x21);
     thread_set_ctx(stage->task_logic, stage);
     thread_enqueue_logic(stage->task_logic);
 
     stage->task_bg = thread_create(stage_bg_task);
-    thread_set_priority(stage->task_bg, 3);
+    stage->task_bg->flags &= ~2u;
+    thread_set_priority(stage->task_bg, 0x35);
     thread_enqueue_render(stage->task_bg);
-    background_upper_task=thread_create(background_upper_render);
-    thread_set_priority(background_upper_task,6);
-    thread_enqueue_render(background_upper_task);
-    background_logic_task=thread_create(background_logic);
-    thread_set_priority(background_logic_task,0x12);
-    thread_enqueue_logic(background_logic_task);
 
     stage->task_hud = thread_create(stage_hud_render);
+    stage->task_hud->flags &= ~2u;
     thread_set_priority(stage->task_hud, 0x31);
     thread_set_ctx(stage->task_hud, stage);
     thread_enqueue_render(stage->task_hud);
@@ -235,8 +233,6 @@ Stage* stage_create() {
 void stage_destroy(Stage* stage) {
     thread_remove(stage->task_logic);
     thread_remove(stage->task_bg);
-    thread_remove(background_upper_task);
-    thread_remove(background_logic_task);
     thread_remove(stage->task_hud);
     if (stage->clear_vm) anm_vm_free(stage->clear_vm);
     if (stage->clear_secondary_vm) anm_vm_free(stage->clear_secondary_vm);
@@ -306,7 +302,6 @@ ThreadStatus stage_hud_render(void* ctx) {
 
 // 0x0043d700：B 队 0x35 的空任务，恒返回 1。
 ThreadStatus stage_bg_task(void* ctx) {
-    if(g_stage_loaded)stage_background_render();
     return THREAD_CONTINUE;
 }
 
@@ -325,7 +320,7 @@ struct StageSession {
     uint8_t pad014[0x24 - 0x14];
     int32_t wave;            // +0x024 ECL524
     uint8_t pad028[0xb0 - 0x28];
-    uint32_t flags;          // +0xb0 位标志（4/8/0x10/0x4000/0x10000 等）
+    volatile uint32_t flags; // +0xb0 位标志（4/8/0x10/0x4000/0x10000 等）
     int32_t ending_frame;    // +0xb4 结束序列帧计数
     int32_t ending_wait;     // +0xb8 结束等待帧数（创建时 0x3c）
     uint8_t pad0bc[0xd0 - 0xbc];
@@ -402,7 +397,7 @@ void stage_screen_shake(int duration, int from, int to) {
     g_screen_shakes = shake;
     thread_set_ctx(shake->task, shake);
     thread_set_priority(shake->task, 0x14);
-    thread_set_paused(shake->task, true);
+    thread_set_enabled(shake->task, true);
     thread_enqueue_logic(shake->task);
 }
 
@@ -449,7 +444,7 @@ void stage_bomb_shake(int amplitude, int rise, int hold, int fall) {
     g_bomb_shakes = shake;
     thread_set_ctx(shake->task, shake);
     thread_set_priority(shake->task, 0x14);
-    thread_set_paused(shake->task, true);
+    thread_set_enabled(shake->task, true);
     thread_enqueue_logic(shake->task);
 }
 
@@ -769,15 +764,12 @@ static ThreadStatus session_dispatch(void*) {
         if((st.flags&0x100)!=0 && st.wave_current<120 && (s->flags&0x10)==0)
             return THREAD_CONTINUE;
         if(s->event_timer==0) {
+            stage_background_create_depth();
             // 443e8e/443e9b: release both waiting scripts; their alpha still draws.
             if(st.clear_vm)anm_set_label(st.clear_vm,1);
             if(st.clear_secondary_vm)anm_set_label(st.clear_secondary_vm,1);
             st.flags&=~0x100u;
             st.wave_prev=-1;st.wave_current=0;st.wave_frac=0;
-            // 443e60 sets pause/special-dispatch participation before binding the quads.
-            st.task_bg->flags|=2;
-            stage::background_upper_task->flags|=2;
-            stage::background_logic_task->flags|=2;
             stage_background_initialize_quads();
             if(stage_background_has_previous()) {
                 stage_background_begin_transition();
@@ -827,18 +819,27 @@ void stage_dispatchers_shutdown() {thread_remove(g_session_dispatcher);thread_re
 // 0x004437b0 / 0x4424e0：创建会话，按顺序建关卡对象、敌机管理器、对象管理器（0x7c4），
 // 最后注册 A 队会话任务（0x443d70 prio 0x10）与 B 队会话任务（0x443d80 prio 2）。
 // stage_index 是 0 起的关卡编号（6 = Extra，对应资源 st07）。
+static unsigned __stdcall stage_loader(void* context) {
+    if (compare_stage_load_enter()) stage_session_load(static_cast<StageSession*>(context));
+    compare_stage_load_leave();
+    return 0;
+}
 StageSession* stage_session_create(uint32_t stage_index,uint32_t flags) {
     auto* s=new StageSession{};g_stage_session=s;g_stage_loaded=false;g_stage_started=false;
     platform_set_frame_wait_slot(0); // 4437df
     session().stage=int32_t(stage_index);s->param=flags;s->flags=4;s->ending_wait=0x3c;
     s->task_logic=g_session_dispatcher;
     s->task_logic->flags&=~2u;
-    s->task_render=thread_create(session_render);thread_set_priority(s->task_render,2);thread_set_ctx(s->task_render,s);thread_enqueue_render(s->task_render);
+    g_input_dispatcher->flags&=~2u;
+    s->task_render=thread_create(session_render);s->task_render->flags&=~2u;
+    thread_set_priority(s->task_render,2);thread_set_ctx(s->task_render,s);thread_enqueue_render(s->task_render);
+    app_start_worker(stage_loader, s);
     return s;
 }
 void stage_session_load(StageSession* s) {
     const uint32_t stage_index=uint32_t(session().stage);
     stage::g_speed_scale=1.0f;
+    while (card_manager()->resources_ready == 0) Sleep(1); // 44258x, manager +c60.
     const bool new_run=!g_stage_transfer;
     if (new_run) app_context()->run_cleared = false;
 
@@ -884,13 +885,12 @@ void stage_session_load(StageSession* s) {
             card_manager_acquire(Magatama2, 0);
     }
     replay_prepare_stage_cards();
-    g_input_dispatcher->flags|=2; // 462d4b: A0x11 joins the paused game tasks.
+    g_input_dispatcher->flags|=2; // 462d4b enables replay input A0x11.
     bomb_begin_run(app_context()->selected_player);
     storage_log("session create: stage_create");
     storage_log("session: stage_create begin");
     if(new_run) {
         stage::stage_create();
-        stage::hud_create(app_context()->difficulty,app_context()->selected_player);
         stage::create_enemy_bullet_manager(); // 442c2b: retained on stage transfers.
     } else {
         // 4424e0 -> 43a730: keep the GUI, its clear state, and its VM owner slots.
@@ -925,13 +925,17 @@ void stage_session_load(StageSession* s) {
         bgm_prepare_slot(0,music);bgm_prepare_slot(1,music+1);
     }
     replay_reset_slow_rate(); // 44313a, also on cross-stage continuation.
-    bgm_flush(); // 443153: finish registration/preload before publishing the loaded session.
+    bgm_wait_requests(); // 443153: worker waits; A1 consumes the requests.
+    stage::effect_manager_wait();
     storage_log("session create: threads");
 
     // 44319d -> 45d5e0: refresh after replay/card/resource loading, rather
     // than constructing new options before the 462d20 card boundary.
     player_refresh_power_options();
     g_stage_transfer=false;g_stage_loaded=true;s->flags&=~4u;
+    app_finish_worker();
+    s->task_logic->flags |= 2;
+    s->task_render->flags |= 2; // 4424e0 -> 42a9a0 enables both session tasks.
     // 44327e: every successful live load, including cross-stage/retry, starts
     // a fresh interval. 4432c0 saves accumulated time without settling it.
     if (s->param == 0) g_play_time_started = play_time_seconds();
@@ -947,12 +951,24 @@ void stage_session_start(StageSession* s) {
     // clocks before 462ea0 restores the replay's recorded starting status.
     g_status.counter_00c = g_status.counter_010 = g_status.counter_014 = 0;
     replay_start_stage();stage::SpawnArgs main_args{};stage::create_enemy("main",main_args);
+    stage::hud_create(app_context()->difficulty,app_context()->selected_player);
     // 443e60 still enters "main"; ECL -9907 routes to the chosen spell.
     g_stage_started=true;
+    laser::laser_manager->task_logic->flags |= 2;
+    laser::laser_manager->task_render->flags |= 2;
     s->task_logic->flags|=2;static_cast<Thread*>(g_player->thread_logic)->flags|=2;
+    static_cast<Thread*>(g_player->thread_render)->flags |= 2;
     // 443e60 / 4444b2 refresh again after replay restoration and main creation.
     player_refresh_power_options();
-    stage::g_enemy_manager->task_logic->flags|=2;stage::g_stage->task_logic->flags|=2;
+    stage::bullet_manager_start();
+    stage::g_enemy_manager->task_logic->flags|=2;
+    stage::g_enemy_manager->task_render->flags |= 2;
+    stage::pickups_start();
+    laser::manager->task_logic->flags |= 2;
+    laser::manager->task_render->flags |= 2;
+    stage::pickup_popups_start();
+    spell_manager()->logic->flags |= 2;
+    spell_manager()->render->flags |= 2;
     stage::hud_start_cards(); // 443e60/4443c0: player -> replay -> main -> HUD (407f10).
     s->event_timer=0;*reinterpret_cast<float*>(s->pad014)=0;
     text_loading_stop();app_finish_stage_loading();
@@ -966,6 +982,7 @@ void stage_session_start(StageSession* s) {
 void stage_session_destroy(StageSession* s) {
     platform_set_frame_wait_slot(0); // 443830, including a null session
     if (s == nullptr) return;
+    app_join_worker();
     const bool stop_music=!app_context()->demo_playback && replay_mode()!=ReplayMode::Playback &&
         session().mode!=GameMode::Replay && session().mode!=GameMode::SpellPractice;
     while (g_bomb_shakes != nullptr) {

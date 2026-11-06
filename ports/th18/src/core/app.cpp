@@ -1,8 +1,11 @@
 #include <cstdlib>
 #include <cstring>
+#include <windows.h>
+#include <process.h>
 
 #include "core/app.h"
 #include "core/game_session.h"
+#include "cards/card_manager.h"
 #include "core/input.h"
 #include "presentation/title.h"
 #include "presentation/ending.h"
@@ -17,6 +20,42 @@
 #include "storage/storage.h"
 
 static AppContext g_app;
+static AppWorker g_worker;
+static CRITICAL_SECTION g_worker_lock;
+
+void app_join_worker(AppWorker& worker) {
+    if (worker.handle != nullptr) {
+        worker.done = 1;
+        worker.working = 0;
+        while (WaitForSingleObject(worker.handle, 200) == WAIT_TIMEOUT) {
+            worker.done = 1;
+            worker.working = 0;
+            Sleep(1);
+        }
+        CloseHandle(worker.handle);
+        worker.handle = nullptr;
+        worker.entry = nullptr;
+    }
+}
+void app_start_worker(unsigned (__stdcall* entry)(void*), void* context) {
+    EnterCriticalSection(&g_worker_lock);
+    app_join_worker(g_worker);
+    g_worker.entry = entry;
+    g_worker.working = 1;
+    g_worker.done = 0;
+    g_worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0, entry, context, 0, &g_worker.id));
+    LeaveCriticalSection(&g_worker_lock);
+}
+void app_join_worker() { app_join_worker(g_worker); }
+bool app_worker_busy() {
+    if (g_worker.handle != nullptr && WaitForSingleObject(g_worker.handle, 0) == WAIT_OBJECT_0) {
+        g_worker.working = 0;
+        g_worker.done = 1;
+    }
+    return g_worker.working != 0;
+}
+void app_finish_worker() { g_worker.working = 0; g_worker.done = 1; }
+
 static GameData* g_game_data = nullptr;
 
 namespace {
@@ -150,6 +189,8 @@ AppContext* app_context() {
 }
 
 void app_context_init() {
+    InitializeCriticalSection(&g_worker_lock);
+    anm_manager();
     g_app = AppContext{};
     // 原版 FUN_00453db0 启动时把当前状态置 0xfffffffe，首帧请求状态 0 触发 case 0 建标题。
     g_app.state = 0xfffffffeu;
@@ -187,6 +228,8 @@ static void destroy_title(AppContext* app) {
 }
 
 void app_context_shutdown() {
+    if ((g_app.runtime_flags & 0x180) == 0) g_app.runtime_flags |= 0x80;
+    app_join_worker();
     platform_set_frame_wait_slot(0); // 453c70
     g_app.next_state = 0x11;
     if (g_app.state == 0xf) ending_destroy();
@@ -195,7 +238,9 @@ void app_context_shutdown() {
     ending_finish_fade_shutdown();
     destroy_transition();
     trophy_shutdown();
+    card_manager_shutdown();
     g_app = AppContext{};
+    DeleteCriticalSection(&g_worker_lock);
 }
 
 void app_advance_stage(int32_t next_stage) {
@@ -365,12 +410,13 @@ static uint32_t app_state_machine(AppContext* app) {
 // presentation/sound、stage 场景栈、platform 输入模块接入）。
 ThreadStatus app_context_step(void* ctx) {
     // The platform A1 wrapper samples sound and input before this state step.
+    anm_pump_resources();
     AppContext* app = static_cast<AppContext*>(ctx);
+    if ((app->runtime_flags & 0x180) == 0x80 && !app_worker_busy()) app->next_state = 3;
     if (app->update_mode == 2) {
         return THREAD_STOP_ZERO;
     }
     if (app->update_mode == 0) {
-        const bool unchanged = app->state == app->next_state;
         const uint32_t rc = app_state_machine(app);
         if (rc == 4) {
             return THREAD_STOP_ZERO;
@@ -378,10 +424,7 @@ ThreadStatus app_context_step(void* ctx) {
         if (rc == 5) {
             return THREAD_STOP_NEG;
         }
-        // 437b0 first publishes the loading session. Resource construction is
-        // separate from A0x10's start point; no Player/ECL tick runs under bit4.
-        if (unchanged && app->state == 7 && (stage_session_flags() & 4))
-            stage_session_load(static_cast<StageSession*>(app->stage_session));
+
     }
     return THREAD_CONTINUE;
 }

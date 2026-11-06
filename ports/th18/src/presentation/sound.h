@@ -75,3 +75,6 @@ void bgm_fade(float seconds);
 // BGM 音量：0..100（原版 CSound+0x5730，初始 100）。平方曲线转 DirectSound 百分之一分贝。
 // 更新配置音量字段并入队kind8；A1消费时恢复正常音量，不清渐隐时钟。
 void bgm_set_volume(int volume);
+
+void sound_load();
+void bgm_wait_requests();

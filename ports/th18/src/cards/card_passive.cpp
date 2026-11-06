@@ -54,6 +54,7 @@ void add_bomb_fragment() { status_add_bomb_fragment(&g_status); }
 void add_life_fragment() { status_add_life_fragment(&g_status); }
 
 AnmVm* create_visual(AbilityCard* owner, AnmResource* resource, int script, const float* position) {
+    anm_lock();
     AnmVm* vm = anm_vm_alloc(resource);
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000u;
@@ -65,16 +66,22 @@ AnmVm* create_visual(AbilityCard* owner, AnmResource* resource, int script, cons
     anm_queue_add(vm);
     g_visuals.push_back({owner, vm});
     anm_manage_vm(vm, &g_visuals.back().vm);
+    anm_unlock();
     return vm;
 }
 
 void remove_visuals(AbilityCard* card) {
+    anm_lock();
     for (auto it = g_visuals.begin(); it != g_visuals.end();) {
         if (it->owner == card) {
-            anm_vm_free(it->vm);
+            if (it->vm) {
+                anm_vm_delete(it->vm);
+                anm_manage_vm(it->vm, nullptr);
+            }
             it = g_visuals.erase(it);
         } else ++it;
     }
+    anm_unlock();
 }
 
 AnmVm* find_visual(uint32_t handle) {
@@ -84,18 +91,23 @@ AnmVm* find_visual(uint32_t handle) {
 }
 
 void discard_visual(uint32_t handle) {
+    anm_lock();
     for (auto it = g_visuals.begin(); it != g_visuals.end(); ++it) {
         if (it->vm && it->vm->handle == handle) {
-            anm_vm_free(it->vm);
+            anm_vm_delete(it->vm);
+            anm_manage_vm(it->vm, nullptr);
             g_visuals.erase(it);
+            anm_unlock();
             return;
         }
     }
+    anm_unlock();
 }
 
 AnmVm* create_option_shield(AbilityCard* card) {
     // 40cd60/40cef0: layer and zero origin precede the first frame-0 tick.
     AnmResource* resource = card_manager_ability();
+    anm_lock();
     AnmVm* vm = anm_vm_alloc(resource);
     anm_vm_bind_script(vm, resource, 27);
     vm->flags3 = (vm->flags3 & ~0x200000u) | 0x101000u;
@@ -106,6 +118,7 @@ AnmVm* create_option_shield(AbilityCard* card) {
     anm_queue_add(vm);
     g_visuals.push_back({card, vm});
     anm_manage_vm(vm, &g_visuals.back().vm);
+    anm_unlock();
     return vm;
 }
 

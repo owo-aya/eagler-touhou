@@ -30,7 +30,7 @@ struct AppContext {
     uint32_t field_820 = 0;
     // +0x834 / DAT_004cd624: 471d72 publishes bit0x10 after device rebuild;
     // 457b06 reads it for Pause, then the normal frame tail clears it.
-    uint32_t runtime_flags = 0;
+    volatile uint32_t runtime_flags = 0;
     // +0xb40 由 FUN_004531b0() 返回的对象（标题场景），失败则切到状态 3。
     void* title_obj = nullptr;
     // +0xb60 附近：标题菜单对象（原版全局 DAT_004cf2cc，FUN_00464cb0 创建，状态 4 时创建）。
@@ -83,3 +83,17 @@ struct GameData;
 GameData* game_data();
 void game_data_init();
 void game_data_shutdown();
+
+// 402af0/402b30 worker fields, shared by App and the two title owners.
+struct AppWorker {
+    void* handle = nullptr;
+    unsigned id = 0;
+    volatile long done = 0;
+    volatile long working = 0;
+    unsigned (__stdcall* entry)(void*) = nullptr;
+};
+void app_join_worker(AppWorker& worker);
+void app_start_worker(unsigned (__stdcall* entry)(void*), void* context);
+void app_join_worker();
+bool app_worker_busy();
+void app_finish_worker(); // 443218/444e8x publish working=0, done=1.

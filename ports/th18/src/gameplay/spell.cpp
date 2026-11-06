@@ -43,7 +43,7 @@ double seconds_now() {
 
 AnmResource* stage_resource(int id) {
     if (id == 7) return stage_background_resource();
-    const int index = id == 0 ? 7 : id == 1 ? 8 : 120 + id - 2;
+    const int index = id == 0 ? 7 : id == 1 ? 8 : 10 + id - 2;
     return anm_manager()->resources[index];
 }
 
@@ -285,9 +285,11 @@ void spell_create() {
     g_spell = new SpellManager{};
     g_spell->flags0 = 2;
     g_spell->logic = thread_create(update);
+    g_spell->logic->flags &= ~2u;
     thread_set_priority(g_spell->logic, 0x1f);
     thread_enqueue_logic(g_spell->logic);
     g_spell->render = thread_create(render);
+    g_spell->render->flags &= ~2u;
     thread_set_priority(g_spell->render, 0xc);
     thread_enqueue_render(g_spell->render);
     // 4430ce..4430f7: first timer setup, after registering both tasks.

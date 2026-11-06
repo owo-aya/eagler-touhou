@@ -24,7 +24,7 @@ struct BackgroundQuad {
 };
 struct BackgroundObject {
     int layer;
-    bool active; // Original STD object byte +3 bit0, not the task pause flag.
+    bool active; // Original STD object byte +3 bit0; task enable is a separate field.
     std::vector<BackgroundQuad> quads;
 };
 struct BackgroundOverlay {
@@ -32,6 +32,9 @@ struct BackgroundOverlay {
     int layer = 0;
 };
 struct Background {
+    Thread* logic;
+    Thread* render;
+    Thread* render_upper;
     bool visible = true;
     int resource_index;
     bool retiring = false;
@@ -90,9 +93,6 @@ Background* g_render_background;
 bool g_anm_background_camera;
 float g_camera_values[6]{};
 Vec3 g_camera_delta{};
-Thread* g_retained_render;
-Thread* g_retained_render_upper;
-Thread* g_retained_logic;
 Thread* g_fade_logic;
 Thread* g_fade_render;
 float g_fade_time;
@@ -600,6 +600,30 @@ void create_depth(Background& bg) {
 
 } // namespace
 
+static void update_background(Background& bg);
+static void render_background(Background& bg, int first_layer, int last_layer);
+
+static ThreadStatus background_update_task(void* context) {
+    update_background(*static_cast<Background*>(context));
+    return THREAD_CONTINUE;
+}
+
+static ThreadStatus background_render_task(void* context) {
+    render_background(*static_cast<Background*>(context), 0, 8);
+    return THREAD_CONTINUE;
+}
+
+static ThreadStatus background_upper_task(void* context) {
+    auto& bg = *static_cast<Background*>(context);
+    render_background(bg, 8, 12);
+    // 41c700 advances this STD's transition timer after its upper layers.
+    if (static_cast<int>(bg.transition_time) > 0) {
+        bg.transition_time -= stage::g_speed_scale;
+        if (static_cast<int>(bg.transition_time) < 1) bg.incoming = false;
+    }
+    return THREAD_CONTINUE;
+}
+
 void stage_background_create(const char* std_name) {
     g_background = new Background;
     Background& bg = *g_background;
@@ -612,9 +636,8 @@ void stage_background_create(const char* std_name) {
     bg.script = bg.data + header.script_offset;
     bg.instances = reinterpret_cast<const StdFace*>(bg.data + header.faces_offset);
     // 41b850 uses (stage & 1) + 3: two slots keep the outgoing STD alive.
-    bg.resource_index = 100 + (session().stage & 1);
+    bg.resource_index = 3 + (session().stage & 1);
     bg.anm = anm_get(bg.resource_index, header.anm_name);
-    create_depth(bg);
     const auto* offsets = reinterpret_cast<const uint32_t*>(bg.data + sizeof(StdHeader));
     bg.objects.resize(header.nb_objects);
     for (int object_index = 0; object_index < header.nb_objects; ++object_index) {
@@ -630,11 +653,30 @@ void stage_background_create(const char* std_name) {
             definition = reinterpret_cast<const StdQuad*>(reinterpret_cast<const uint8_t*>(definition) + definition->size);
         }
     }
+    // 41b850: each STD owns all three tasks; the previous STD keeps its tasks.
+    bg.logic = thread_create(background_update_task);
+    bg.logic->flags &= ~2u;
+    thread_set_ctx(bg.logic, &bg);
+    thread_set_priority(bg.logic, 0x12);
+    thread_enqueue_logic(bg.logic);
+    bg.render = thread_create(background_render_task);
+    bg.render->flags &= ~2u;
+    thread_set_ctx(bg.render, &bg);
+    thread_set_priority(bg.render, 3);
+    thread_enqueue_render(bg.render);
+    bg.render_upper = thread_create(background_upper_task);
+    bg.render_upper->flags &= ~2u;
+    thread_set_ctx(bg.render_upper, &bg);
+    thread_set_priority(bg.render_upper, 6);
+    thread_enqueue_render(bg.render_upper);
 }
 
 void stage_background_initialize_quads() {
     // 443e60: object/quad order is observable through template and tick RNG.
     Background& bg = *g_background;
+    bg.logic->flags |= 2;
+    bg.render->flags |= 2;
+    bg.render_upper->flags |= 2;
     for (BackgroundObject& object : bg.objects) {
         object.active = true; // 443e60 writes byte +3 = 1 before its quad loop.
         for (BackgroundQuad& quad : object.quads) {
@@ -648,6 +690,9 @@ void stage_background_initialize_quads() {
 
 static void destroy_background(Background*& background) {
     Background* destroyed = background;
+    thread_remove(background->logic);
+    thread_remove(background->render);
+    thread_remove(background->render_upper);
     for (BackgroundObject& object : background->objects)
         for (BackgroundQuad& quad : object.quads) anm_vm_free(quad.vm);
     for (BackgroundOverlay& overlay : background->overlays)
@@ -812,54 +857,31 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
 void stage_background_set_visible(bool visible) { g_background->visible = visible; }
 
 void stage_background_release_depth() {
-    if (g_background != nullptr) {
+    if (g_background != nullptr && g_background->depth != nullptr) {
         g_background->depth->Release();
         g_background->depth = nullptr;
     }
-    if (g_previous != nullptr && g_previous != g_background) {
+    if (g_previous != nullptr && g_previous != g_background && g_previous->depth != nullptr) {
         g_previous->depth->Release();
         g_previous->depth = nullptr;
     }
 }
 
 void stage_background_create_depth() {
-    if (g_background != nullptr) create_depth(*g_background);
-    if (g_previous != nullptr && g_previous != g_background) create_depth(*g_previous);
+    if (g_background != nullptr && g_background->depth == nullptr) create_depth(*g_background);
+    if (g_previous != nullptr && g_previous != g_background && g_previous->depth == nullptr) create_depth(*g_previous);
 }
 
 namespace {
-ThreadStatus update_retained(void*) {
-    // Once the new STD exists, its dispatcher advances both in native order.
-    // While current still aliases previous, this retained task owns the tick.
-    if (g_background == g_previous) update_background(*g_previous);
-    return THREAD_CONTINUE;
-}
-
-ThreadStatus render_retained(void*) {
-    if (g_background != g_previous) {
-        g_retained_render = nullptr;
-        return THREAD_DONE;
-    }
-    render_background(*g_previous, 0, 8);
-    return THREAD_CONTINUE;
-}
-
-ThreadStatus render_retained_upper(void*) {
-    if (g_background != g_previous) {
-        g_retained_render_upper = nullptr;
-        return THREAD_DONE;
-    }
-    render_background(*g_previous, 8, 12);
-    return THREAD_CONTINUE;
+void finish_fade(void*) {
+    thread_remove(g_fade_logic);
+    thread_remove(g_fade_render);
+    g_fade_logic = g_fade_render = nullptr;
 }
 
 ThreadStatus update_fade(void*) {
     // 475820: a 30-frame fade reaches black, and is removed at duration+2.
-    if (g_fade_time >= 32.0f) {
-        thread_remove(g_fade_render);
-        g_fade_logic = g_fade_render = nullptr;
-        return THREAD_DONE;
-    }
+    if (g_fade_time >= 32.0f) return THREAD_PAUSED;
     g_fade_alpha = g_fade_time >= 30.0f ? 255 : static_cast<int>(g_fade_time * 255.0f / 30.0f);
     g_fade_time += stage::g_speed_scale;
     return THREAD_CONTINUE;
@@ -897,34 +919,18 @@ ThreadStatus draw_fade(void*) {
 }
 
 void stage_background_destroy() {
-    if (g_retained_logic) { thread_remove(g_retained_logic); g_retained_logic = nullptr; }
-    if (g_retained_render) { thread_remove(g_retained_render); g_retained_render = nullptr; }
-    if (g_retained_render_upper) { thread_remove(g_retained_render_upper); g_retained_render_upper = nullptr; }
     if (g_fade_logic) {
-        thread_remove(g_fade_logic); thread_remove(g_fade_render);
-        g_fade_logic = g_fade_render = nullptr;
+        finish_fade(nullptr);
     }
     if (g_background) destroy_background(g_background);
     if (g_previous) destroy_background(g_previous);
 }
 
 void stage_background_retain_current() {
-    if (g_retained_logic) thread_remove(g_retained_logic);
     // 4432c0 destroys the preceding retained STD, then aliases the current
     // STD as previous. 41b850 replaces current only when the next STD loads.
     if (g_previous != nullptr && g_previous != g_background) destroy_background(g_previous);
     g_previous = g_background;
-    g_retained_logic = thread_create(update_retained);
-    g_retained_logic->flags |= 2;
-    thread_set_priority(g_retained_logic, 0x12);
-    thread_enqueue_logic(g_retained_logic);
-    // The original STD keeps its own B tasks while the session is replaced.
-    g_retained_render = thread_create(render_retained);
-    thread_set_priority(g_retained_render, 3);
-    thread_enqueue_render(g_retained_render);
-    g_retained_render_upper = thread_create(render_retained_upper);
-    thread_set_priority(g_retained_render_upper, 6);
-    thread_enqueue_render(g_retained_render_upper);
 }
 
 bool stage_background_has_previous() { return g_previous != nullptr; }
@@ -939,23 +945,15 @@ void stage_background_begin_transition() {
     g_fade_time = 0.0f;
     g_fade_alpha = 0;
     g_fade_logic = thread_create(update_fade);
+    g_fade_logic->flags |= 2;
     thread_set_priority(g_fade_logic, 0x14);
     thread_enqueue_logic(g_fade_logic);
     g_fade_render = thread_create(draw_fade);
+    g_fade_render->flags |= 2;
     // 444069 pushes decimal 10, before the existing B0x0a screen-camera pass.
     thread_set_priority(g_fade_render, 0x0a);
     thread_enqueue_render(g_fade_render);
-}
-
-void stage_background_update() {
-    // New tasks precede old tasks at equal priority (401180/401230).
-    update_background(*g_background);
-    if (g_previous != nullptr && g_previous != g_background) update_background(*g_previous);
-}
-
-void stage_background_render() {
-    render_background(*g_background, 0, 8);
-    if (g_previous != nullptr && g_previous != g_background) render_background(*g_previous, 0, 8);
+    g_fade_logic->on_paused = finish_fade; // 444075 -> 476040.
 }
 
 void stage_background_render_anm(int layer) {
@@ -1001,14 +999,4 @@ void stage_background_render_anm(int layer) {
     device->SetTransform(D3DTS_WORLD, &world);
 }
 
-void stage_background_render_upper() {
-    render_background(*g_background, 8, 12);
-    if (g_previous != nullptr && g_previous != g_background) render_background(*g_previous, 8, 12);
-    // 41c700 is the B0x06 pass: its timer advances after layers 8..11.
-    if (g_previous && g_previous->retiring && static_cast<int>(g_previous->transition_time) > 0)
-        g_previous->transition_time -= stage::g_speed_scale;
-    if (g_background && g_background->incoming) {
-        g_background->transition_time -= stage::g_speed_scale;
-        if (static_cast<int>(g_background->transition_time) < 1) g_background->incoming = false;
-    }
-}
+bool stage_background_has_render_camera() { return g_render_background != nullptr; }

@@ -170,12 +170,14 @@ TextManager* text_create() {
 
     g_text_manager = text;
     g_text_tasks[0] = thread_create(update_text);
+    g_text_tasks[0]->flags &= ~2u;
     thread_set_priority(g_text_tasks[0], 5);
     thread_enqueue_logic(g_text_tasks[0]);
     constexpr uint8_t groups[] = {1, 3, 2, 0};
     constexpr uint8_t priorities[] = {0x37, 0x3f, 0x48, 0x58};
     for (int i = 0; i < 4; ++i) {
         Thread* task = g_text_tasks[i + 1] = thread_create(draw_text);
+        task->flags &= ~2u;
         thread_set_ctx(task, reinterpret_cast<void*>(static_cast<uintptr_t>(groups[i])));
         thread_set_priority(task, priorities[i]);
         thread_enqueue_render(task);
@@ -661,3 +663,5 @@ void text_write_texture_centered(AnmVm* vm, uint32_t color, uint32_t outline_col
                                    (kSjisFontSize[font] * 2 - 1) * std::strlen(sjis) * 0.25f);
     draw_sjis_texture(vm, color, outline_color, font, x, spacing * 2, sjis);
 }
+
+void text_enable_tasks() { for (Thread* task : g_text_tasks) task->flags |= 2; }

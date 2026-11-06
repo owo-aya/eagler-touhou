@@ -169,11 +169,11 @@ void trophy_notify(CardId id, int kind) {
         g_trophy->resource = anm_get(0x1b, "trophy.anm");
         g_trophy->logic = thread_create(update);
         thread_set_priority(g_trophy->logic, 0xe);
-        thread_set_paused(g_trophy->logic, true);
+        thread_set_enabled(g_trophy->logic, true);
         thread_enqueue_logic(g_trophy->logic);
         g_trophy->render = thread_create(render);
         thread_set_priority(g_trophy->render, 0x4f);
-        thread_set_paused(g_trophy->render, true);
+        thread_set_enabled(g_trophy->render, true);
         thread_enqueue_render(g_trophy->render);
     }
     if (g_trophy->count < 60)
@@ -190,11 +190,11 @@ void trophy_achievement(int id) {
         g_achievement->resource = anm_get(0x1b, "trophy.anm");
         g_achievement->logic = thread_create(update_achievement);
         thread_set_priority(g_achievement->logic, 0xe);
-        thread_set_paused(g_achievement->logic, true);
+        thread_set_enabled(g_achievement->logic, true);
         thread_enqueue_logic(g_achievement->logic);
         g_achievement->render = thread_create(render);
         thread_set_priority(g_achievement->render, 0x4f);
-        thread_set_paused(g_achievement->render, true);
+        thread_set_enabled(g_achievement->render, true);
         thread_enqueue_render(g_achievement->render);
     }
     if (g_achievement->count < 60)

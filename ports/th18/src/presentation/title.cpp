@@ -5,6 +5,7 @@
 #include <cstring>
 #include <ctime>
 #include <windows.h>
+#include <process.h>
 
 #include "core/app.h"
 #include "core/input.h"
@@ -29,16 +30,22 @@
 #include "presentation/ending.h"
 #include "presentation/pause_options.h"
 #include "presentation/pause_help.h"
+#include "stage/ecl_vm.h"
 
 struct TitleScene {
+    AppWorker worker;
+    AnmResource* signature_resource;
+    volatile int signature_ready;
+    volatile int text_ready;
     AnmVm* signature;
     Thread* logic_thread;
     Thread* render_thread;
-    int frames;
-    bool ready;
+    volatile int frames;
+    volatile bool ready;
 };
 
 struct TitleMenu {
+    AppWorker worker;
     TitleScene* scene;
     AnmResource* anm;
     AnmResource* anm_v;
@@ -119,6 +126,7 @@ constexpr float kMenuMoveOffsets[] = {2.0f, -1.0f, 0.0f, 3.0f, -3.0f, 2.0f, -2.0
 
 AnmVm* create_vm(AnmResource* resource, int script)
 {
+    anm_lock();
     AnmVm* vm = anm_vm_alloc(resource);
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000u;
@@ -126,6 +134,7 @@ AnmVm* create_vm(AnmResource* resource, int script)
     vm->rot_z = 0.0f;
     anm_vm_update_self(vm);
     anm_queue_add(vm);
+    anm_unlock();
     return vm;
 }
 
@@ -201,16 +210,28 @@ ThreadStatus title_logic_step(void* ctx)
     if (scene->ready) {
         platform_set_frame_wait_slot(1); // 453399
         gfx_prepare_game_surfaces(); // 45338d: resource-ready preparation before state 4.
+        text_enable_tasks();
+        app_context()->runtime_flags &= ~0x800u;
         scene->ready = false;
         app_context()->next_state = 4;
     }
-    update_vm(scene->signature);
     return THREAD_CONTINUE;
 }
 
 ThreadStatus title_render_step(void* ctx)
 {
     TitleScene* scene = static_cast<TitleScene*>(ctx);
+    if (scene->signature_ready == 1) {
+        anm_lock();
+        scene->signature = create_vm(scene->signature_resource, 0);
+        anm_manage_vm(scene->signature, &scene->signature);
+        anm_unlock();
+        scene->signature_ready = 2;
+    }
+    if (scene->text_ready == 1) {
+        text_loading_start(480.0f, 392.0f);
+        scene->text_ready = 2;
+    }
     ++scene->frames;
     return THREAD_CONTINUE;
 }
@@ -1193,6 +1214,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
         return THREAD_CONTINUE;
     }
     if (menu->state == 0) {
+        menu->render_thread->flags |= 2; // 464ed0 enables B4b on its first state dispatch.
         if (menu->scene->frames < 0xb4)
             return THREAD_CONTINUE;
         text_loading_stop();
@@ -1388,31 +1410,81 @@ ThreadStatus title_menu_render_step(void* ctx)
 
 } // namespace
 
+static AppWorker g_front_worker;
+static volatile bool g_front_ready;
+static unsigned __stdcall front_worker(void*) {
+    anm_get(5, "fronttr.anm");
+    g_front_ready = true;
+    return 0;
+}
+void title_wait_foreground() {
+    while (!g_front_ready && !(app_context()->runtime_flags & 0x180)) Sleep(1);
+}
+static unsigned __stdcall title_worker(void* context) {
+    auto* scene = static_cast<TitleScene*>(context);
+    scene->signature_resource = anm_get(1, "sig.anm");
+    scene->render_thread->flags |= 2;
+    card_profile_init();
+    scene->signature_ready = 1;
+    text_create();
+    scene->text_ready = 1;
+    anm_get(0, "text.anm");
+    sound_load();
+    app_join_worker(g_front_worker);
+    g_front_ready = false;
+    g_front_worker.entry = front_worker;
+    g_front_worker.working = 1;
+    g_front_worker.done = 0;
+    g_front_worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0, front_worker, nullptr, 0, &g_front_worker.id));
+    card_manager_create();
+    stage::effect_manager_load();
+    anm_get(27, "trophy.anm");
+    scene->ready = true;
+    scene->logic_thread->flags |= 2;
+    scene->worker.working = 0;
+    scene->worker.done = 1;
+    return 0;
+}
+static unsigned __stdcall menu_worker(void* context) {
+    auto* menu = static_cast<TitleMenu*>(context);
+    menu->anm = anm_get(16, "title.anm");
+    menu->anm_v = anm_get(17, "title_v.anm");
+    input_devices_refresh();
+    app_context()->extra_ending_view = -1;
+    if (menu->scene != nullptr) {
+        while (menu->scene->frames < 180 && !(app_context()->runtime_flags & 0x180)) Sleep(16);
+        anm_release_resource(1);
+    }
+    menu->logic_thread->flags |= 2;
+    menu->worker.working = 0;
+    menu->worker.done = 1;
+    return 0;
+}
+
 TitleScene* title_scene_create()
 {
     anm_set_screen(1280.0f, 960.0f);
     TitleScene* scene = new TitleScene{};
-    // 00452cb0/004533f0: the loading scene owns sig.anm script 0 only.
-    scene->signature = create_vm(anm_get(1, "sig.anm"), 0);
-    // 452cb0 creates the effect manager (42ac70) during title loading, so its
-    // bullet/effect script templates are initialized before entering a menu.
-    anm_get(7, "bullet.anm");
-    anm_get(8, "effect.anm");
-    text_loading_start(480.0f, 392.0f);
-    scene->ready = true;
     scene->logic_thread = thread_create(title_logic_step);
+    scene->logic_thread->flags &= ~2u;
     thread_set_ctx(scene->logic_thread, scene);
     thread_set_priority(scene->logic_thread, 4);
     thread_enqueue_logic(scene->logic_thread);
     scene->render_thread = thread_create(title_render_step);
+    scene->render_thread->flags &= ~2u;
     thread_set_ctx(scene->render_thread, scene);
     thread_set_priority(scene->render_thread, 0x4a);
     thread_enqueue_render(scene->render_thread);
+    scene->worker.entry = title_worker;
+    scene->worker.working = 1;
+    scene->worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0, title_worker, scene, 0, &scene->worker.id));
     return scene;
 }
 
 void title_scene_destroy(TitleScene* scene)
 {
+    app_join_worker(scene->worker);
+    app_join_worker(g_front_worker);
     thread_remove(scene->logic_thread);
     thread_remove(scene->render_thread);
     anm_vm_free(scene->signature);
@@ -1430,32 +1502,38 @@ TitleMenu* title_menu_create()
     app_context()->extra_ending_view=-1; // 464b80 resets the Extra viewer global.
     TitleMenu* menu = new TitleMenu{};
     platform_set_frame_wait_slot(0); // 464cd7
-    card_profile_init();
     // 455040 cases 4/10 restore bank 0 through 407da0(1) before the menu.
     card_manager_restore_deck(0);
     menu->scene = static_cast<TitleScene*>(app_context()->title_obj);
-    menu->anm = anm_get(0x10, "title.anm");
-    menu->anm_v = anm_get(0x11, "title_v.anm");
-    input_devices_refresh(); // 464c06: refresh after loading both title resources.
     menu->rank_selection = 1;
     menu->normal_rank_selection = 1;
     menu->first_entry = true;
     menu->logic_thread = thread_create(title_menu_logic_step);
+    menu->logic_thread->flags &= ~2u;
     thread_set_ctx(menu->logic_thread, menu);
     thread_set_priority(menu->logic_thread, 8);
     thread_enqueue_logic(menu->logic_thread);
     menu->render_thread = thread_create(title_menu_render_step);
+    menu->render_thread->flags &= ~2u;
     thread_set_ctx(menu->render_thread, menu);
     thread_set_priority(menu->render_thread, 0x4b);
     thread_enqueue_render(menu->render_thread);
+    menu->worker.entry = menu_worker;
+    menu->worker.working = 1;
+    menu->worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0, menu_worker, menu, 0, &menu->worker.id));
     return menu;
 }
 
 void title_menu_destroy(TitleMenu* menu)
 {
+    app_join_worker(menu->worker);
     if(ending_active())ending_destroy();
     thread_remove(menu->logic_thread);
     thread_remove(menu->render_thread);
+    // 464e10/464e1d release these slots after both tasks leave the queues.
+    // 488da0 marks the VM trees before the resource payload is reclaimed.
+    anm_release_resource(16);
+    anm_release_resource(17);
     anm_vm_free(menu->title);
     anm_vm_free(menu->logo);
     anm_vm_free(menu->version);

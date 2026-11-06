@@ -108,21 +108,46 @@ ThreadStatus render(void*) {
 
 void start_run_tasks() {
     g_task = thread_create(update);
-    g_task->flags |= 2; // 原407f10：局内Card任务受ThreadManager特殊/暂停态控制。
+    g_task->flags &= ~2u; // 4082b0 creates A16 disabled; 407f10 enables it.
     thread_set_priority(g_task, 0x16);
     thread_enqueue_logic(g_task);
+    g_cards.thread_a = g_task;
     Thread* render_task = thread_create(render);
-    render_task->flags |= 2; // 4082b0: the card draw task has the special/pause flag.
+    render_task->flags |= 2; // 4082b0 enables the card draw task immediately.
     thread_set_priority(render_task, 0x33);
     thread_enqueue_render(render_task);
     g_cards.thread_b = render_task;
 }
+
+void reset_run_fields() {
+    void* render_task = g_cards.thread_b;
+    const int32_t abcard = g_cards.anm_abcard, abmenu = g_cards.anm_abmenu;
+    std::memset(&g_cards, 0, sizeof(g_cards));
+    g_cards.flags_0 = 2;
+    g_cards.thread_a = g_task;
+    g_cards.thread_b = render_task;
+    g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
+    g_cards.anm_abcard = abcard;
+    g_cards.anm_abmenu = abmenu;
+    g_cards.resources_ready = 1;
+    g_cards.lily_multiplier = 1.0f;
+}
 } // namespace
+
+CardManager* card_manager_create() {
+    g_cards.flags_0 = 2;
+    g_ability = anm_get(30, "ability.anm");
+    g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
+    g_cards.anm_abcard = static_cast<int32_t>(reinterpret_cast<uintptr_t>(anm_get(31, "abcard.anm")));
+    g_cards.anm_abmenu = static_cast<int32_t>(reinterpret_cast<uintptr_t>(anm_get(32, "abmenu.anm")));
+    g_cards.resources_ready = 1;
+    start_run_tasks();
+    return &g_cards;
+}
 
 void card_manager_begin_run(const int32_t* ids, int count, uint32_t flags) {
     card_manager_clear_cards(); // Release the title's equipped instances before the run setup.
-    std::memset(&g_cards, 0, sizeof(g_cards));
-    g_cards.lily_multiplier = 1.0f;
+    reset_run_fields();
     g_instance_count = 0;
     g_count = 0;
     g_ability = anm_get(0x1e, "ability.anm");
@@ -136,7 +161,6 @@ void card_manager_begin_run(const int32_t* ids, int count, uint32_t flags) {
     }
     card_manager_player_reset();
     card_manager_options_reset();
-    start_run_tasks();
 }
 
 void card_manager_begin_playback() {
@@ -145,20 +169,23 @@ void card_manager_begin_playback() {
     g_ability = anm_get(0x1e, "ability.anm");
     g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
     g_player_attached = true;
-    start_run_tasks();
 }
 
 void card_manager_end_run() {
-    thread_remove(g_task);
-    g_task = nullptr;
-    thread_remove(static_cast<Thread*>(g_cards.thread_b));
-    g_cards.thread_b = nullptr;
+    g_task->flags &= ~2u;
     card_manager_clear_cards();
     anm_delete_independent(0x1e);
-    std::memset(&g_cards, 0, sizeof(g_cards));
-    g_ability = nullptr;
+    reset_run_fields();
     g_player_attached = false;
     g_count = 0;
+}
+
+void card_manager_shutdown() {
+    card_manager_clear_cards();
+    thread_remove(g_task);
+    thread_remove(static_cast<Thread*>(g_cards.thread_b));
+    g_task = nullptr;
+    g_cards.thread_a = g_cards.thread_b = nullptr;
 }
 
 void card_manager_on_player_move() {
