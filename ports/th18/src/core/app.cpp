@@ -84,9 +84,8 @@ ThreadStatus draw_transition(void* context) {
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
     for (AnmVm* vm : transition->panels) anm_draw_vm(vm);
+    // 47d910's mode7 switch restores ONE/ZERO for the pattern's output alpha.
     anm_apply_blend(transition->pattern);
-    device->SetRenderState(D3DRS_SRCBLENDALPHA, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLENDALPHA, D3DBLEND_ONE);
     anm_draw_vm(transition->pattern);
     return THREAD_CONTINUE;
 }
@@ -107,12 +106,15 @@ void app_begin_stage_loading() {
     AnmResource* resource = anm_get(8, "effect.anm");
     for (int i = 0; i < 4; ++i) {
         transition->panels[i] = anm_vm_alloc(resource);
-        anm_vm_set_script(transition->panels[i], resource, 3 + i);
+        // 406ad0 copies the already advanced -1-frame template before ticking.
+        anm_vm_bind_script(transition->panels[i], resource, 3 + i);
+        anm_vm_update(transition->panels[i]);
         transition->panels[i]->extra_x = 320.0f;
         transition->panels[i]->extra_y = 240.0f;
     }
     transition->pattern = anm_vm_alloc(resource);
-    anm_vm_set_script(transition->pattern, resource, 194);
+    anm_vm_bind_script(transition->pattern, resource, 194);
+    anm_vm_update(transition->pattern);
     transition->logic = thread_create(update_transition);
     transition->logic->flags |= 2; // Native second-queue ANM A0x0b uses flags 3.
     thread_set_ctx(transition->logic, transition);
@@ -134,10 +136,9 @@ void app_finish_stage_loading() {
         AnmResource* resource = anm_get(8, "effect.anm");
         for (int i = 0; i < 4; ++i) {
             AnmVm* vm = g_loading_transition->panels[i];
-            anm_vm_reset(vm);
-            anm_vm_set_script(vm, resource, 7 + i);
-            vm->extra_x = 320.0f;
-            vm->extra_y = 240.0f;
+            // 4072b0 retains each panel's origin across the template copy.
+            anm_vm_bind_script(vm, resource, 7 + i);
+            anm_vm_update(vm);
         }
         g_loading_transition->closing = true;
         g_loading_transition->frames = 0;

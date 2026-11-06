@@ -262,6 +262,7 @@ void text_loading_start(float x, float y) {
     AnmResource* ascii = load<AnmResource*>(base, kAsciiAnmOffset);
     g_loading_vm = anm_vm_alloc(ascii);
     anm_vm_bind_script(g_loading_vm, ascii, 17);
+    g_loading_vm->flags3 |= 0x1000u; // 42cb90, before positioning and the first tick.
     g_loading_vm->extra_x = x * 2.0f;
     g_loading_vm->extra_y = y * 2.0f;
     anm_vm_update(g_loading_vm);
