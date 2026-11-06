@@ -194,11 +194,12 @@ void player_options_update(Player* p) {
                 for(AnmVm* vm:{g_option_vm[i],g_option_max_vm[i]})if(vm)anm_set_label(vm,1);
                 continue;
             }
-        } else if(g_player_character==2) {
-            const float angle=p->shot_angle+get_f32(p,q+0xa8),radius=get_f32(p,q+0xac);
-            x=p->x_sub+int(std::cos(angle)*radius*128);y=p->y_sub+int(std::sin(angle)*radius*128);
         }
         put_i32(p,q+0x54,x);put_i32(p,q+0x58,y);
+        if((p->flags_4779c&2u)==0 && g_player_character==2) {
+            player_sakuya_option_update(reinterpret_cast<uint8_t*>(p)+q);
+            x=get_i32(p,q+0x54);y=get_i32(p,q+0x58);
+        }
         if(get_i32(p,q+0xd4)) {
             put_i32(p,q+0x5c,x);put_i32(p,q+0x60,y);put_i32(p,q+0xd4,0);
         } else if(p->follow_factor>29) {
@@ -366,6 +367,36 @@ void status_add_bomb_fragment(GameStatusBlock* s) {
     if(++s->unk_080>2){s->unk_080=0;status_add_bomb(s);}
     if(stage::g_stage)stage::hud_refresh_bombs();
 }
+int32_t player_sakuya_option_update(void* option) {
+    // 45dd10: both the main Sakuya options and Card12 install this callback.
+    auto* raw=static_cast<uint8_t*>(option);
+    float angle=g_player->shot_angle+*reinterpret_cast<const float*>(raw+0xa8);
+    int wraps=0;
+    while(angle>3.1415927410125732f) {
+        angle-=6.2831854820251465f;
+        if(wraps++>0x20)break;
+    }
+    while(angle< -3.1415927410125732f) {
+        angle+=6.2831854820251465f;
+        if(wraps++>0x20)break;
+    }
+    const float radius=*reinterpret_cast<const float*>(raw+0xac);
+    float polar_position[2];
+    // 45e300: multiply the extended-precision components before storing float.
+    __asm {
+        fld angle
+        fsincos
+        fmul radius
+        lea eax, polar_position
+        fstp dword ptr [eax]
+        fmul radius
+        fstp dword ptr [eax+4]
+    }
+    *reinterpret_cast<int32_t*>(raw+0x54)=g_player->x_sub-static_cast<int32_t>(polar_position[0]*-128.0f);
+    *reinterpret_cast<int32_t*>(raw+0x58)=g_player->y_sub-static_cast<int32_t>(polar_position[1]*-128.0f);
+    return 0;
+}
+
 void player_reset(Player* p) {
     // FUN_0045a600：把 4+12 个子机对象的 +0xD4 置 1（下一帧贴到自机位置）。
     put_i32(p, 0x744, 1);

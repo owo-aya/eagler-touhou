@@ -195,12 +195,9 @@ void move_option(CardOption* option, CardId id) {
             option->target_y = g_player->y_sub + (g_player->focus_mode ? option->focus_y : option->normal_y);
         }
         switch (id) {
-        case SakuyaOp: {
-            const float angle = wrap_angle(g_player->shot_angle + option->angle);
-            option->target_x = g_player->x_sub + static_cast<int>(std::cos(angle) * option->radius * 128.0f);
-            option->target_y = g_player->y_sub + static_cast<int>(std::sin(angle) * option->radius * 128.0f);
+        case SakuyaOp:
+            player_sakuya_option_update(option);
             break;
-        }
         case YoumuOp:
             if (g_player->focus_mode == 0) {
                 option->normal_x = g_player->trail[16][0] - g_player->x_sub;

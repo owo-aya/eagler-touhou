@@ -193,6 +193,7 @@ extern int32_t g_player_shot_type;    // DAT_004cccf8 与角色相加得 SHT 索
 void player_refresh_power_options();
 void player_set_shop_active(bool active);
 void player_start_warp(int side);
+int32_t player_sakuya_option_update(void* option); // FUN_0045DD10, writes option +54/+58.
 
 // 自机子弹池：Player+0x20574 起 0x400 个，步长 0x9C（FUN_0045dfa0 分配、
 // FUN_0045be90 尾部推进、FUN_0045f0f0 命中判定）。槽 0 单独在 Player+0x204D8。
