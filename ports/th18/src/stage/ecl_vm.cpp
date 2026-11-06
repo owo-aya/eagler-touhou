@@ -1070,7 +1070,7 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
             const int label=b.extras[b.cursor++].i[0];
             b.appearing=true;b.x-=b.vx*4;b.y-=b.vy*4;
             if(label!=1)anm_set_label(vm,7+label);
-        } else vm->frame_counter=2; // Native Bullet+4bc is VM variable 0, not label 2.
+        } else vm->label=2; // 425ab9 writes VM+494; the second ANM tick consumes label 2.
         // 424fe0 runs 425c60 and the second tick before publishing draw position.
         bullet_extra_start(b);anm_vm_update_self(vm);vm->extra_x=b.x;vm->extra_y=b.y;
     }
