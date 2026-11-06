@@ -654,6 +654,25 @@ int32_t enemy_update_presentation(Enemy& e) {
     if(flags&1u)for(auto* vm:e.visual)if(vm)vm->local_slowdown=0;
     return enemy_update(e);
 }
+// 439480/4394a0: return an additional contribution to 42f199. Both
+// callbacks retain the incoming damage in their return value.
+static int32_t enemy_damage_variable(Enemy& e,int32_t damage) {
+    if(e.var[3]>0) {damage+=e.var[3];e.var[3]=0;}
+    return damage;
+}
+static int32_t enemy_damage_secondary(Enemy& e,int32_t damage) {
+    if(auto* vm=e.visual[1]) {
+        float position[3]={e.x,e.y,e.z};
+        position[1]+=24.0f;
+        const float size[2]={vm->scale_x*192.0f,vm->scale_y*32.0f};
+        uint32_t hit=0;
+        damage+=player_bullet_hit_test(position,size,0,&hit,nullptr,0,e.id,vm->rot_z);
+        position[1]+=32.0f;
+        damage+=player_bullet_hit_test(position,nullptr,48.0f,&hit,nullptr,0,e.id,0);
+    }
+    return damage;
+}
+
 static int32_t enemy_update(Enemy& e) {
     if(e.flag&0x40000)return 0;
     e.flag|=0x40000;
@@ -730,7 +749,7 @@ static int32_t enemy_update(Enemy& e) {
     if(e.flag&0x800u) {
         const float pos[3]={e.x,e.y,e.z};uint32_t hit=0;
         const int damage=player_bullet_hit_test(pos,(e.flag&0x1000)?e.hurtbox:nullptr,
-            (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,&e.last_hit_x,1,float(e.id),
+            (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,&e.last_hit_x,1,e.id,
             (e.flag&0x1000)?e.collision_angle:0.0f);
         if(damage!=0 && hit!=0){enemy_defeat(e);return 1;}
     }
@@ -742,14 +761,18 @@ static int32_t enemy_update(Enemy& e) {
         int damage=0;
         if(e.hurtbox[0]>0) {
             damage=player_bullet_hit_test(pos,(e.flag&0x1000)?e.hurtbox:nullptr,
-                (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,&e.last_hit_x,0,float(e.id),
+                (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,&e.last_hit_x,0,e.id,
                 (e.flag&0x1000)?e.collision_angle:0.0f);
             damage=int(float(damage) * *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(g_player)+0x47980));
         }
+        if(e.damage_callback)damage+=e.damage_callback(e,damage);
+        if(e.pending_damage>0){damage+=e.pending_damage;e.pending_damage=0;}
         if(g_player->state==0 || g_player->state==2)damage/=5;
         if(msg_active())damage=0;
-        if(hit==0)g_enemy_manager->field_b0+=damage;
-        else g_enemy_manager->field_ac+=damage<e.health?damage:e.health+(damage-e.health)/4;
+        if(damage>0) {
+            if(hit==0)g_enemy_manager->field_b0+=damage;
+            else g_enemy_manager->field_ac+=damage<e.health?damage:e.health+(damage-e.health)/4;
+        }
         if(bomb_active() && e.alpha<1){if(damage!=0 && e.alpha<=0)sound_play_se_at(36,e.x);damage=int(float(damage)*e.alpha);}
         if(damage!=0) {
             card_passive_damage_event();
@@ -2384,6 +2407,10 @@ static int32_t enemy_exec(void* host) {
     }
     case 630:stage_background_interrupt(arg_int(e,0));break;
     case 629:extra_aura_set(e,arg_float(e,0),uint32_t(arg_int(e,1)));break;
+    case 633: {
+        static int32_t (*const callbacks[])(Enemy&,int32_t)={nullptr,enemy_damage_variable,enemy_damage_secondary};
+        e.damage_callback=callbacks[arg_int(e,0)];break;
+    }
     case 632:
         e.special_callback=arg_int(e,0);
         *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&e)+0x6818)=0;break;

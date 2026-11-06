@@ -133,7 +133,8 @@ struct Enemy {
     int32_t damage_accum; // +0x6234
     uint32_t flags6238;  // +0x6238 位1 由构造清除
     int32_t drop_kind; // +0x623c primary item
-    uint8_t pad6240[0x6304 - 0x6240];
+    uint8_t pad6240[0x6300 - 0x6240];
+    int32_t pending_damage; // +0x6300 42f19d consumes a positive pending contribution
     int32_t death_se;        // +0x6304 = (enemy_id & 1) + 3
     int32_t death_script;    // +0x6308 默认由首轮 ECL 的槽 0 动画决定，ECL323 可覆盖
     int32_t death_resource;  // +0x630c 默认 effect.anm，ECL323 可覆盖
@@ -152,7 +153,9 @@ struct Enemy {
     int32_t boss_index; // +0x636c 由 ECL512 设置，flag 的 0x800000 位表示已登记
     uint8_t pad6370[0x67b4 - 0x6370];
     Enemy* self;  // +0x67b4 构造写 this，ECL VM 由此回指敌人
-    uint8_t pad67b8[0x6824 - 0x67b8];
+    uint8_t pad67b8[0x681c - 0x67b8];
+    int32_t (*damage_callback)(Enemy&,int32_t); // +0x681c ECL633 / 42f199
+    uint8_t pad6820[4];
     int32_t field6824;  // +0x6824 CreateEnemy 在首次 ECL 前取 DAT_004ccce4；ECL524 更新
     int32_t field6828;  // +0x6828 待结转统计权重：ECL500/569 登记，阶段/ECL570 消费，清场清零
     int32_t field682c;  // +0x682c

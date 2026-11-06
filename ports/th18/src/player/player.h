@@ -245,7 +245,7 @@ PlayerBullet* player_damage_rectangle(const float*pos,float angle,float width,fl
 // 返回：本次判定结算的伤害合计（每目标被 player+0x47984 = SHT[0x28] 上限夹住）。
 int32_t player_bullet_hit_test(const float* pos, const float* size, float radius,
                                uint32_t* out_hit, float* out_pos, int32_t mode,
-                               float enemy_id, float enemy_angle);
+                               int32_t enemy_id, float enemy_angle);
 
 // 射击脚本 VM：
 //   FUN_0045EA00 = 按 Power 选子程序、扫指令表、按计时器触发；

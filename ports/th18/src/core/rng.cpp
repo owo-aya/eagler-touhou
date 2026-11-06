@@ -45,10 +45,14 @@ float rng_float01() {
 }
 
 float rng_float_pm1() {
+    return rng_float_pm1(g_rng);
+}
+
+float rng_float_pm1(Rng& random) {
     // 402814/402815; integer RNG entries leave the FPU state unchanged.
     __asm { fwait }
     __asm { fninit }
-    return (float)rng_next() * 4.6566129e-10f - 1.0f;  // 2^-31 - 1
+    return (float)rng_next(random) * 4.6566129e-10f - 1.0f;  // 2^-31 - 1
 }
 
 float rng_float_angle() {

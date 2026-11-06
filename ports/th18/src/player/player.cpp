@@ -837,12 +837,13 @@ const PlayerBullet* player_bullet_at(int32_t index) {
 
 int32_t player_bullet_hit_test(const float* pos, const float* size, float radius,
                                uint32_t* out_hit, float* out_pos, int32_t mode,
-                               float enemy_id, float enemy_angle) {
+                               int32_t enemy_id, float enemy_angle) {
     // FUN_0045f0f0：计时器本帧未推进（hitstop）时不判定，且不改 out_hit（原版行 34）。
     Player* p = g_player;
     if (p->timer_state == p->unk_634) {
         return 0;
     }
+    if(out_hit)*out_hit=0; // 45f171: all five Bomb damage-query slots return zero.
     int32_t total = 0;
     bool group_seen[5]={};
     int32_t group_base_damage[5]={};
@@ -891,11 +892,11 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
             group_seen[group]=true;
             group_base_damage[group]=b.damage;
         }
-        if (enemy_id != 0.0f) {
-            if (static_cast<float>(b.last_hit_enemy) == enemy_id) {
+        if (enemy_id != 0) {
+            if (b.last_hit_enemy == enemy_id) {
                 continue;
             }
-            b.last_hit_enemy = static_cast<int32_t>(enemy_id);
+            b.last_hit_enemy = enemy_id;
         }
         if (out_hit != nullptr && (b.flags & 4u) != 0) {
             *out_hit = 1;
@@ -903,6 +904,7 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
         int32_t damage = b.damage;
         // 45f6a0 按攻击对象的命中处理器返回本次伤害。
         if (mode == 0) {
+            if(b.kind!=0)b.unk_094=enemy_id;
             if(b.kind==1) {
                 AttackObject& a=player_attack_pool(p)[b.attack_id];
                 if(a.handler_d==0x40c4f0) {
@@ -916,7 +918,17 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                     if(a.handler_d==1 || a.handler_d==5) {
                         // 45f9d0 / 460f30: both consume 4cf280 and create effect149.
                         // Only the needle reverses the angle and randomizes RGBA.
-                        float angle=a.motion.angle+(float(rng_next(card_rng()))*4.6566129e-10f-1.0f)*0.349065840f;
+                        const float random=rng_float_pm1(card_rng());
+                        const float spread=0.349065840f;
+                        float angle_jitter;
+                        // 45f9e8/460f48: multiply ST0 before the float store,
+                        // then add the rounded offset to Attack+64 with ADDSS.
+                        __asm {
+                            fld random
+                            fmul spread
+                            fstp dword ptr [angle_jitter]
+                        }
+                        float angle=a.motion.angle+angle_jitter;
                         for(int turn=0;turn<(a.handler_d==1?2:1);++turn) {
                             while(angle>3.141592741f)angle-=6.283185482f;
                             while(angle< -3.141592741f)angle+=6.283185482f;
