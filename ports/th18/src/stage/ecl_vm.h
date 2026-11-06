@@ -19,7 +19,7 @@
 // 全局：DAT_004cf2d0 = EnemyManager*，DAT_004cccdc = GameState 本体（+0x24 难度 0..3）。
 namespace stage {
 
-void laser_cancel_animation(float x,float y,int type,int color,bool rectangle);
+void laser_cancel_animation(float x,float y,float z,int type,int color,bool rectangle);
 
 struct Enemy;
 
