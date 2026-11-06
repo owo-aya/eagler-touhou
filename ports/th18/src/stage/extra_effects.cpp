@@ -103,10 +103,9 @@ ThreadStatus draw_auras(void*) {
     IDirect3DTexture9* aura_texture=gfx_sample_scene();
     gfx_select_camera(3);
     texture_state(device);device->SetTexture(0,aura_texture);
-    device->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);
-    device->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
-    device->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
-    device->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
+    AnmVm draw_state{};
+    draw_state.flags3=0x2000u; // Aura: blend 0, point filtering, wrap U/V.
+    anm_apply_blend(&draw_state);
     device->SetRenderState(D3DRS_ZENABLE,FALSE);
     device->SetRenderState(D3DRS_FOGENABLE,FALSE);
     device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
@@ -116,8 +115,6 @@ ThreadStatus draw_auras(void*) {
     device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
     device->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
     device->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
-    device->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATER);
-    device->SetRenderState(D3DRS_ALPHAREF,0);
     device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
     device->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
     device->SetRenderState(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
@@ -196,29 +193,24 @@ bool extra_lightning_update(AnmVm* vm) {
 }
 
 void extra_lightning_draw(AnmVm* vm) {
-    // 406090 draws an untextured line strip, using the per-point colors directly.
-    struct Vertex {float x,y,z,rhw;uint32_t color;};
+    // 4060ab applies VM state before the arena check, without a flags/alpha gate.
     auto& lightning=*static_cast<Lightning*>(vm->callback_object);
-    Vertex vertices[64];float position[3],shake_x,shake_y;
-    anm_vm_scene_position(vm,position);
-    gfx_get_camera_shake(gfx_current_camera(),shake_x,shake_y);
-    const float raster_scale = gfx_render_scale();
-    for(int n=0;n<lightning.time;++n)
-        vertices[n]={(position[0]+lightning.points[n][0]+shake_x)*raster_scale,
-                     (position[1]+lightning.points[n][1]+shake_y)*raster_scale,0,1,lightning.colors[n]};
-    auto* device=gfx_device();anm_apply_blend(vm);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
-    device->SetRenderState(D3DRS_LIGHTING,FALSE);
-    device->SetRenderState(D3DRS_ZENABLE,FALSE);
-    device->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
-    device->SetTexture(0,nullptr);
-    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_LINESTRIP,lightning.time-1,vertices,sizeof(Vertex));
-    ++anm_manager()->draw_count;
+    anm_apply_blend(vm);
+    float position[3];anm_vm_native_position(vm,position);
+    auto* manager=anm_manager();auto* vertices=manager->primitive_current;
+    // 40613e checks n+1 vertices, but 406279 advances only n vertices.
+    if(vertices+lightning.time+1>=manager->primitive_vertices+0x10000)return;
+    anm_flush_batch();
+    const auto& camera=gfx_anm_camera();
+    for(int n=0;n<lightning.time;++n) {
+        const float x=position[0]+lightning.points[n][0],y=position[1]+lightning.points[n][1];
+        vertices[n]={x*camera.scene_scale+camera.scene_x,y*camera.scene_scale+camera.scene_y,
+                     0,1,lightning.colors[n]};
+    }
+    anm_prepare_untextured();
+    gfx_device()->DrawPrimitiveUP(D3DPT_LINESTRIP,lightning.time-1,vertices,sizeof(AnmPrimitiveVertex));
+    manager->primitive_current+=lightning.time;
+    ++manager->draw_count;
 }
 
 void extra_lightning_free(AnmVm* vm) {
@@ -254,6 +246,7 @@ void extra_maple_spawn(AnmResource* resource) {
     auto* alpha=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm)+0x140);
     auto* clock=reinterpret_cast<int32_t*>(alpha);clock[0]=64;clock[1]=0;
     clock[5]=-1;clock[6]=0;alpha[7]=0;clock[8]=0;clock[9]=1;clock[10]=160;clock[11]=0;
+    vm->draw_layer=0; // 40771c, overriding script7's resource layer.
     anm_manage_vm(vm,nullptr);vm->node_flags=0;
 }
 
@@ -275,6 +268,17 @@ bool extra_maple_update(AnmVm* vm) {
     return (maple.colors[31]&0xff000000u)==0;
 }
 void extra_maple_draw(AnmVm* vm) {
+    auto* device=gfx_device();
+    DWORD fog,write;
+    device->GetRenderState(D3DRS_FOGENABLE,&fog);
+    if(fog!=TRUE) {anm_flush_batch();device->SetRenderState(D3DRS_FOGENABLE,TRUE);}
+    device->GetRenderState(D3DRS_ZWRITEENABLE,&write);
+    if(write!=FALSE) {anm_flush_batch();device->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);}
+    anm_flush_batch(); // 407d00 is unconditional, before ZFUNC and 480a50's flags gate.
+    device->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
+    if((vm->flags2&3)!=3)return; // 480a84..a8e: no alpha or flags3 gate.
+    const DWORD strip_write=(vm->flags2&0x2000u)==0;
+    if(strip_write!=FALSE) {anm_flush_batch();device->SetRenderState(D3DRS_ZWRITEENABLE,strip_write);}
     auto& maple=*static_cast<Maple*>(vm->callback_object);RibbonVertex vertices[64];
     for(int n=0;n<32;++n) {
         const Point p=maple.points[n],d=maple.directions[n];
@@ -285,18 +289,42 @@ void extra_maple_draw(AnmVm* vm) {
         vertices[n*2]={p.x-nx,p.y-ny,p.z,maple.colors[n],u,vm->uv[2][1]};
         vertices[n*2+1]={p.x+nx,p.y+ny,p.z,maple.colors[n],u,vm->uv[0][1]};
     }
-    auto* device=gfx_device();D3DMATRIX world{};world._11=world._22=world._33=world._44=1;
-    device->SetTransform(D3DTS_WORLD,&world);texture_state(device);anm_apply_blend(vm);
-    const DWORD filter=(vm->flags3&0x2000)?D3DTEXF_POINT:D3DTEXF_LINEAR;
-    device->SetSamplerState(0,D3DSAMP_MINFILTER,filter);
-    device->SetSamplerState(0,D3DSAMP_MAGFILTER,filter);
-    const D3DTEXTUREADDRESS address[]={D3DTADDRESS_WRAP,D3DTADDRESS_CLAMP,D3DTADDRESS_MIRROR};
-    device->SetSamplerState(0,D3DSAMP_ADDRESSU,address[(vm->flags3>>2)&3]);
-    device->SetSamplerState(0,D3DSAMP_ADDRESSV,address[vm->flags3&3]);
+    // 480ac0..b90: identity at +3d4, copied to +414 before scale/rotation.
+    std::memset(vm->matrix_src,0,sizeof(vm->matrix_src));
+    vm->matrix_src[0]=vm->matrix_src[5]=vm->matrix_src[10]=vm->matrix_src[15]=1;
+    std::memcpy(vm->matrix_world,vm->matrix_src,sizeof(vm->matrix_src));
+    // 480b94..bc0: own scale pairs; no parent scale or 4063d0 conversion here.
+    vm->matrix_world[0]*=vm->scale_extra_x*vm->scale_x;
+    vm->matrix_world[5]*=vm->scale_extra_y*vm->scale_y;
+    vm->flags2&=~8u;
+    // 480be3/bf3, 480c18/c28, 480c4d/c5d: matrix = matrix * RotationX/Y/Z.
+    using MatrixRotation=D3DMATRIX*(WINAPI*)(D3DMATRIX*,float);
+    using MatrixMultiply=D3DMATRIX*(WINAPI*)(D3DMATRIX*,const D3DMATRIX*,const D3DMATRIX*);
+    static const HMODULE d3dx=GetModuleHandleW(L"d3dx9_43.dll");
+    static const MatrixRotation rotations[]={
+        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationX")),
+        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationY")),
+        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationZ"))
+    };
+    static const auto multiply=reinterpret_cast<MatrixMultiply>(GetProcAddress(d3dx,"D3DXMatrixMultiply"));
+    auto* matrix=reinterpret_cast<D3DMATRIX*>(vm->matrix_world);
+    D3DMATRIX rotation;
+    const float angles[]={vm->rot_a,vm->rot_b,vm->rot_z};
+    for(int axis=0;axis<3;++axis)if(angles[axis]!=0) {
+        rotations[axis](&rotation,angles[axis]);
+        multiply(matrix,matrix,&rotation);
+    }
+    vm->flags2&=~4u;
+    D3DMATRIX world;std::memcpy(&world,vm->matrix_world,sizeof(world));
+    const auto* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
+    // 480c77..d12: local XYZ, then X += integer half-width only if origin/no parent.
+    world._41=vm->extra_x+vm->pos_x+offset[0];
+    if((vm->flags3&0x300000u) && !vm->parent)world._41+=float(int(640*gfx_render_scale())/2);
+    world._42=vm->extra_y+vm->pos_y+offset[1];world._43=vm->extra_z+vm->pos_z+offset[2];
+    device->SetTransform(D3DTS_WORLD,&world);anm_apply_blend(vm);
     device->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
-    device->SetRenderState(D3DRS_ZENABLE,TRUE);device->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
-    device->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
     device->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    texture_state(device);
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,62,vertices,sizeof(RibbonVertex));
 }
 void extra_maple_free(AnmVm* vm) {delete static_cast<Maple*>(vm->callback_object);vm->callback_object=nullptr;}

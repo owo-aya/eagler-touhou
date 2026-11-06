@@ -570,13 +570,6 @@ void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
     device->SetRenderState(D3DRS_ZWRITEENABLE, (vm->flags2 & 0x2000) == 0);
     anm_apply_blend(vm);
     device->SetTexture(0, static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
-    // 47d910: script 0=wrap, 1=clamp, 2=mirror (D3D 1/3/2).
-    const D3DTEXTUREADDRESS address[] = {D3DTADDRESS_WRAP, D3DTADDRESS_CLAMP, D3DTADDRESS_MIRROR};
-    device->SetSamplerState(0, D3DSAMP_ADDRESSU, address[(vm->flags3 >> 2) & 3]);
-    device->SetSamplerState(0, D3DSAMP_ADDRESSV, address[vm->flags3 & 3]);
-    const DWORD filter = (vm->flags3 & 0x2000) ? D3DTEXF_POINT : D3DTEXF_LINEAR;
-    device->SetSamplerState(0, D3DSAMP_MINFILTER, filter);
-    device->SetSamplerState(0, D3DSAMP_MAGFILTER, filter);
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
     ++anm_manager()->draw_count;
 }
@@ -853,9 +846,6 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
         device->SetRenderState(D3DRS_LIGHTING, FALSE);
         device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
         device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-        device->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
-        device->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
-        device->SetRenderState(D3DRS_ALPHAREF, 0);
         device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
         device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
         device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
@@ -929,18 +919,21 @@ ThreadStatus draw_fade(void*) {
                                {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
     IDirect3DDevice9* device = gfx_device();
     anm_flush_batch();
-    AnmVm blend{};
-    anm_apply_blend(&blend);
     device->SetTexture(0, nullptr);
     device->SetRenderState(D3DRS_ZENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
     device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
     device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
     device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
     device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
     device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA); // 475689; inherit other factors/test.
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    anm_reset_blend_cache(); // 4756df, after the fade rectangle's direct state override.
+    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
+    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
     return THREAD_CONTINUE;
 }
 }

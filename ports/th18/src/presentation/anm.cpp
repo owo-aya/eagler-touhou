@@ -111,6 +111,8 @@ ThreadStatus update_managed(void* context)
 
 AnmManager* g_manager = nullptr;
 int g_last_blend = -1;
+int g_last_filter = -1;
+uint8_t g_last_address_u = 0,g_last_address_v = 0;
 float g_screen_w = 1280.0f;
 float g_screen_h = 960.0f;
 
@@ -176,13 +178,6 @@ void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
         dev->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
         dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
         dev->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
-        const DWORD filter=(sampling&0x2000)?D3DTEXF_POINT:D3DTEXF_LINEAR;
-        dev->SetSamplerState(0,D3DSAMP_MINFILTER,filter);
-        dev->SetSamplerState(0,D3DSAMP_MAGFILTER,filter);
-        const D3DTEXTUREADDRESS address[]={D3DTADDRESS_WRAP,D3DTADDRESS_CLAMP,D3DTADDRESS_MIRROR};
-        const uint32_t address_u=(sampling>>2)&3,address_v=sampling&3;
-        if(address_u<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSU,address[address_u]);
-        if(address_v<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSV,address[address_v]);
     }
     batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;batch.depth=depth;
     batch.depth_write=depth_write;batch.fog=fog;
@@ -914,7 +909,10 @@ void anm_begin_batch() {
     g_sprite_batch.first_vertex=0;
     g_sprite_batch.texture=nullptr;
     g_sprite_batch.active=true;
-    g_last_blend=11;
+    anm_reset_blend_cache();
+    g_last_filter=-1; // 4553b0 resets +3120e0e; U/V cache bytes persist.
+    auto* manager=anm_manager();
+    manager->primitive_current=manager->primitive_first=manager->primitive_vertices;
 }
 void anm_flush_batch() {flush_sprite_batch();}
 void anm_end_batch() {
@@ -950,8 +948,9 @@ void anm_draw_layer(int layer)
     anm_unlock();
 }
 
-// sub_481210 / sub_480160：单 VM 绘制。这里统一按 type 8 的精灵绘制路径实现，
-// 其它类型的差异（线段/三角/雾/第二套贴图槽）待后续按原版函数补。
+void anm_reset_blend_cache() {g_last_blend=11;}
+
+// 47d910: blend, filtering, then U/V addressing; each transition submits first.
 void anm_apply_blend(AnmVm* vm)
 {
     IDirect3DDevice9* dev = gfx_device();
@@ -959,60 +958,90 @@ void anm_apply_blend(AnmVm* vm)
     if (g_last_blend != mode) {
         flush_sprite_batch(); // 47d932 precedes every blend-mode transition.
         g_last_blend = mode;
+        dev->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
         // sub_47d910先恢复独立alpha；406d00随后可覆盖它用于loading遮罩。
         dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
         dev->SetRenderState(D3DRS_SRCBLENDALPHA, D3DBLEND_ONE);
         dev->SetRenderState(D3DRS_DESTBLENDALPHA, D3DBLEND_ZERO);
         dev->SetRenderState(D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD);
+        switch ((vm->flags2 >> 5) & 15)
+        {
+        case 1:
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            break;
+        case 2:
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_REVSUBTRACT);
+            break;
+        case 0:
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            break;
+        case 3:
+            dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+            break;
+        case 4:
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_INVDESTCOLOR);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCCOLOR);
+            break;
+        case 5:
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+            break;
+        case 6:
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_INVSRCCOLOR);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            break;
+        case 7:
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTALPHA);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVDESTALPHA);
+            break;
+        case 8:
+        case 9:
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            dev->SetRenderState(D3DRS_BLENDOP, ((vm->flags2 >> 5) & 15) == 8 ? D3DBLENDOP_MIN : D3DBLENDOP_MAX);
+            break;
+        }
+        if(mode<=7 && mode!=2)dev->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
     }
-    dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    dev->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
-    dev->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
-    dev->SetRenderState(D3DRS_ALPHAREF, 0);
-    switch ((vm->flags2 >> 5) & 15)
-    {
-    case 1:
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-        break;
-    case 2:
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-        dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_REVSUBTRACT);
-        break;
-    case 0:
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-        break;
-    case 3:
-        dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
-        break;
-    case 4:
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_INVDESTCOLOR);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCCOLOR);
-        break;
-    case 5:
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
-        break;
-    case 6:
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_INVSRCCOLOR);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-        break;
-    case 7:
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTALPHA);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVDESTALPHA);
-        break;
-    case 8:
-    case 9:
-        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-        dev->SetRenderState(D3DRS_BLENDOP, ((vm->flags2 >> 5) & 15) == 8 ? D3DBLENDOP_MIN : D3DBLENDOP_MAX);
-        break;
+    // 47db8a/47dbf1/47dc4b: compare requested-state caches, not device values.
+    const int filtering=(vm->flags3>>13)&1;
+    if(g_last_filter!=filtering) {
+        flush_sprite_batch();
+        g_last_filter=filtering;
+        const DWORD filter=filtering?D3DTEXF_POINT:D3DTEXF_LINEAR;
+        dev->SetSamplerState(0,D3DSAMP_MINFILTER,filter);
+        dev->SetSamplerState(0,D3DSAMP_MAGFILTER,filter);
     }
+    const D3DTEXTUREADDRESS address[]={D3DTADDRESS_WRAP,D3DTADDRESS_CLAMP,D3DTADDRESS_MIRROR};
+    const uint32_t u=(vm->flags3>>2)&3,v=vm->flags3&3;
+    if(g_last_address_u!=u) {
+        flush_sprite_batch();
+        g_last_address_u=static_cast<uint8_t>(u);
+        if(u<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSU,address[u]);
+    }
+    if(g_last_address_v!=v) {
+        flush_sprite_batch();
+        g_last_address_v=static_cast<uint8_t>(v);
+        if(v<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSV,address[v]);
+    }
+    ++anm_manager()->draw_state_count; // 47dc9f, including unchanged/unknown modes.
+}
 
+void anm_prepare_untextured() {
+    auto* dev=gfx_device();
+    dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+    dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+    dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
+    dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
+    dev->SetTextureStageState(0,D3DTSS_COLORARG0,0);
+    dev->SetTextureStageState(0,D3DTSS_ALPHAARG0,0);
+    dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
 }
 
 namespace {
@@ -1337,27 +1366,190 @@ void draw_screen_sprite(AnmVm* vm,uint32_t type) {
     }
     if(type==5 || type==7)for(auto& vertex:g_screen_sprite)vertex.rhw=1;
 }
+void disable_depth_write() {
+    auto* dev=gfx_device();
+    DWORD write;
+    dev->GetRenderState(D3DRS_ZWRITEENABLE,&write);
+    if(write!=FALSE) {
+        flush_sprite_batch();
+        dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
+    }
+}
+
+AnmPrimitiveVertex primitive_vertex(float x,float y,uint32_t color) {
+    const auto& camera=gfx_anm_camera();
+    return {x*camera.scene_scale+camera.scene_x,y*camera.scene_scale+camera.scene_y,0,1,color};
+}
+
+void submit_untextured(D3DPRIMITIVETYPE type,int primitives,int vertices) {
+    auto* manager=anm_manager();
+    anm_prepare_untextured();
+    gfx_device()->DrawPrimitiveUP(type,primitives,manager->primitive_current,sizeof(AnmPrimitiveVertex));
+    manager->primitive_current+=vertices;
+    ++manager->draw_count;
+}
+
+// 481d90: each call, including both calls from 482b40, owns its capacity check.
+void draw_primitive_quad(const float* position,float width,float height,float angle,
+                         uint32_t primary,uint32_t secondary,unsigned ax,unsigned ay) {
+    auto* manager=anm_manager();
+    auto* vertices=manager->primitive_current;
+    if(vertices+4>=manager->primitive_vertices+0x10000)return;
+    flush_sprite_batch();
+    float c,s;
+    __asm {
+        fld angle
+        fsincos
+        fstp c
+        fstp s
+    }
+    const float left=ax==1?0:ax==2?-width:ax==3?height:-width*0.5f;
+    const float right=ax==0?width*0.5f:ax==1?width:ax==2?0:height;
+    const float top=ay==1?0:ay==2?-height:ay==3?height:-height*0.5f;
+    const float bottom=ay==0?height*0.5f:ay==1?height:ay==2?0:height;
+    const float x[]={left,right,left,right};
+    const float y[]={top,top,bottom,bottom};
+    for(int i=0;i<4;++i)
+        vertices[i]=primitive_vertex((x[i]*c-y[i]*s)+position[0],
+                                     (x[i]*s+y[i]*c)+position[1],i&1?secondary:primary);
+    disable_depth_write();
+    submit_untextured(D3DPT_TRIANGLESTRIP,2,4);
+}
+
+void draw_primitive_vm(AnmVm* vm,uint32_t type) {
+    float position[3];native_sprite_position(vm,position);
+    float width=vm->rot_x*vm->scale_x,height=vm->rot_y*vm->scale_y,angle=vm->rot_z;
+    if(vm->parent && (vm->flags3&0x40000u)==0) {
+        const auto* parent=static_cast<const AnmVm*>(vm->parent);
+        width*=parent->scale_x;height*=parent->scale_y;angle+=parent->rot_z;
+    }
+    const bool circle=type>=0x11 && type<=0x13;
+    if(!circle)anm_apply_blend(vm);
+    const unsigned mode=(vm->flags3>>22)&7;
+    if(mode==1 || mode==2) {
+        const float scale=mode==1?gfx_render_scale():gfx_render_scale()*0.5f;
+        width*=scale;height*=scale;
+    }
+    if(circle)anm_apply_blend(vm);
+    auto* manager=anm_manager();
+    auto* vertices=manager->primitive_current;
+    if(circle) {
+        const int n=static_cast<int>(vm->frame_counter);
+        const int count=type==0x11?n+2:type==0x12?n+1:(n+1)*2;
+        if(vertices+count>=manager->primitive_vertices+0x10000)return;
+        flush_sprite_batch();
+        if(type==0x11)vertices[0]=primitive_vertex(position[0],position[1],vm->color);
+        const float step=6.2831854820251465f/n;
+        for(int i=0;i<=n;++i) {
+            float x,y;
+            if(type==0x13) {
+                polar_position(angle,width-height*0.5f,&x,&y);
+                vertices[i*2]=primitive_vertex(x+position[0],y+position[1],vm->color);
+                polar_position(angle,width+height*0.5f,&x,&y);
+                vertices[i*2+1]=primitive_vertex(x+position[0],y+position[1],vm->color);
+            } else {
+                polar_position(angle,width,&x,&y);
+                vertices[i+(type==0x11)]=primitive_vertex(x+position[0],y+position[1],
+                                                        type==0x11?vm->color_alt:vm->color);
+            }
+            angle+=step;
+            int wraps=0;
+            while(angle>3.1415927410125732f) {
+                angle-=6.2831854820251465f;
+                if(wraps++>0x20)break;
+            }
+            while(angle<-3.1415927410125732f) {
+                angle+=6.2831854820251465f;
+                if(wraps++>0x20)break;
+            }
+        }
+        // 482c10 alone disables writes, submits again, then sets ZFUNC ALWAYS.
+        if(type==0x11) {
+            disable_depth_write();
+            flush_sprite_batch();
+            gfx_device()->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
+        }
+        submit_untextured(type==0x11?D3DPT_TRIANGLEFAN:type==0x12?D3DPT_LINESTRIP:D3DPT_TRIANGLESTRIP,
+                          type==0x13?n*2:n,count);
+        return;
+    }
+    const unsigned ax=(vm->flags2>>22)&3,ay=(vm->flags2>>24)&3;
+    const uint32_t primary=vm->color,secondary=vm->color_alt;
+    if(type==0x10 || type==0x14 || type==0x15 || type==0x16) {
+        const uint32_t right=type==0x14 || type==0x16?secondary:primary;
+        if(type==0x15 || type==0x16) {
+            const uint32_t faded_primary=(primary&0xffffffu)|((primary>>1)&0x7f000000u);
+            const uint32_t faded_right=(right&0xffffffu)|((right>>1)&0x7f000000u);
+            draw_primitive_quad(position,width+1,height+1,angle,faded_primary,faded_right,ax,ay);
+        }
+        draw_primitive_quad(position,width,height,angle,primary,right,ax,ay);
+        return;
+    }
+    const int count=type==0x1a?2:type==0x1b?5:3;
+    if(vertices+count>=manager->primitive_vertices+0x10000)return;
+    flush_sprite_batch();
+    float c,s;
+    __asm {
+        fld angle
+        fsincos
+        fstp c
+        fstp s
+    }
+    // The native default anchor branch (two-bit value 3) uses the other argument.
+    const float left=ax==1?0:ax==2?-width:ax==3?(type==0x1a?angle:height):-width*0.5f;
+    const float right=ax==0?width*0.5f:ax==1?width:ax==2?0:left;
+    const float top=ay==1?0:ay==2?-height:ay==3?height:-height*0.5f;
+    const float bottom=ay==0?height*0.5f:ay==1?height:ay==2?0:height;
+    const float middle=ay==0?0:ay==1?height*0.5f:ay==2?-height*0.5f:height;
+    const uint32_t end=(vm->flags2&0xe0000u)?secondary:primary;
+    if(type==0x1a) {
+        // 481846 -> 48188b -> 482590: primary/selected-end colors, X anchor only.
+        vertices[0]=primitive_vertex(left*c+position[0],left*s+position[1],primary);
+        vertices[1]=primitive_vertex(right*c+position[0],right*s+position[1],end);
+    } else {
+        // 4818fc -> 481951 -> 482170 (outline); 482810 triangle uses both anchors.
+        const float x[]={left,right,type==0x1b?right:left,left,left};
+        const float y[]={top,type==0x1b?top:middle,bottom,bottom,top};
+        for(int i=0;i<count;++i) {
+            const uint32_t color=type==0x1b?(i==1 || i==2?end:primary):(i==1?secondary:primary);
+            vertices[i]=primitive_vertex((x[i]*c-y[i]*s)+position[0],
+                                         (x[i]*s+y[i]*c)+position[1],color);
+        }
+    }
+    disable_depth_write();
+    submit_untextured(type==0x1c?D3DPT_TRIANGLESTRIP:D3DPT_LINESTRIP,
+                      type==0x1b?4:1,count);
+}
 } // namespace
 
 void anm_draw_vm(AnmVm* vm)
 {
+    // 481233: callbacks run before the flags gate; their return is ignored.
+    switch(vm->callback_index) {
+    case 8: msg_position_word(vm);break;
+    case 3: extra_lightning_draw(vm);break;
+    case 7: extra_maple_draw(vm);break;
+    }
     if ((vm->flags2 & 3) != 3)
         return;
     if ((vm->flags3 & 0x180) != 0)
         return;
-    if (vm->callback_index == 8) msg_position_word(vm);
-    if(vm->callback_index==3){flush_sprite_batch();extra_lightning_draw(vm);return;}
-    if(vm->callback_index==7){flush_sprite_batch();extra_maple_draw(vm);return;}
+    // 481273 -> 454820 precedes type dispatch, alpha rejection and clipping.
+    disable_depth_write();
     AnmManager* manager = anm_manager();
     const uint32_t render_type = (vm->flags2 >> 26) & 31;
     if(render_type<=7) {draw_screen_sprite(vm,render_type);return;}
+    if((render_type>=0x10 && render_type<=0x16) || (render_type>=0x1a && render_type<=0x1c)) {
+        draw_primitive_vm(vm,render_type);
+        return;
+    }
+    if(render_type==0xa || render_type==0x17 || render_type>=0x1d)return;
+    if((render_type==8 || render_type==0xf) && (vm->color>>24)==0 && (vm->color_alt>>24)==0)return;
     const bool batched=g_sprite_batch.active && render_type<=3;
     if(!batched)flush_sprite_batch();
     const bool background_3d = render_type == 8 && vm->draw_layer == 2 && stage::g_stage != nullptr;
-    const bool primitive = render_type == 0x10 || render_type == 0x11 || render_type == 0x12 || render_type == 0x13 || render_type == 0x14 ||
-                           render_type == 0x15 || render_type == 0x16 || render_type == 0x1c;
     IDirect3DTexture9* texture = static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture));
-    if (texture == nullptr && !primitive)
+    if (texture == nullptr)
         return;
 
     // 颜色：VM 颜色 × 管理器颜色乘数（原版右移 7 后 clamp）。
@@ -1406,11 +1598,11 @@ void anm_draw_vm(AnmVm* vm)
         // sub_47d910：混合由 op303 的 flags2 bit5..8 决定；op313 是坐标缩放。
         anm_apply_blend(vm);
 
-        dev->SetTexture(0, primitive ? nullptr : texture);
-        dev->SetTextureStageState(0, D3DTSS_COLOROP, primitive ? D3DTOP_SELECTARG2 : D3DTOP_MODULATE);
+        dev->SetTexture(0, texture);
+        dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
         dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
         dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-        dev->SetTextureStageState(0, D3DTSS_ALPHAOP, primitive ? D3DTOP_SELECTARG2 : D3DTOP_MODULATE);
+        dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
         dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
         dev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
     }
@@ -1422,12 +1614,6 @@ void anm_draw_vm(AnmVm* vm)
     if (render_type == 1 || (render_type >= 3 && render_type <= 8)) {
         const float* rotation = total_rotation(vm);
         rotation_x = rotation[0]; rotation_y = rotation[1]; rotation_z = rotation[2];
-    }
-    if (primitive) {
-        // 481210: primitives inherit the direct parent's angle, unlike sprites.
-        rotation_z = vm->rot_z;
-        if (vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0)
-            rotation_z += static_cast<const AnmVm*>(vm->parent)->rot_z;
     }
     const float cz = std::cos(rotation_z), sz = std::sin(rotation_z);
     const float cx = std::cos(rotation_x), sx = std::sin(rotation_x);
@@ -1442,7 +1628,7 @@ void anm_draw_vm(AnmVm* vm)
         // 481210 -> 47e8f0: these types ignore both local and inherited rotation.
         world._11=vm->scale_x;world._12=world._13=0;
         world._21=world._23=0;world._22=vm->scale_y;
-    } else if (render_type == 1 || render_type == 3 || primitive) {
+    } else if (render_type == 1 || render_type == 3) {
         // sub_481210 -> sub_47ed50：这两类是平面旋转精灵，仅使用Z角。
         // abcard12 同时写X/Z角；把X角送入D3D深度会裁掉大部分卡面。
         world._11 = cz * vm->scale_x;
@@ -1526,19 +1712,18 @@ void anm_draw_vm(AnmVm* vm)
     }
     if(!batched)set_matrix(dev, D3DTS_WORLD, world);
 
-    const float width = primitive ? vm->rot_x : vm->sprite_w;
-    const float height = primitive ? vm->rot_y : vm->sprite_h;
+    const float width = vm->sprite_w;
+    const float height = vm->sprite_h;
     const float half_w = width * 0.5f;
     const float half_h = height * 0.5f;
     const int anchor_x = (vm->flags2 >> 22) & 3;
     const int anchor_y = (vm->flags2 >> 24) & 3;
     const float left = (anchor_x == 1 ? 0.0f : (anchor_x == 2 ? -width : -half_w)) -
-                      (render_type == 8 || primitive ? 0.0f : vm->origin_x);
+                      (render_type == 8 ? 0.0f : vm->origin_x);
     const float top = (anchor_y == 1 ? 0.0f : (anchor_y == 2 ? -height : -half_h)) -
-                     (render_type == 8 || primitive ? 0.0f : vm->origin_y);
+                     (render_type == 8 ? 0.0f : vm->origin_y);
     const float right = left + width;
     const float bottom = top + height;
-    if (primitive) color = vm->color;
     uint32_t right_color = color;
     if (render_type == 0x14 || render_type == 0x16)
         right_color = vm->color_alt;
@@ -1554,112 +1739,9 @@ void anm_draw_vm(AnmVm* vm)
     vertices[3].v=(vm->uv[3][1]-vm->uv[1][1])*vm->uv_scale_v+vertices[1].v;
 
     if(!batched) {
-        const DWORD filter = (vm->flags3 & 0x2000) ? D3DTEXF_POINT : D3DTEXF_LINEAR;
-        dev->SetSamplerState(0, D3DSAMP_MINFILTER, filter);
-        dev->SetSamplerState(0, D3DSAMP_MAGFILTER, filter);
-        // 47d910: ANM 312 values 0/1/2 map to D3D wrap/clamp/mirror.
-        const D3DTEXTUREADDRESS address[3] = {D3DTADDRESS_WRAP, D3DTADDRESS_CLAMP, D3DTADDRESS_MIRROR};
-        const uint32_t address_u = (vm->flags3 >> 2) & 3;
-        const uint32_t address_v = vm->flags3 & 3;
-        if (address_u < 3) dev->SetSamplerState(0, D3DSAMP_ADDRESSU, address[address_u]);
-        if (address_v < 3) dev->SetSamplerState(0, D3DSAMP_ADDRESSV, address[address_v]);
-
         dev->SetFVF(kFvfSprite);
     }
-    // 481210's untextured primitives also bypass world/view/projection.
-    // Emitters use manager +d8/+dc (camera integer screen offsets), not
-    // +d0/+d4 (camera +fc/+100 shake). The port already maps camera origins
-    // into its final scene; none of these primitives inherits projection shake.
     const float raster_scale = gfx_render_scale();
-    const auto primitive_vertex = [&](float x, float y, uint32_t vertex_color) {
-        return ScreenVertex{x * 0.5f * raster_scale,
-                            y * 0.5f * raster_scale,
-                            0, 1, vertex_color, 0, 0};
-    };
-    const auto primitive_quad = [&](float extra_height) {
-        ScreenVertex screen[4];
-        for (int i = 0; i < 4; ++i) {
-            screen[i] = primitive_vertex(vertices[i].x * world._11 + vertices[i].y * world._21 + world._41,
-                                         vertices[i].x * world._12 + vertices[i].y * world._22 + world._42,
-                                         vertices[i].color);
-            // 482b40 grows the already raster-scaled height by one native pixel.
-            const float top_offset = anchor_y == 1 ? 0.0f : anchor_y == 2 ? -1.0f : -0.5f;
-            const float displacement = (top_offset + (i < 2 ? 0.0f : 1.0f)) * extra_height;
-            screen[i].x -= sz * displacement;
-            screen[i].y += cz * displacement;
-            if (extra_height != 0.0f)
-                screen[i].color = (screen[i].color & 0xffffffu) | ((screen[i].color >> 1) & 0x7f000000u);
-        }
-        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, screen, sizeof(ScreenVertex));
-    };
-    if (render_type == 0x11 || render_type == 0x12 || render_type == 0x13) {
-        const int segments = static_cast<int>(vm->frame_counter);
-        float radius = vm->rot_x * vm->scale_x;
-        float thickness = vm->rot_y * vm->scale_y;
-        if (vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0) {
-            const auto* parent = static_cast<const AnmVm*>(vm->parent);
-            radius *= parent->scale_x;
-            thickness *= parent->scale_y;
-        }
-        radius *= size_scale;
-        thickness *= size_scale;
-        const bool filled = render_type == 0x11;
-        const bool ring = render_type == 0x13;
-        std::vector<ScreenVertex> circle(ring ? (segments + 1) * 2 : segments + (filled ? 2 : 1));
-        if (filled) {
-            circle[0] = {world._41 * 0.5f * raster_scale, world._42 * 0.5f * raster_scale,
-                         0, 1, vm->color, 0, 0};
-        }
-        float angle = rotation_z;
-        const float angle_step = 6.283185482f / segments;
-        for (int i = 0; i <= segments; ++i) {
-            if (ring) {
-                // 483060: independent radius/width scales, inner then outer,
-                // both using +524 directly; the final pair is generated normally.
-                circle[i * 2] = primitive_vertex(
-                    world._41 + std::cos(angle) * (radius - thickness * 0.5f),
-                    world._42 + std::sin(angle) * (radius - thickness * 0.5f), vm->color);
-                circle[i * 2 + 1] = primitive_vertex(
-                    world._41 + std::cos(angle) * (radius + thickness * 0.5f),
-                    world._42 + std::sin(angle) * (radius + thickness * 0.5f), vm->color);
-            } else {
-                circle[i + (filled ? 1 : 0)] = primitive_vertex(
-                    world._41 + std::cos(angle) * radius,
-                    world._42 + std::sin(angle) * radius,
-                    filled ? vm->color_alt : vm->color);
-            }
-            angle += angle_step;
-            int wraps = 0;
-            while (angle > 3.1415927410125732f) {
-                angle -= 6.2831854820251465f;
-                if (wraps++ >= 0x21) break;
-            }
-            while (angle < -3.1415927410125732f) {
-                angle += 6.2831854820251465f;
-                if (wraps++ >= 0x21) break;
-            }
-        }
-        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-        dev->DrawPrimitiveUP(ring ? D3DPT_TRIANGLESTRIP : filled ? D3DPT_TRIANGLEFAN : D3DPT_LINESTRIP,
-                             ring ? segments * 2 : segments, circle.data(), sizeof(ScreenVertex));
-        ++manager->draw_count;
-        return;
-    }
-    if (render_type == 0x1c) {
-        // 482810: two left vertices use the primary color, the right tip the secondary.
-        const float x[3] = {left, right, left};
-        const float y[3] = {top, (top + bottom) * 0.5f, bottom};
-        ScreenVertex triangle[3];
-        for (int i = 0; i < 3; ++i)
-            triangle[i] = primitive_vertex(x[i] * world._11 + y[i] * world._21 + world._41,
-                                           x[i] * world._12 + y[i] * world._22 + world._42,
-                                           i == 1 ? vm->color_alt : vm->color);
-        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 1, triangle, sizeof(ScreenVertex));
-        ++manager->draw_count;
-        return;
-    }
     if (render_type == 9 || render_type == 0xd || render_type == 0xe)
     {
         // 47bef0 builds XYZRHW vertices; 480f70 submits them unchanged (FVF 144).
@@ -1729,15 +1811,7 @@ void anm_draw_vm(AnmVm* vm)
         manager->draw_count++;
         return;
     }
-    if (render_type == 0x15 || render_type == 0x16)
-    {
-        // 482b40: an extra native raster pixel and half alpha, then the normal quad.
-        primitive_quad(1.0f);
-        manager->draw_count++;
-    }
-    if (primitive) {
-        primitive_quad(0.0f);
-    } else if (render_type == 8 && !background_3d) {
+    if (render_type == 8 && !background_3d) {
         // 480160保留三维顶点，54950用屏幕平面的透视相机；不能把旋转后的Z压在0..1。
         // 世界XY仍使用本层已映射到最终Scene的原点，camera1的离屏裁剪在此等价折入viewport。
         D3DVIEWPORT9 previous_viewport;
@@ -1781,6 +1855,11 @@ void anm_draw_vm(AnmVm* vm)
         set_matrix(dev, D3DTS_PROJECTION, previous_projection);
     } else dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SpriteVertex));
     manager->draw_count++;
+}
+
+void anm_vm_native_position(const AnmVm* vm, float position[3])
+{
+    native_sprite_position(vm,position);
 }
 
 void anm_vm_scene_position(const AnmVm* vm, float position[3])
@@ -1997,7 +2076,7 @@ void anm_vm_reset(AnmVm* vm)
     vm->sprite_index = 0;
     vm->sprite_id = 0;
     vm->color = 0xffffffff;
-    vm->color_alt = 0xffffffff;
+    vm->color_alt = 0;
     vm->inherited_color = 0;
     vm->pos_x = 0.0f;
     vm->pos_y = 0.0f;

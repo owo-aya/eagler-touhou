@@ -232,12 +232,19 @@ struct AnmCopyRequest {
 };
 static_assert(sizeof(AnmCopyRequest)==0x28);
 
+struct AnmPrimitiveVertex {
+    float x,y,z,rhw;
+    uint32_t color;
+};
+
 // 全局 ANM 管理器（原版 DAT_0051f65c 是包含它的大对象，字段按字节偏移给出）。
 struct AnmManager {
     uint8_t  pad_000[0x20];
     AnmCopyRequest copy_requests[4]; // +20/+48/+70/+98; 4731b0 consumes before Present.
     uint32_t raw_script_count;   // +0x0c0 incremented by 477d60
-    uint8_t  pad_0c4[0x1c];
+    uint8_t  pad_0c4[4];
+    uint32_t draw_state_count;  // +0x0c8, 47dc9f increments every 47d910 call
+    uint8_t  pad_0cc[0x14];
     uint32_t draw_count;         // +0x0e0 本帧绘制数
     uint8_t  pad_0e4[0x60c];     // +0x0e4
     void*    queue_head;         // +0x6f0 绘制队列头（节点 = vm+0x574）
@@ -255,7 +262,11 @@ struct AnmManager {
     uint32_t vertex_buffer;      // +0x3120e18
     uint8_t  pad_batch[0x50];    // +0x3120e1c
     uint32_t batch_pending;      // +0x3120e6c 待提交顶点数
-    uint8_t  pad_tail[0x93abf4];  // 到颜色/计数器区
+    uint8_t  pad_textured[0x70000c];
+    AnmPrimitiveVertex primitive_vertices[0x10000]; // original +3820e7c, 0x140000 bytes
+    AnmPrimitiveVertex* primitive_current; // original +3960e7c; flush never rewinds it
+    AnmPrimitiveVertex* primitive_first; // original +3960e80; reset by 47e6e0
+    uint8_t  pad_tail[0xfabe0];  // Preserve the port's existing trailing-field layout.
     uint32_t queue_id;           // +0x39724ac 句柄计数
     uint8_t  color_r;            // +0x39724b0 全局颜色乘数
     uint8_t  color_g;            // +0x39724b1
@@ -299,10 +310,15 @@ void anm_end_batch();
 void anm_draw_vm(AnmVm* vm);
 // sub_47d910；loading406d00在此之后改独立alpha状态，再画effect194。
 void anm_apply_blend(AnmVm* vm);
+// Original blend-cache writes at 4554c8, 4558da, 4756df and device setup 4743d8.
+void anm_reset_blend_cache();
+// Shared diffuse-only TSS/FVF contract of 481d90..483060 and 406090.
+void anm_prepare_untextured();
 // 481d20：原生坐标四角，尚未经过Scene裁剪/合成；type0/2/3不旋转、type1旋转。
 void anm_vm_corners(AnmVm* vm, float corners[4][2]);
 // sub_4065a0：脚本位置、调用者位置、附加偏移与根变换合成到640x480场景坐标。
 void anm_vm_scene_position(const AnmVm* vm, float position[3]);
+void anm_vm_native_position(const AnmVm* vm, float position[3]);
 
 // sub_478580: VM 复位。
 void anm_vm_reset(AnmVm* vm);

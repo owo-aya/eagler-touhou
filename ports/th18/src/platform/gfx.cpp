@@ -64,6 +64,28 @@ static void release_scene_surface() {
     g_backbuffer = nullptr;
 }
 
+static void initialize_anm_device_state() {
+    // 4740d0's shared blend/alpha/sampler state, on CreateDevice and Reset.
+    g_dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    g_dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
+    g_dev->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+    g_dev->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+    g_dev->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+    g_dev->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
+    g_dev->SetRenderState(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
+    g_dev->SetRenderState(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
+    g_dev->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
+    g_dev->SetRenderState(D3DRS_ALPHAREF,1); // 4741ee
+    g_dev->SetRenderState(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL); // 474200
+    g_dev->SetSamplerState(0,D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+    g_dev->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+    g_dev->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSW,D3DTADDRESS_CLAMP);
+    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
+    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
+    anm_reset_blend_cache(); // 4743d8; U/V cache bytes are not reset here.
+}
+
 bool gfx_init(HWND hwnd) {
     g_hwnd = hwnd;
     g_d3d = Direct3DCreate9(D3D_SDK_VERSION);
@@ -93,6 +115,7 @@ bool gfx_init(HWND hwnd) {
     if (SUCCEEDED(hr)) {
         // 原ccfa0是跨Present保留的场景surface，458480暂停底图从这里取图。
         create_scene_surface();
+        initialize_anm_device_state(); // 473df0 -> 47409e -> 4740d0
         g_d3dx = LoadLibraryA("d3dx9_43.dll");
         g_load_surface = reinterpret_cast<LoadSurfaceFromSurface>(
             GetProcAddress(g_d3dx, "D3DXLoadSurfaceFromSurface"));
@@ -112,10 +135,7 @@ static bool reset_device() {
     if (FAILED(g_dev->Reset(&parameters))) return false;
     create_scene_surface();
     stage_background_create_depth();
-    g_dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
-    g_dev->SetRenderState(D3DRS_SRCBLENDALPHA, D3DBLEND_ONE);
-    g_dev->SetRenderState(D3DRS_DESTBLENDALPHA, D3DBLEND_ZERO);
-    g_dev->SetRenderState(D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD);
+    initialize_anm_device_state(); // 471d68 / 472d61 / 472f9c / 473169
     g_reset_pending = false;
     return true;
 }
@@ -327,6 +347,13 @@ IDirect3DTexture9* gfx_sample_scene() {
     anm_flush_batch(); // 455610: commit the source before changing its RT.
     // 455610/455530 keep @R on the GPU. Copy into a second render target
     // so the distortion never reads back into a MANAGED texture each frame.
+    // The port-only texture blit borrows these four device states. Native
+    // 455610 never writes samplers, so both actual old values and ANM caches survive.
+    DWORD min_filter,mag_filter,address_u,address_v;
+    g_dev->GetSamplerState(0,D3DSAMP_MINFILTER,&min_filter);
+    g_dev->GetSamplerState(0,D3DSAMP_MAGFILTER,&mag_filter);
+    g_dev->GetSamplerState(0,D3DSAMP_ADDRESSU,&address_u);
+    g_dev->GetSamplerState(0,D3DSAMP_ADDRESSV,&address_v);
     struct Vertex {float x,y,z,rhw,u,v;};
     const float right = 640 * g_render_scale - 0.5f, bottom = 480 * g_render_scale - 0.5f;
     const Vertex quad[]={{-0.5f,-0.5f,0,1,0,0},{right,-0.5f,0,1,1,0},
@@ -353,6 +380,21 @@ IDirect3DTexture9* gfx_sample_scene() {
     g_dev->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
     g_dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1);
     g_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex));
+    g_dev->SetSamplerState(0,D3DSAMP_MINFILTER,min_filter);
+    g_dev->SetSamplerState(0,D3DSAMP_MAGFILTER,mag_filter);
+    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSU,address_u);
+    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSV,address_v);
+    // 455878..455913: after the diffuse-only alpha fill, restore TSS/test,
+    // invalidate only blend (+3120e08), then set the inherited separate-alpha factors.
+    g_dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    g_dev->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
+    g_dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+    g_dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
+    anm_reset_blend_cache(); // 4558da: 11 is a blend sentinel, not a filter value.
+    g_dev->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_SRCALPHA);
+    g_dev->SetRenderState(D3DRS_DESTBLENDALPHA,D3DBLEND_ONE);
+    g_dev->SetRenderState(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
+    anm_flush_batch(); // 45591f, before the render-target switch.
     g_dev->SetTexture(0,nullptr);
     g_dev->SetRenderTarget(0,g_scene_surface);
     return g_scene_sample_texture;
