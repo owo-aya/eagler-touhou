@@ -104,6 +104,7 @@ static void initialize_anm_device_state() {
     g_dev->SetSamplerState(0,D3DSAMP_ADDRESSW,D3DTADDRESS_CLAMP);
     g_dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
     g_dev->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
+    g_dev->SetTextureStageState(0,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_COUNT2); // 47433d.
     anm_reset_blend_cache(); // 4743d8; U/V cache bytes are not reset here.
 }
 
@@ -397,7 +398,6 @@ IDirect3DTexture9* gfx_sample_scene() {
     g_dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
     g_dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
     g_dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-    g_dev->SetTextureStageState(0,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE);
     g_dev->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);
     g_dev->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
     g_dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);

@@ -842,6 +842,7 @@ ThreadStatus draw_fade(void*) {
     device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA); // 475689; inherit other factors/test.
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    anm_manager()->cached_sprite=nullptr; // 4756cb: the rectangle invalidates Texture0's pointer.
     anm_reset_blend_cache(); // 4756df, after the fade rectangle's direct state override.
     device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
     device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);

@@ -127,7 +127,10 @@ struct AnmVm {
     float    scale_x;            // +0x054
     float    scale_y;            // +0x058
     float    scale_extra_x;      // +0x05c 原版第二套X缩放
-    uint8_t  pad_060[0x10];      // +0x060 port transform fields live below.
+    float    scale_extra_y;      // +0x060 原版第二套Y缩放
+    float    scale_velocity_x;   // +0x064
+    float    scale_velocity_y;   // +0x068
+    uint8_t  pad_06c[4];         // +0x06c UV scale lives at +00c in the port.
     uint8_t  pad_070[0x04];      // +0x070
     float    rot_x;              // +0x074 图元宽/圆半径（611）
     float    rot_y;              // +0x078 图元高/圆环线宽（611）
@@ -146,10 +149,7 @@ struct AnmVm {
     float    uv_velocity_v;      // +0x3d0 op426
     float    matrix_src[16];     // +0x3d4 变换源（16 float）
     float    matrix_world[16];   // +0x414 传给 D3DTS_WORLD 的世界矩阵
-    float    scale_velocity_x;   // +0x454 端口保存原版+0x64
-    float    scale_velocity_y;   // +0x458 端口保存原版+0x68
-    float    scale_extra_y;      // +0x45c 端口保存原版+0x60第二Y缩放
-    uint8_t  pad_460[0x34];      // +0x460
+    float    texture_matrix[16]; // +0x454 477b00's Texture0 source matrix
     int32_t  label;              // +0x494 等待的 label（sub_488be0 写入，解释器命中 op5 后清零）
     // +0x498 原版未用；本层存当前脚本表项（op 300 设置，绘制时取段号/贴图）。
     const AnmScriptEntry* script; // +0x498
@@ -219,8 +219,9 @@ static_assert(offsetof(AnmVm, label) == 0x494, "AnmVm::label");
 static_assert(offsetof(AnmVm, color) == 0x524, "AnmVm::color");
 static_assert(offsetof(AnmVm, flags2) == 0x534, "AnmVm::flags2");
 static_assert(offsetof(AnmVm, handle) == 0x544, "AnmVm::handle");
-static_assert(offsetof(AnmVm, scale_velocity_x) == 0x454, "AnmVm::scale_velocity_x");
-static_assert(offsetof(AnmVm, scale_extra_y) == 0x45c, "AnmVm::scale_extra_y");
+static_assert(offsetof(AnmVm, texture_matrix) == 0x454, "AnmVm::texture_matrix");
+static_assert(offsetof(AnmVm, scale_velocity_x) == 0x064, "AnmVm::scale_velocity_x");
+static_assert(offsetof(AnmVm, scale_extra_y) == 0x060, "AnmVm::scale_extra_y");
 static_assert(offsetof(AnmVm, parent) == 0x5c0, "AnmVm::parent");
 static_assert(offsetof(AnmVm, extra_x) == 0x5f0, "AnmVm::extra_x");
 
@@ -258,7 +259,7 @@ struct AnmManager {
     uint32_t cached_texture;     // +0x3120e04 缓存的 SetTexture
     uint8_t  fvf_state;          // +0x3120e0a 当前 FVF/顶点格式状态
     uint8_t  tex_stage_state;    // +0x3120e0f 当前 TSS 状态
-    uint32_t cached_script;      // +0x3120e14
+    const AnmSpriteEntry* cached_sprite; // native +3120e14, shared by 480160/480a50
     uint32_t vertex_buffer;      // +0x3120e18
     uint8_t  pad_batch[0x50];    // +0x3120e1c
     uint32_t batch_pending;      // +0x3120e6c 待提交顶点数
@@ -308,6 +309,8 @@ void anm_flush_batch();
 void anm_end_batch();
 // sub_481210: 绘制单个 VM（按类型分派）。
 void anm_draw_vm(AnmVm* vm);
+// 480160/480a50 share Texture0 and its sprite-pointer cache.
+void anm_apply_texture_transform(AnmVm* vm);
 // sub_47d910；loading406d00在此之后改独立alpha状态，再画effect194。
 void anm_apply_blend(AnmVm* vm);
 // Original blend-cache writes at 4554c8, 4558da, 4756df and device setup 4743d8.

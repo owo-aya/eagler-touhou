@@ -62,7 +62,6 @@ void texture_state(IDirect3DDevice9* device) {
     device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
     device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
     device->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
-    device->SetTextureStageState(0,D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_DISABLE);
 }
 
 ThreadStatus draw_auras(void*) {
@@ -320,6 +319,7 @@ void extra_maple_draw(AnmVm* vm) {
     device->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
     device->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
     texture_state(device);
+    anm_apply_texture_transform(vm); // 480a50 shares the last 480160 Texture0.
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,62,vertices,sizeof(RibbonVertex));
 }
 void extra_maple_free(AnmVm* vm) {delete static_cast<Maple*>(vm->callback_object);vm->callback_object=nullptr;}

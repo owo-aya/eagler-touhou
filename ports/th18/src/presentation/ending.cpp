@@ -310,6 +310,7 @@ ThreadStatus draw_fade(void* context) {
     device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
     device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
     device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    anm_manager()->cached_sprite=nullptr; // 4754e0, shared by the native fade callbacks.
     return THREAD_CONTINUE;
 }
 } // namespace

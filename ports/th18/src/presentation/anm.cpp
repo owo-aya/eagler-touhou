@@ -903,6 +903,7 @@ void anm_begin_batch() {
     anm_reset_blend_cache();
     g_last_filter=-1; // 4553b0 resets +3120e0e; U/V cache bytes persist.
     auto* manager=anm_manager();
+    manager->cached_sprite=nullptr; // 4553b0: invalidate the pointer, retain Texture0.
     manager->primitive_current=manager->primitive_first=manager->primitive_vertices;
 }
 void anm_flush_batch() {flush_sprite_batch();}
@@ -940,6 +941,23 @@ void anm_draw_layer(int layer)
 }
 
 void anm_reset_blend_cache() {g_last_blend=11;}
+
+void anm_apply_texture_transform(AnmVm* vm) {
+    auto* manager=anm_manager();
+    const auto* sprite=&manager->resources[vm->anm_table_index]->sprites[vm->sprite_id];
+    // 480847/480da4 deliberately omit Voffset: a same-sprite VM can inherit it.
+    if(manager->cached_sprite!=sprite || vm->uv_offset_u!=0 ||
+       vm->uv_scale_u!=1 || vm->uv_scale_v!=1) {
+        manager->cached_sprite=sprite;
+        D3DMATRIX matrix;
+        std::memcpy(&matrix,vm->texture_matrix,sizeof(matrix));
+        matrix._11=vm->uv_scale_u*vm->texture_matrix[0];
+        matrix._22=vm->uv_scale_v*vm->texture_matrix[5];
+        matrix._31=vm->uv[0][0]+vm->uv_offset_u;
+        matrix._32=vm->uv[0][1]+vm->uv_offset_v;
+        gfx_device()->SetTransform(D3DTS_TEXTURE0,&matrix);
+    }
+}
 
 // 47d910: blend, filtering, then U/V addressing; each transition submits first.
 void anm_apply_blend(AnmVm* vm)
@@ -1767,6 +1785,12 @@ void anm_draw_vm(AnmVm* vm)
     vertices[2].v=(vm->uv[2][1]-vm->uv[0][1])*vm->uv_scale_v+vertices[0].v;
     vertices[3].v=(vm->uv[3][1]-vm->uv[1][1])*vm->uv_scale_v+vertices[1].v;
 
+    if(geometry_type==8) {
+        // 485110's XYZ vertex buffer carries unit UVs; Texture0 supplies the atlas.
+        for(int i=0;i<4;++i) {vertices[i].u=float(i&1);vertices[i].v=float(i>>1);}
+        anm_apply_texture_transform(vm);
+    }
+
     if(!batched) {
         dev->SetFVF(kFvfSprite);
     }
@@ -1985,6 +2009,10 @@ void anm_set_sprite(AnmVm* vm, AnmResource* res, int sprite)
     vm->matrix_src[5] = entry.height * 0.00390625f;
     vm->matrix_src[10] = vm->matrix_src[15] = 1.0f;
     std::memcpy(vm->matrix_world, vm->matrix_src, sizeof(vm->matrix_world));
+    std::memset(vm->texture_matrix,0,sizeof(vm->texture_matrix));
+    vm->texture_matrix[0]=(entry.width/entry.texture_width)*entry.texture_scale_x;
+    vm->texture_matrix[5]=(entry.height/entry.texture_height)*entry.texture_scale_y;
+    vm->texture_matrix[10]=vm->texture_matrix[15]=1.0f;
     vm->texture = res->segment_textures[entry.segment_index];
     vm->sprite_index = sprite;
     vm->sprite_id = static_cast<uint16_t>(sprite);
@@ -2126,6 +2154,7 @@ void anm_vm_reset(AnmVm* vm)
     vm->scale_y = 1.0f;
     vm->scale_extra_x = vm->scale_extra_y = 1.0f;
     vm->scale_velocity_x = vm->scale_velocity_y = 0;
+    std::memset(vm->texture_matrix,0,sizeof(vm->texture_matrix));
     *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm) + 0x4d8) = 1.0f;
     *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm) + 0x4dc) = 3.1415927410125732f;
     *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(vm) + 0x4e0) = 0x10000;
