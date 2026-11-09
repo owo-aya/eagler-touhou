@@ -24,7 +24,7 @@ struct BackgroundQuad {
 };
 struct BackgroundObject {
     int layer;
-    bool active; // Original STD object byte +3 bit0; task enable is a separate field.
+    StdObjectHeader* definition;
     std::vector<BackgroundQuad> quads;
 };
 struct BackgroundOverlay {
@@ -43,7 +43,7 @@ struct Background {
     uint8_t* raw_data = nullptr;
     uint8_t* data = nullptr;
     const uint8_t* script = nullptr;
-    const StdFace* instances = nullptr;
+    StdFace* instances = nullptr;
     AnmResource* anm = nullptr;
     IDirect3DSurface9* depth = nullptr;
     std::vector<BackgroundObject> objects;
@@ -86,6 +86,8 @@ struct Background {
     GfxAnmCamera anm_camera{};
     Vec3 right{};
     Vec3 view_up{};
+    float cull_distance_squared = 9610000.0f; // 41b850: +3418 = 0x4b12a310.
+    int visible_instances = 0, rejected_instances = 0, drawn_quads = 0; // +3468/+346c/+3470.
 };
 
 Background* g_background = nullptr;
@@ -225,6 +227,7 @@ void run_script(Background& bg) {
             for (BackgroundOverlay& overlay : bg.overlays)
                 if (overlay.vm != nullptr) anm_interrupt(overlay.vm, i[0] + 7);
             break;
+        case 20: bg.cull_distance_squared = f[0] * f[0]; break;
         case 21: {
             float* block = bg.fov_interp;
             std::memset(block, 0, sizeof(bg.fov_interp));
@@ -401,45 +404,42 @@ D3DMATRIX identity() {
 void setup_camera(Background& bg) {
     const Vec3 eye = add(bg.eye, bg.eye_offset);
     const Vec3 forward = bg.direction;
-    bg.right = normalized(cross(bg.up, forward));
+    const Vec3 target = add(eye, forward);
+    using LookAt = D3DMATRIX*(WINAPI*)(D3DMATRIX*, const Vec3*, const Vec3*, const Vec3*);
+    using Perspective = D3DMATRIX*(WINAPI*)(D3DMATRIX*, float, float, float, float);
+    using Normalize = Vec3*(WINAPI*)(Vec3*, const Vec3*);
+    static const HMODULE d3dx = GetModuleHandleW(L"d3dx9_43.dll");
+    static const auto look_at = reinterpret_cast<LookAt>(GetProcAddress(d3dx, "D3DXMatrixLookAtLH"));
+    static const auto perspective = reinterpret_cast<Perspective>(GetProcAddress(d3dx, "D3DXMatrixPerspectiveFovLH"));
+    static const auto normalize = reinterpret_cast<Normalize>(GetProcAddress(d3dx, "D3DXVec3Normalize"));
+    // 41f950 preserves the float addition eye+direction before LookAt subtracts eye.
+    const Vec3 right = cross(bg.up, forward);
+    normalize(&bg.right, &right);
     bg.view_up = cross(forward, bg.right);
-    D3DMATRIX& view = bg.view;
-    view = identity();
-    view._11 = bg.right.x; view._21 = bg.right.y; view._31 = bg.right.z;
-    view._12 = bg.view_up.x; view._22 = bg.view_up.y; view._32 = bg.view_up.z;
-    view._13 = forward.x; view._23 = forward.y; view._33 = forward.z;
-    view._41 = -dot(bg.right, eye); view._42 = -dot(bg.view_up, eye); view._43 = -dot(forward, eye);
-    D3DMATRIX& projection = bg.projection;
-    projection = {};
-    // 00454b20 / 0041f950 render the STD through a 408x472 viewport, then
-    // retain its centred 384x448 gameplay rectangle. Fold that crop into
-    // the projection while drawing directly to the gameplay viewport.
-    projection._22 = (472.0f / 448.0f) / std::tan(bg.fov * 0.5f);
-    projection._11 = projection._22 / (384.0f / 448.0f);
-    projection._33 = 8000.0f / (8000.0f - 30.0f);
-    projection._34 = 1.0f;
-    projection._43 = -30.0f * projection._33;
-    float shake_x, shake_y;
-    gfx_get_camera_shake(3, shake_x, shake_y);
-    projection._31 = 2.0f * shake_x / 384.0f;
-    projection._32 = -2.0f * shake_y / 448.0f;
-    // 41f950 publishes these once for the pass; sprites only read the camera.
     GfxAnmCamera& camera=bg.anm_camera;
     const float scale=gfx_render_scale();
+    look_at(&camera.view, &eye, &target, &bg.up);
+    perspective(&camera.projection,bg.fov,float(camera.viewport.Width)/float(camera.viewport.Height),30,8000);
     camera.background=true;
     // The stored native viewport survives until the STD is recreated; the
     // compositor's output size follows the current native resolution.
     camera.scene_scale=camera.offscreen?scale:1;
     camera.scene_x=camera.offscreen?224*scale-320*scale*scale:0;
     camera.scene_y=camera.offscreen?16*scale-(480*scale-448)*0.5f*scale:0;
-    camera.view=bg.view;
-    camera.projection={};
-    const float cotangent=1.0f/std::tan(bg.fov*0.5f);
-    camera.projection._11=cotangent*camera.viewport.Height/camera.viewport.Width;
-    camera.projection._22=cotangent;
-    camera.projection._33=8000.0f/7970.0f;
-    camera.projection._34=1;
-    camera.projection._43=-30*camera.projection._33;
+    // The GPU draws directly to the final game rectangle. Fold only the native
+    // viewport/crop composition into its projection; CPU geometry keeps 41f950's matrices.
+    bg.view=camera.view;
+    bg.projection=camera.projection;
+    const float x_scale=float(camera.viewport.Width)*camera.scene_scale/(384*scale);
+    const float y_scale=float(camera.viewport.Height)*camera.scene_scale/(448*scale);
+    bg.projection._11*=x_scale;
+    bg.projection._22*=y_scale;
+    bg.projection._31=2*(camera.viewport.X*camera.scene_scale+camera.scene_x-32*scale)/(384*scale)+x_scale-1;
+    bg.projection._32=1-2*(camera.viewport.Y*camera.scene_scale+camera.scene_y-16*scale)/(448*scale)-y_scale;
+    float shake_x, shake_y;
+    gfx_get_camera_shake(3, shake_x, shake_y);
+    bg.projection._31+=2*shake_x/384;
+    bg.projection._32-=2*shake_y/448;
     camera.eye[0]=bg.eye.x;camera.eye[1]=bg.eye.y;camera.eye[2]=bg.eye.z;
     camera.reference[0]=bg.right.x;camera.reference[1]=bg.right.y;camera.reference[2]=bg.right.z;
     camera.fog_start=bg.fog[0];camera.fog_end=bg.fog[1];
@@ -447,6 +447,44 @@ void setup_camera(Background& bg) {
     camera.fog_color=bg.fog_color;
     camera.shake_x=shake_x*scale;camera.shake_y=shake_y*scale;
     gfx_publish_background_camera(camera);
+}
+
+// 41ca90: the object header supplies its centre and all three bounding dimensions.
+bool object_visible(const Background& bg,const StdObjectHeader& object,const StdFace& instance) {
+    const Vec3 eye=add(bg.eye,bg.eye_offset);
+    const Vec3 delta{(instance.x+object.x)-eye.x,(instance.y+object.y)-eye.y,(instance.z+object.z)-eye.z};
+    if(dot(delta,delta)>bg.cull_distance_squared)return false;
+    const float x0=object.x-object.width*0.5f,x1=object.x+object.width*0.5f;
+    const float y0=object.y-object.height*0.5f,y1=object.y+object.height*0.5f;
+    const float half_depth=object.depth*0.5f;
+    const float z0=object.z-half_depth,z1=object.z+half_depth;
+    const Vec3 points[16]={
+        {x1,y1,z1},{x1,y1,z0},{x1,y0,z1},{x1,y0,z0},
+        {x0,y1,z1},{x0,y1,z0},{x0,y0,z1},{x0,y0,z0},
+        {object.x,y0,z0},{object.x,y1,z0},{object.x,y0,z1},{object.x,y1,z1},
+        {object.x,y0,object.z},{object.x,y1,object.z},
+        {object.x,y0,object.z-half_depth*0.5f},{object.x,y1,object.z+half_depth*0.5f}
+    };
+    D3DMATRIX world=identity();
+    world._41=instance.x;world._42=instance.y;world._43=instance.z;
+    using ProjectArray=Vec3*(WINAPI*)(Vec3*,UINT,const Vec3*,UINT,const D3DVIEWPORT9*,
+        const D3DMATRIX*,const D3DMATRIX*,const D3DMATRIX*,UINT);
+    static const auto project=reinterpret_cast<ProjectArray>(
+        GetProcAddress(GetModuleHandleW(L"d3dx9_43.dll"),"D3DXVec3ProjectArray"));
+    Vec3 projected[16];
+    const auto& camera=bg.anm_camera;
+    project(projected,sizeof(Vec3),points,sizeof(Vec3),&camera.viewport,&camera.projection,&camera.view,&world,16);
+    // 4734e0 produces 56aca4/8 from internal dimensions; the rectangle itself
+    // remains 384x448 native pixels, including at 960/1280 internal resolution.
+    const float left=float((int(640*gfx_render_scale())-384)/2);
+    const float top=float((int(480*gfx_render_scale())-448)/2);
+    const float right=left+384,bottom=top+448;
+    float max_x=left-8,min_x=right+8,max_y=top-8,min_y=bottom+8;
+    for(const Vec3& point:projected)if(point.z>=0 && point.z<=1) {
+        max_x=std::max(point.x,max_x);min_x=std::min(point.x,min_x);
+        min_y=std::min(point.y,min_y);max_y=std::max(point.y,max_y);
+    }
+    return max_x>=left && min_x<=right && max_y>=top && min_y<=bottom;
 }
 
 void draw_quad(Background&, BackgroundQuad& quad, const StdFace& instance) {
@@ -546,14 +584,14 @@ bool stage_background_create(const char* std_name) {
         return false;
     }
     bg.script = bg.data + header.script_offset;
-    bg.instances = reinterpret_cast<const StdFace*>(bg.data + header.faces_offset);
+    bg.instances = reinterpret_cast<StdFace*>(bg.data + header.faces_offset);
     const auto* offsets = reinterpret_cast<const uint32_t*>(bg.data + sizeof(StdHeader));
     bg.objects.resize(header.nb_objects);
     for (int object_index = 0; object_index < header.nb_objects; ++object_index) {
-        const auto* object = reinterpret_cast<const StdObjectHeader*>(bg.data + offsets[object_index]);
+        auto* object = reinterpret_cast<StdObjectHeader*>(bg.data + offsets[object_index]);
         BackgroundObject& output = bg.objects[object_index];
-        output.layer = object->unknown & 255;
-        output.active = (object->unknown & 0x100u) != 0;
+        output.layer = static_cast<int8_t>(object->unknown);
+        output.definition = object;
         const auto* definition = reinterpret_cast<const StdQuad*>(object + 1);
         while (definition->unknown != 0xffff) {
             // 41b850 only allocates zeroed quad state; 443e60 binds it later.
@@ -591,7 +629,8 @@ void stage_background_initialize_quads() {
     bg.render->flags |= 2;
     bg.render_upper->flags |= 2;
     for (BackgroundObject& object : bg.objects) {
-        object.active = true; // 443e60 writes byte +3 = 1 before its quad loop.
+        // 443e60 writes byte +3 = 1, retaining the signed layer byte +2.
+        object.definition->unknown=(object.definition->unknown&0xffu)|0x100u;
         for (BackgroundQuad& quad : object.quads) {
             anm_vm_bind_script(quad.vm, bg.anm, quad.definition->script_index);
             quad.vm->parent = nullptr;
@@ -636,13 +675,13 @@ static void update_background(Background& bg) {
         // 41c1ad gates only object quads by STD byte +3 bit0. The STD script
         // below still advances before 443e60 binds and activates those quads.
         for (BackgroundObject& object : bg.objects) {
-            if (!object.active) continue;
+            if ((object.definition->unknown&0x100u)==0) continue;
             int alive = 0;
             for (BackgroundQuad& quad : object.quads) {
                 anm_vm_update(quad.vm);
                 if (quad.vm->script_cursor >= 0) ++alive;
             }
-            if (alive == 0) object.active = false; // 41c213
+            if (alive == 0)object.definition->unknown&=~0x100u; // 41c213
         }
         run_script(bg);
     }
@@ -743,6 +782,7 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     device->SetRenderState(D3DRS_FOGSTART, fog_start);
     device->SetRenderState(D3DRS_FOGEND, fog_end);
     device->SetRenderState(D3DRS_RANGEFOGENABLE, FALSE);
+    if(first_layer==0)bg.visible_instances=bg.rejected_instances=bg.drawn_quads=0;
     if(visible)gfx_set_fog(true); // 41c60a / 41c913, before the layer calls.
     for (int layer = first_layer; visible && layer < last_layer; ++layer) {
         for (BackgroundOverlay& overlay : bg.overlays)
@@ -764,10 +804,21 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
         device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
         device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
         device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-        for (const StdFace* instance = bg.instances; instance->object_id != 0xffff; ++instance) {
+        for (StdFace* instance = bg.instances; instance->object_id != 0xffff; ++instance) {
             BackgroundObject& object = bg.objects[instance->object_id];
-            if (object.layer == layer)
-                for (BackgroundQuad& quad : object.quads) draw_quad(bg, quad, *instance);
+            if (object.layer != layer)continue;
+            if(!object_visible(bg,*object.definition,*instance)) {
+                instance->unknown1&=~1u;
+                ++bg.rejected_instances;
+                continue;
+            }
+            object.definition->unknown|=0x200u;
+            for (BackgroundQuad& quad : object.quads)if(quad.definition->unknown==0) {
+                draw_quad(bg,quad,*instance);
+                ++bg.drawn_quads;
+            }
+            instance->unknown1|=1u;
+            ++bg.visible_instances;
         }
         gfx_set_depth_write(false); // 41d210: each layer closes the shared VM write state.
     }
