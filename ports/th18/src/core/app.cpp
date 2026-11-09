@@ -80,20 +80,21 @@ ThreadStatus update_transition(void* context) {
     auto* transition = static_cast<LoadingTransition*>(context);
     int finished = 0;
     for (AnmVm* vm : transition->panels) {
-        anm_vm_update(vm);
-        finished += vm->script_cursor < 0 && !(vm->flags2 & 1);
+        finished += anm_vm_update(vm);
     }
-    if (finished < 4) anm_vm_update(transition->pattern);
-    ++transition->frames;
-    // 406c80: all four exit scripts end, or label 1 has run for 60 frames.
-    if (finished == 4 || (transition->closing && transition->frames >= 60)) {
-        thread_remove(transition->render);
-        release_transition_vms(transition);
-        g_loading_transition = nullptr;
-        delete transition;
-        return THREAD_DONE;
+    // 406cb7 skips both the pattern and +1e40 when all four calls return 1.
+    if (finished < 4) {
+        anm_vm_update(transition->pattern);
+        ++transition->frames;
+        if (!transition->closing || transition->frames < 60)
+            return THREAD_CONTINUE;
     }
-    return THREAD_CONTINUE;
+    // 4880b6/4880c2 retires the native root before the next render pass.
+    thread_remove(transition->render);
+    release_transition_vms(transition);
+    g_loading_transition = nullptr;
+    delete transition;
+    return THREAD_DONE;
 }
 
 ThreadStatus draw_transition(void* context) {
