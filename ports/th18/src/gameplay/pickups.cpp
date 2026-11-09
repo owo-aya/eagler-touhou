@@ -21,6 +21,7 @@
 #include "stage/enemy.h"
 #include "stage/session.h"
 #include "stage/stage.h"
+#include "storage/storage.h"
 
 namespace stage {
 namespace {
@@ -83,6 +84,8 @@ ThreadStatus update_popups(void*) {
     return THREAD_CONTINUE;
 }
 ThreadStatus draw_popups(void*) {
+    // 464180: config bit0x4 keeps the inherited fog for this direct sprite path.
+    if((storage_config().data[0x50]&4u)==0)gfx_set_fog(false);
     gfx_select_camera(1);
     for(const auto& p:popups)if(p.active) {
         const float spacing=p.frame<8?8.0f/p.time:8.0f;

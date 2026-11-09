@@ -449,129 +449,24 @@ void setup_camera(Background& bg) {
     gfx_publish_background_camera(camera);
 }
 
-struct Vertex { float x, y, z; uint32_t color; float u, v; };
-
-uint32_t vm_color(const AnmVm* vm) {
-    uint32_t color = vm->color;
-    const uint32_t mode = (vm->flags2 >> 17) & 7;
-    if (mode == 1) color = vm->color_alt;
-    if (mode == 4) {
-        color = 0;
-        for (int shift = 0; shift < 32; shift += 8)
-            color |= (((vm->color >> shift) & 255) * ((vm->color_alt >> shift) & 255) / 255) << shift;
-    }
-    const AnmManager* manager = anm_manager();
-    const uint8_t multiplier[4] = {manager->color_b, manager->color_g, manager->color_r, manager->color_a};
-    uint32_t output = 0;
-    for (int channel = 0; channel < 4; ++channel)
-        output |= std::min(255u, ((color >> (8 * channel)) & 255) * multiplier[channel] >> 7) << (8 * channel);
-    return output;
-}
-
-uint32_t billboard_color(const Background& bg, const AnmVm* vm, uint32_t color, Vec3 position) {
-    const Vec3 eye = add(bg.eye, bg.eye_offset);
-    const Vec3 difference{position.x - eye.x, position.y - eye.y, position.z - eye.z};
-    const float distance = std::sqrt(dot(difference, difference));
-    if (distance > bg.fog[0]) {
-        const float amount = (bg.fog[0] - distance) / (bg.fog[0] - bg.fog[1]);
-        if (amount >= 1.0f) return 0;
-        uint32_t result = 0;
-        for (int channel = 0; channel < 3; ++channel) {
-            const int value = (color >> (channel * 8)) & 255;
-            result |= (value - static_cast<int>((value - bg.fog[channel + 2]) * amount)) << (channel * 8);
-        }
-        const float alpha_factor = 1.0f - amount * amount * amount;
-        color = result | (static_cast<uint32_t>(static_cast<float>(color >> 24) * alpha_factor) << 24);
-    }
-    if (vm->flags3 & 0x40000000u) {
-        if (distance <= vm->near_alpha_end) return 0;
-        if (distance < vm->near_alpha_start) {
-            const float factor = 1.0f - (vm->near_alpha_start - distance) / (vm->near_alpha_start - vm->near_alpha_end);
-            color = (color & 0xffffff) | (static_cast<uint32_t>(static_cast<float>(color >> 24) * factor) << 24);
-        }
-    }
-    return color;
-}
-
-void draw_quad(Background& bg, BackgroundQuad& quad, const StdFace& instance) {
+void draw_quad(Background&, BackgroundQuad& quad, const StdFace& instance) {
     AnmVm* vm = quad.vm;
     const uint32_t type = (vm->flags2 >> 26) & 31;
-    // 41d118/41d13a/41d176/41d198: submit old quads before changing fog/write.
-    auto* device=gfx_device();
-    DWORD previous_fog,previous_write;
-    device->GetRenderState(D3DRS_FOGENABLE,&previous_fog);
-    device->GetRenderState(D3DRS_ZWRITEENABLE,&previous_write);
-    const DWORD fog=type==8 || type==24,write=(vm->flags2&0x2000u)==0;
-    if(previous_fog!=fog || previous_write!=write)anm_flush_batch();
-    device->SetRenderState(D3DRS_FOGENABLE,fog);
-    device->SetRenderState(D3DRS_ZWRITEENABLE,write);
-    if(type<=7) {
-        // 41cee0 writes the instance position/explicit dimensions before 481210.
-        if(type>=4) {
-            vm->extra_x=quad.definition->x+instance.x;
-            vm->extra_y=quad.definition->y+instance.y;
-            vm->extra_z=quad.definition->z+instance.z;
-            const auto& sprite=anm_manager()->resources[vm->anm_table_index]->sprites[vm->sprite_id];
-            if(quad.definition->width!=0) {vm->scale_x=quad.definition->width/sprite.width;vm->flags2|=8;}
-            if(quad.definition->height!=0) {vm->scale_y=quad.definition->height/sprite.height;vm->flags2|=8;}
-        }
-        g_anm_background_camera=true;
-        anm_draw_vm(vm);
-        g_anm_background_camera=false;
-        gfx_device()->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-        return;
+    if(type >= 4) {
+        vm->extra_x=quad.definition->x+instance.x;
+        vm->extra_y=quad.definition->y+instance.y;
+        vm->extra_z=quad.definition->z+instance.z;
+        const auto& sprite=anm_manager()->resources[vm->anm_table_index]->sprites[vm->sprite_id];
+        if(quad.definition->width!=0) {vm->scale_x=quad.definition->width/sprite.width;vm->flags2|=8;}
+        if(quad.definition->height!=0) {vm->scale_y=quad.definition->height/sprite.height;vm->flags2|=8;}
     }
-    if ((vm->flags2 & 3) != 3 || (vm->flags3 & 0x180) != 0) return;
-    anm_flush_batch(); // 480160/480f70 direct geometry follows the RHW batch.
-    device->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-    const bool billboard = type == 4 || type == 6;
-    const StdQuad& definition = *quad.definition;
-    const Vec3 position{definition.x + instance.x + vm->pos_x,
-                        definition.y + instance.y + vm->pos_y,
-                        definition.z + instance.z + vm->pos_z};
-    const float width = definition.width != 0.0f ? definition.width : vm->sprite_w * vm->scale_x;
-    const float height = definition.height != 0.0f ? definition.height : vm->sprite_h * vm->scale_y;
-    const int anchor_x = (vm->flags2 >> 22) & 3;
-    const int anchor_y = (vm->flags2 >> 24) & 3;
-    const float left = anchor_x == 1 ? 0.0f : anchor_x == 2 ? -width : -width * 0.5f;
-    const float top = anchor_y == 1 ? 0.0f : anchor_y == 2 ? -height : -height * 0.5f;
-    uint32_t color = vm_color(vm);
-    if (type == 6) color = billboard_color(bg, vm, color, position);
-    Vertex vertices[4] = {
-        {left, top, 0.0f, color, vm->uv[0][0]+vm->uv_offset_u, vm->uv[0][1]+vm->uv_offset_v},
-        {left+width, top, 0.0f, color, 0, vm->uv[1][1]+vm->uv_offset_v},
-        {left, top+height, 0.0f, color, vm->uv[2][0]+vm->uv_offset_u, 0},
-        {left+width, top+height, 0.0f, color, 0, 0}
-    };
-    vertices[1].u=(vm->uv[1][0]-vm->uv[0][0])*vm->uv_scale_u+vertices[0].u;
-    vertices[3].u=(vm->uv[3][0]-vm->uv[2][0])*vm->uv_scale_u+vertices[2].u;
-    vertices[2].v=(vm->uv[2][1]-vm->uv[0][1])*vm->uv_scale_v+vertices[0].v;
-    vertices[3].v=(vm->uv[3][1]-vm->uv[1][1])*vm->uv_scale_v+vertices[1].v;
-    const float cz = std::cos(vm->rot_z), sz = std::sin(vm->rot_z);
-    const float cx = std::cos(vm->rot_a), sx = std::sin(vm->rot_a);
-    const float cy = std::cos(vm->rot_b), sy = std::sin(vm->rot_b);
-    for (Vertex& vertex : vertices) {
-        const float x = vertex.x, y = vertex.y;
-        Vec3 transformed;
-        if (billboard) {
-            const float rotated_x = (x * cz - y * sz) * 0.5f;
-            const float rotated_y = (x * sz + y * cz) * 0.5f;
-            transformed = add(multiply(bg.right, rotated_x), multiply(bg.view_up, -rotated_y));
-        } else {
-            transformed = {x * cy * cz + y * (sx * sy * cz - cx * sz),
-                           x * cy * sz + y * (sx * sy * sz + cx * cz),
-                           -x * sy + y * sx * cy};
-        }
-        transformed = add(transformed, position);
-        vertex.x = transformed.x; vertex.y = transformed.y; vertex.z = transformed.z;
-    }
-    // 41cee0: type 8/24 selects fog; opcode 305's bit disables depth writes.
-    device->SetRenderState(D3DRS_FOGENABLE, type == 8 || type == 24);
-    device->SetRenderState(D3DRS_ZWRITEENABLE, (vm->flags2 & 0x2000) == 0);
-    anm_apply_blend(vm);
-    device->SetTexture(0, static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
-    ++anm_manager()->draw_count;
+    // 41d109..41d1b5: the STD caller selects state before the shared VM entry.
+    gfx_set_fog(type == 8 || type == 24);
+    gfx_set_depth_write((vm->flags2 & 0x2000u) == 0);
+    // 41d1b5 calls 481210 for every type, including callbacks and its ZWRITE gate.
+    g_anm_background_camera=true;
+    anm_draw_vm(vm);
+    g_anm_background_camera=false;
 }
 
 void draw_overlay(BackgroundOverlay& overlay) {
@@ -587,10 +482,12 @@ void draw_overlay(BackgroundOverlay& overlay) {
     projection._42 -= 2.0f * shake_y / 448.0f;
     device->SetTransform(D3DTS_VIEW, &view);
     device->SetTransform(D3DTS_PROJECTION, &projection);
-    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    gfx_set_fog(false);
     // 41d260 / 41e350 pass the script position unchanged. Only XYZ geometry
     // consumes this projection; 47bef0/481210 screen primitives bypass it.
+    gfx_set_depth_write(false); // 41e465, before 481210.
     anm_draw_vm(overlay.vm);
+    gfx_set_depth_write(true); // 41e4c9, including a VM rejected by 481210.
     anm_flush_batch(); // 41e460/41e507 before restoring the STD pass.
 }
 
@@ -798,27 +695,40 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     // hidden. B05/B09 inherit the last STD pass, including the outgoing STD.
     g_render_background = &bg;
     setup_camera(bg);
-    if (!bg.visible || (bg.incoming && static_cast<int>(bg.transition_time) >= 30)) return;
+    const bool visible = bg.visible && !(bg.incoming && static_cast<int>(bg.transition_time) >= 30);
     IDirect3DDevice9* device = gfx_device();
     D3DVIEWPORT9 previous_viewport;
     D3DMATRIX previous_view, previous_projection, previous_world;
     IDirect3DSurface9* previous_depth = nullptr;
-    DWORD previous_z, previous_zwrite, previous_zfunc, previous_fog;
+    DWORD previous_z, previous_zfunc;
     device->GetViewport(&previous_viewport);
     device->GetTransform(D3DTS_VIEW, &previous_view);
     device->GetTransform(D3DTS_PROJECTION, &previous_projection);
     device->GetTransform(D3DTS_WORLD, &previous_world);
     device->GetDepthStencilSurface(&previous_depth);
     device->GetRenderState(D3DRS_ZENABLE, &previous_z);
-    device->GetRenderState(D3DRS_ZWRITEENABLE, &previous_zwrite);
     device->GetRenderState(D3DRS_ZFUNC, &previous_zfunc);
-    device->GetRenderState(D3DRS_FOGENABLE, &previous_fog);
     gfx_select_camera(3);
+    if(first_layer == 0)gfx_set_depth_write(true); // 41c313.
+    else {gfx_set_fog(false);gfx_set_depth_write(false);} // 41c787 / 41c7b7.
     device->SetDepthStencilSurface(bg.depth);
     const float scale = gfx_render_scale();
     const D3DVIEWPORT9 viewport{DWORD(32*scale),DWORD(16*scale),DWORD(384*scale),DWORD(448*scale),0,1};
     device->SetViewport(&viewport);
     const D3DMATRIX world = identity();
+    if(first_layer != 0) {
+        // 41c7eb/41c81a: these queues belong to the upper STD caller itself.
+        device->SetTransform(D3DTS_VIEW,&bg.view);
+        device->SetTransform(D3DTS_PROJECTION,&bg.projection);
+        g_anm_background_camera=true;
+        device->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
+        anm_draw_layer(33);
+        anm_flush_batch();
+        device->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
+        anm_draw_layer(34);
+        anm_flush_batch();
+        g_anm_background_camera=false;
+    }
     const uint32_t fog_color = bg.fog_color;
     // 41c461 clears the STD viewport with Background+0x390: the current fog
     // color. Fully fogged geometry must meet the same color outside its bounds.
@@ -833,10 +743,12 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     device->SetRenderState(D3DRS_FOGSTART, fog_start);
     device->SetRenderState(D3DRS_FOGEND, fog_end);
     device->SetRenderState(D3DRS_RANGEFOGENABLE, FALSE);
-    for (int layer = first_layer; layer < last_layer; ++layer) {
+    if(visible)gfx_set_fog(true); // 41c60a / 41c913, before the layer calls.
+    for (int layer = first_layer; visible && layer < last_layer; ++layer) {
         for (BackgroundOverlay& overlay : bg.overlays)
             if (overlay.vm != nullptr && overlay.layer == layer) draw_overlay(overlay);
         anm_flush_batch(); // 41cf13: each STD layer enters its 3D state after overlays.
+        gfx_set_fog(true); // 41cf18, even when this layer has no objects.
         device->SetTransform(D3DTS_WORLD, &world);
         device->SetTransform(D3DTS_VIEW, &bg.view);
         device->SetTransform(D3DTS_PROJECTION, &bg.projection);
@@ -857,11 +769,12 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
             if (object.layer == layer)
                 for (BackgroundQuad& quad : object.quads) draw_quad(bg, quad, *instance);
         }
+        gfx_set_depth_write(false); // 41d210: each layer closes the shared VM write state.
     }
     anm_flush_batch();
-    device->SetRenderState(D3DRS_FOGENABLE, previous_fog);
+    gfx_set_depth_write(false); // 41c6a1 / 41c9ca.
+    if(first_layer != 0)gfx_set_fog(false); // 41ca15; the first pass retains Fog.
     device->SetRenderState(D3DRS_ZENABLE, previous_z);
-    device->SetRenderState(D3DRS_ZWRITEENABLE, previous_zwrite);
     device->SetRenderState(D3DRS_ZFUNC, previous_zfunc);
     device->SetDepthStencilSurface(previous_depth);
     if (previous_depth != nullptr) previous_depth->Release();
@@ -985,16 +898,14 @@ void stage_background_render_anm(int layer) {
     D3DVIEWPORT9 viewport;
     D3DMATRIX view, projection, world;
     IDirect3DSurface9* depth = nullptr;
-    DWORD z, zwrite, zfunc, fog;
+    DWORD z, zfunc;
     device->GetViewport(&viewport);
     device->GetTransform(D3DTS_VIEW, &view);
     device->GetTransform(D3DTS_PROJECTION, &projection);
     device->GetTransform(D3DTS_WORLD, &world);
     device->GetDepthStencilSurface(&depth);
     device->GetRenderState(D3DRS_ZENABLE, &z);
-    device->GetRenderState(D3DRS_ZWRITEENABLE, &zwrite);
     device->GetRenderState(D3DRS_ZFUNC, &zfunc);
-    device->GetRenderState(D3DRS_FOGENABLE, &fog);
     const float scale = gfx_render_scale();
     const D3DVIEWPORT9 background_viewport{DWORD(32*scale),DWORD(16*scale),DWORD(384*scale),DWORD(448*scale),0,1};
     setup_camera(bg);
@@ -1003,16 +914,13 @@ void stage_background_render_anm(int layer) {
     device->SetTransform(D3DTS_VIEW, &bg.view);
     device->SetTransform(D3DTS_PROJECTION, &bg.projection);
     device->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
-    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    // 487670/487690 inherit Fog and ZWRITE from the preceding STD pass.
     g_anm_background_camera=true;
     anm_draw_layer(layer);
     anm_flush_batch(); // Keep the inherited viewport/depth/fog until submission.
     g_anm_background_camera=false;
     device->SetRenderState(D3DRS_ZENABLE, z);
-    device->SetRenderState(D3DRS_ZWRITEENABLE, zwrite);
     device->SetRenderState(D3DRS_ZFUNC, zfunc);
-    device->SetRenderState(D3DRS_FOGENABLE, fog);
     device->SetDepthStencilSurface(depth);
     if (depth != nullptr) depth->Release();
     device->SetViewport(&viewport);

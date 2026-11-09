@@ -123,8 +123,6 @@ ScreenVertex g_screen_sprite[4] = {{0,0,0,1,0,0,0},{0,0,0,1,0,1,0},
 struct SpriteBatch {
     bool active=false;
     bool depth=false;
-    DWORD depth_write=FALSE;
-    DWORD fog=FALSE;
     const void* texture=nullptr;
     uint32_t blend=0,sampling=0;
     std::vector<ScreenVertex> vertices;
@@ -150,14 +148,9 @@ void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
     auto& batch=g_sprite_batch;
     auto* dev=gfx_device();
     const uint32_t blend=(vm->flags2>>5)&15,sampling=vm->flags3&0x200fu;
-    DWORD depth_write=FALSE,fog=FALSE;
-    if(depth) {
-        dev->GetRenderState(D3DRS_ZWRITEENABLE,&depth_write);
-        dev->GetRenderState(D3DRS_FOGENABLE,&fog);
-    }
     // 47dce0/47d910: submit before changing the state of pending vertices.
-    if(batch.texture!=vm->texture || batch.blend!=blend || batch.sampling!=sampling || batch.depth!=depth ||
-       batch.depth_write!=depth_write || batch.fog!=fog)flush_sprite_batch();
+    if(batch.texture!=vm->texture || batch.blend!=blend || batch.sampling!=sampling || batch.depth!=depth)
+        flush_sprite_batch();
     if(batch.first_vertex==batch.vertices.size()) {
         // 47e182 binds before 47d910 applies VM state. The device retains
         // this texture while its resource owner can release its own reference.
@@ -165,8 +158,7 @@ void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
         dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
         dev->SetRenderState(D3DRS_LIGHTING,FALSE);
         dev->SetRenderState(D3DRS_ZENABLE,depth?TRUE:FALSE);
-        dev->SetRenderState(D3DRS_ZWRITEENABLE,depth_write);
-        dev->SetRenderState(D3DRS_FOGENABLE,fog);
+        // 47e800 inherits Fog/ZWRITE; their App setters flush before a change.
         dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
         // Raw passes can replace the separate-alpha state between batches.
         dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
@@ -180,7 +172,6 @@ void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
         dev->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
     }
     batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;batch.depth=depth;
-    batch.depth_write=depth_write;batch.fog=fog;
     // 47e810: a full frame arena rejects the append; flushing does not rewind it.
     if((batch.vertices.size()+6)*sizeof(ScreenVertex)>=0x700000)return;
     for(int index:{0,1,2,1,2,3})batch.vertices.push_back(vertices[index]);
@@ -195,12 +186,12 @@ ThreadStatus draw_managed(void* context)
         return THREAD_CONTINUE;
     }
     if (pass & 0x100) {
-        if (layer == 37) gfx_select_camera(2);
+        if (layer == 37) {gfx_select_camera(2);gfx_set_depth_write(false);}
         if (layer == 41) gfx_select_camera(2, true);
     } else {
-        if (layer == 3) gfx_select_camera(3);
-        if (layer == 20 || layer == 23) gfx_select_camera(1);
-        if (layer == 24) gfx_select_camera(2);
+        if (layer == 3) {gfx_select_camera(3);gfx_set_fog(false);}
+        if (layer == 20 || layer == 23) {gfx_select_camera(1);gfx_set_depth_write(false);}
+        if (layer == 24) {gfx_select_camera(2);gfx_set_depth_write(false);}
         if (layer == 28 || layer == 29) gfx_select_camera(2, true);
     }
     anm_draw_layer(layer);
@@ -261,8 +252,8 @@ void scene_position(const AnmVm* vm, float* out);
 void transform_scene_position(const AnmVm* vm, float* out)
 {
     const uint32_t mode = (vm->flags3 >> 22) & 7;
-    const bool background_3d = ((vm->flags2 >> 26) & 31) == 8 &&
-        vm->draw_layer == 2 && stage::g_stage != nullptr;
+    const uint32_t type = (vm->flags2 >> 26) & 31;
+    const bool background_3d = (type == 8 || type == 0xf) && gfx_anm_camera().background;
     // 4063d0: modes 1/3 scale positions, 2/4 scale by S/2, and mode 0
     // already contains native pixels. Keep this helper's result in 640 space.
     const float factor = (mode == 2 || mode == 4) ? 0.5f :
@@ -1046,11 +1037,9 @@ void anm_prepare_untextured() {
 
 namespace {
 // 4063d0/4065a0 in original native pixels, before any offscreen crop/composite.
-void native_sprite_position(const AnmVm* vm,float* position) {
-    const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
-    position[0]=vm->pos_x+vm->extra_x+offset[0];
-    position[1]=vm->pos_y+vm->extra_y+offset[1];
-    position[2]=vm->pos_z+vm->extra_z+offset[2];
+void native_sprite_position(const AnmVm* vm,float* position);
+
+void native_sprite_transform(const AnmVm* vm,float* position) {
     const uint32_t mode=(vm->flags3>>22)&7;
     const float scale=(mode==1 || mode==3)?gfx_render_scale():
                       (mode==2 || mode==4)?gfx_render_scale()*0.5f:1;
@@ -1072,6 +1061,14 @@ void native_sprite_position(const AnmVm* vm,float* position) {
         position[1]+=(vm->flags3&0x300000u)==0x100000u?
             float((height-448)/2):float(int32_t(16.0f*gfx_render_scale()));
     }
+}
+
+void native_sprite_position(const AnmVm* vm,float* position) {
+    const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
+    position[0]=vm->pos_x+vm->extra_x+offset[0];
+    position[1]=vm->pos_y+vm->extra_y+offset[1];
+    position[2]=vm->pos_z+vm->extra_z+offset[2];
+    native_sprite_transform(vm,position);
 }
 
 // 47e8f0/47ed50: finish the quad in native pixels, before camera composition.
@@ -1252,6 +1249,42 @@ void sprite_world_matrix(AnmVm* vm,float* matrix) {
     }
 }
 
+// 480160: +414 is a persistent matrix; only the submitted copy gets position.
+void world_sprite_matrix(AnmVm* vm,D3DMATRIX& world) {
+    if((vm->flags2&0x10000u)==0) {
+        std::memcpy(vm->matrix_world,vm->matrix_src,sizeof(vm->matrix_world));
+        vm->matrix_world[0]*=vm->scale_extra_x*vm->scale_x;
+        vm->matrix_world[5]*=vm->scale_extra_y*vm->scale_y;
+        vm->flags2&=~8u;
+        const unsigned mode=(vm->flags3>>22)&7;
+        if(mode==1 || mode==2) {
+            const float scale=mode==1?gfx_render_scale():gfx_render_scale()*0.5f;
+            vm->matrix_world[0]*=scale;
+            vm->matrix_world[5]*=scale;
+        }
+        using MatrixRotation=D3DMATRIX*(WINAPI*)(D3DMATRIX*,float);
+        using MatrixMultiply=D3DMATRIX*(WINAPI*)(D3DMATRIX*,const D3DMATRIX*,const D3DMATRIX*);
+        static const HMODULE d3dx=GetModuleHandleW(L"d3dx9_43.dll");
+        static const MatrixRotation rotations[]={
+            reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationX")),
+            reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationY")),
+            reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationZ"))
+        };
+        static const auto multiply=reinterpret_cast<MatrixMultiply>(GetProcAddress(d3dx,"D3DXMatrixMultiply"));
+        static constexpr int orders[6][3]={{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
+        const unsigned order=(vm->flags3>>4)&7;
+        const float* angles=total_rotation(vm);
+        auto* matrix=reinterpret_cast<D3DMATRIX*>(vm->matrix_world);
+        if(order<6)for(int axis:orders[order])if(angles[axis]!=0) {
+            D3DMATRIX rotation;
+            rotations[axis](&rotation,angles[axis]);
+            multiply(matrix,matrix,&rotation);
+        }
+        vm->flags2&=~4u;
+    }
+    std::memcpy(&world,vm->matrix_world,sizeof(world));
+}
+
 void draw_screen_sprite(AnmVm* vm,uint32_t type) {
     if((vm->color>>24)==0 && (vm->color_alt>>24)==0)return;
     const GfxAnmCamera& camera=gfx_anm_camera();
@@ -1367,13 +1400,7 @@ void draw_screen_sprite(AnmVm* vm,uint32_t type) {
     if(type==5 || type==7)for(auto& vertex:g_screen_sprite)vertex.rhw=1;
 }
 void disable_depth_write() {
-    auto* dev=gfx_device();
-    DWORD write;
-    dev->GetRenderState(D3DRS_ZWRITEENABLE,&write);
-    if(write!=FALSE) {
-        flush_sprite_batch();
-        dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
-    }
+    gfx_set_depth_write(false);
 }
 
 AnmPrimitiveVertex primitive_vertex(float x,float y,uint32_t color) {
@@ -1546,34 +1573,44 @@ void anm_draw_vm(AnmVm* vm)
     if(render_type==0xa || render_type==0x17 || render_type>=0x1d)return;
     if((render_type==8 || render_type==0xf) && (vm->color>>24)==0 && (vm->color_alt>>24)==0)return;
     const bool batched=g_sprite_batch.active && render_type<=3;
-    if(!batched)flush_sprite_batch();
-    const bool background_3d = render_type == 8 && vm->draw_layer == 2 && stage::g_stage != nullptr;
+    const bool background_3d = (render_type == 8 || render_type == 0xf) && gfx_anm_camera().background;
     IDirect3DTexture9* texture = static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture));
-    if (texture == nullptr)
+    // 481210 type15 brackets 480160 with Fog, even if its primary alpha rejects.
+    if(render_type==0xf)gfx_set_fog(true);
+    if((render_type==8 || render_type==0xf) && (vm->color>>24)==0) {
+        if(render_type==0xf)gfx_set_fog(false);
         return;
+    }
+    if(!batched)flush_sprite_batch();
+    // 480160/480a50 apply this after their flags/alpha gates and pending batch.
+    if(render_type==8 || render_type==0xf || render_type==0x18 || render_type==0x19)
+        gfx_set_depth_write((vm->flags2&0x2000u)==0);
 
+    const uint32_t geometry_type = render_type == 0xf ? 8 : render_type;
     // 颜色：VM 颜色 × 管理器颜色乘数（原版右移 7 后 clamp）。
     // 小端 ARGB：B@0x524 G@0x525 R@0x526 A@0x527。
-    uint32_t color = vm->color;
-    const uint32_t color_mode = (vm->flags2 >> 17) & 7;
-    if (color_mode == 1)
-        color = vm->color_alt;
-    else if (color_mode == 4)
-    {
-        uint32_t multiplied = 0;
-        for (int shift = 0; shift < 32; shift += 8)
-            multiplied |= (((vm->color >> shift) & 255) * ((vm->color_alt >> shift) & 255) / 255) << shift;
-        color = multiplied;
-    }
-    if(color_mode==0 || color_mode==1 || color_mode==4) {
-        if((vm->flags3&0x8000000u) && vm->parent) {
-            const uint32_t parent_color=static_cast<AnmVm*>(vm->parent)->inherited_color;
-            uint32_t inherited=0;
-            for(int shift=0;shift<32;shift+=8)
-                inherited|=(std::min)(255u,((color>>shift)&255)*((parent_color>>shift)&255)>>7)<<shift;
-            color=inherited;
+    uint32_t color = geometry_type==8 && (vm->flags2&0xe0000u)?vm->color_alt:vm->color;
+    if(geometry_type!=8) {
+        const uint32_t color_mode = (vm->flags2 >> 17) & 7;
+        if (color_mode == 1)
+            color = vm->color_alt;
+        else if (color_mode == 4)
+        {
+            uint32_t multiplied = 0;
+            for (int shift = 0; shift < 32; shift += 8)
+                multiplied |= (((vm->color >> shift) & 255) * ((vm->color_alt >> shift) & 255) / 255) << shift;
+            color = multiplied;
         }
-        vm->inherited_color=color;
+        if(color_mode==0 || color_mode==1 || color_mode==4) {
+            if((vm->flags3&0x8000000u) && vm->parent) {
+                const uint32_t parent_color=static_cast<AnmVm*>(vm->parent)->inherited_color;
+                uint32_t inherited=0;
+                for(int shift=0;shift<32;shift+=8)
+                    inherited|=(std::min)(255u,((color>>shift)&255)*((parent_color>>shift)&255)>>7)<<shift;
+                color=inherited;
+            }
+            vm->inherited_color=color;
+        }
     }
     uint32_t r = ((color >> 16) & 0xff) * manager->color_r >> 7;
     uint32_t g = ((color >> 8) & 0xff) * manager->color_g >> 7;
@@ -1590,8 +1627,6 @@ void anm_draw_vm(AnmVm* vm)
         dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
         dev->SetRenderState(D3DRS_LIGHTING, FALSE);
         dev->SetRenderState(D3DRS_ZENABLE, background_3d ? TRUE : FALSE);
-        if (background_3d)
-            dev->SetRenderState(D3DRS_ZWRITEENABLE, (vm->flags2 & 0x2000u) == 0);
         dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
         dev->SetRenderState(D3DRS_TEXTUREFACTOR, color);
 
@@ -1609,95 +1644,83 @@ void anm_draw_vm(AnmVm* vm)
 
     // 文字画笔会逐字改位置后立即绘制，因此变换取当前字段，不依赖上次 update 的矩阵。
     D3DMATRIX world{};
-    float rotation_z = vm->rot_z;
-    float rotation_x = vm->rot_a, rotation_y = vm->rot_b;
-    if (render_type == 1 || (render_type >= 3 && render_type <= 8)) {
-        const float* rotation = total_rotation(vm);
-        rotation_x = rotation[0]; rotation_y = rotation[1]; rotation_z = rotation[2];
-    }
-    const float cz = std::cos(rotation_z), sz = std::sin(rotation_z);
-    const float cx = std::cos(rotation_x), sx = std::sin(rotation_x);
-    const float cy = std::cos(rotation_y), sy = std::sin(rotation_y);
-    world._11 = cy * cz * vm->scale_x;
-    world._12 = cy * sz * vm->scale_x;
-    world._13 = -sy * vm->scale_x;
-    world._21 = (sx * sy * cz - cx * sz) * vm->scale_y;
-    world._22 = (sx * sy * sz + cx * cz) * vm->scale_y;
-    world._23 = sx * cy * vm->scale_y;
-    if (render_type == 0 || render_type == 2) {
-        // 481210 -> 47e8f0: these types ignore both local and inherited rotation.
-        world._11=vm->scale_x;world._12=world._13=0;
-        world._21=world._23=0;world._22=vm->scale_y;
-    } else if (render_type == 1 || render_type == 3) {
-        // sub_481210 -> sub_47ed50：这两类是平面旋转精灵，仅使用Z角。
-        // abcard12 同时写X/Z角；把X角送入D3D深度会裁掉大部分卡面。
-        world._11 = cz * vm->scale_x;
-        world._12 = sz * vm->scale_x;
-        world._13 = 0.0f;
-        world._21 = -sz * vm->scale_y;
-        world._22 = cz * vm->scale_y;
-        world._23 = 0.0f;
-    }
-    if (render_type<=3) {
-        world._11*=vm->scale_extra_x;world._12*=vm->scale_extra_x;
-        world._21*=vm->scale_extra_y;world._22*=vm->scale_extra_y;
-    } else if (render_type == 8) {
-        // 480160: own scale and all three root angles, in opcode 437's order.
-        const float angles[3] = {rotation_x, rotation_y, rotation_z};
-        const int orders[6][3] = {{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
-        const uint32_t order = (vm->flags3 >> 4) & 7;
-        float axes[2][3] = {{vm->scale_x * vm->scale_extra_x,0,0},
-                            {0,vm->scale_y * vm->scale_extra_y,0}};
-        if (order < 6) for (int axis : orders[order]) {
-            const float c = std::cos(angles[axis]), s = std::sin(angles[axis]);
-            const int a = (axis + 1) % 3, b = (axis + 2) % 3;
-            for (auto& row : axes) {
-                const float x = row[a], y = row[b];
-                row[a] = x * c - y * s;
-                row[b] = x * s + y * c;
-            }
+    if(geometry_type==8)world_sprite_matrix(vm,world);
+    else {
+        float rotation_z = vm->rot_z;
+        float rotation_x = vm->rot_a, rotation_y = vm->rot_b;
+        if (geometry_type == 1 || (geometry_type >= 3 && geometry_type <= 8)) {
+            const float* rotation = total_rotation(vm);
+            rotation_x = rotation[0]; rotation_y = rotation[1]; rotation_z = rotation[2];
         }
-        world._11 = axes[0][0]; world._12 = axes[0][1]; world._13 = axes[0][2];
-        world._21 = axes[1][0]; world._22 = axes[1][1]; world._23 = axes[1][2];
+        const float cz = std::cos(rotation_z), sz = std::sin(rotation_z);
+        const float cx = std::cos(rotation_x), sx = std::sin(rotation_x);
+        const float cy = std::cos(rotation_y), sy = std::sin(rotation_y);
+        world._11 = cy * cz * vm->scale_x;
+        world._12 = cy * sz * vm->scale_x;
+        world._13 = -sy * vm->scale_x;
+        world._21 = (sx * sy * cz - cx * sz) * vm->scale_y;
+        world._22 = (sx * sy * sz + cx * cz) * vm->scale_y;
+        world._23 = sx * cy * vm->scale_y;
+        if (geometry_type == 0 || geometry_type == 2) {
+            // 481210 -> 47e8f0: these types ignore both local and inherited rotation.
+            world._11=vm->scale_x;world._12=world._13=0;
+            world._21=world._23=0;world._22=vm->scale_y;
+        } else if (geometry_type == 1 || geometry_type == 3) {
+            // sub_481210 -> sub_47ed50：这两类是平面旋转精灵，仅使用Z角。
+            // abcard12 同时写X/Z角；把X角送入D3D深度会裁掉大部分卡面。
+            world._11 = cz * vm->scale_x;
+            world._12 = sz * vm->scale_x;
+            world._13 = 0.0f;
+            world._21 = -sz * vm->scale_y;
+            world._22 = cz * vm->scale_y;
+            world._23 = 0.0f;
+        }
+        if (geometry_type<=3) {
+            world._11*=vm->scale_extra_x;world._12*=vm->scale_extra_x;
+            world._21*=vm->scale_extra_y;world._22*=vm->scale_extra_y;
+        }
+        if(vm->sprite_callback==1) {
+            const float scale=stage::bullet_scale_for_vm(vm);
+            world._11*=scale;world._12*=scale;world._13*=scale;
+            world._21*=scale;world._22*=scale;world._23*=scale;
+        }
+        world._33 = 1.0f;
     }
-    if(vm->sprite_callback==1) {
-        const float scale=stage::bullet_scale_for_vm(vm);
-        world._11*=scale;world._12*=scale;world._13*=scale;
-        world._21*=scale;world._22*=scale;world._23*=scale;
-    }
-    world._33 = 1.0f;
     const float* offset = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm) + 0x4e4);
     float position[3] = {vm->pos_x + vm->extra_x + offset[0],
                          vm->pos_y + vm->extra_y + offset[1],
                          vm->pos_z + vm->extra_z + offset[2]};
-    if (render_type == 8) {
+    if (geometry_type == 8) {
         // 480160 subtracts the scaled origin before coordinate inheritance,
         // not from the sprite vertices before rotating them.
         position[0] -= vm->origin_x * vm->scale_x * vm->scale_extra_x;
         position[1] -= vm->origin_y * vm->scale_y * vm->scale_extra_y;
     }
-    transform_scene_position(vm, position);
+    if(background_3d)native_sprite_transform(vm,position);
+    else transform_scene_position(vm, position);
     const float scene_scale = background_3d ? 1.0f : 2.0f;
     world._41 = position[0] * scene_scale;
     world._42 = position[1] * scene_scale;
     // 480160 keeps local Z after converting XY; it does not inherit root Z.
-    world._43 = render_type == 8 ? (vm->pos_z + vm->extra_z + offset[2]) * scene_scale : 0.0f;
-    world._44 = 1.0f;
+    world._43 = geometry_type == 8 ? (vm->pos_z + vm->extra_z + offset[2]) * scene_scale : 0.0f;
+    if(geometry_type!=8)world._44 = 1.0f;
     // Express native 47e8f0 geometry in the port's 1280 virtual canvas.
     const uint32_t coordinate_mode = (vm->flags3 >> 22) & 7;
-    // Background layer 2 uses native world units, not the 1280 UI canvas.
+    // The current STD camera uses native world units.
     // 47e8f0: only modes 1/2 scale geometry. Mode 3's ASCII atlas already
     // contains native-resolution pixels, although its position is 640-based.
     const float size_scale = (background_3d || coordinate_mode == 2) ? 1.0f :
         coordinate_mode == 1 ? 2.0f : 2.0f / gfx_render_scale();
-    world._11 *= size_scale;
-    world._12 *= size_scale;
-    world._13 *= size_scale;
-    world._21 *= size_scale;
-    world._22 *= size_scale;
-    world._23 *= size_scale;
+    if(geometry_type!=8) {
+        world._11 *= size_scale;
+        world._12 *= size_scale;
+        world._13 *= size_scale;
+        world._21 *= size_scale;
+        world._22 *= size_scale;
+        world._23 *= size_scale;
+    }
     // sub_47e8f0：父VM的比例同样参与子精灵大小（abcard0 的 .75 外壳）。
-    if (render_type != 8 && vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0) {
+    if (geometry_type != 8 && vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0) {
         const AnmVm* parent = static_cast<const AnmVm*>(vm->parent);
         world._11 *= parent->scale_x;
         world._12 *= parent->scale_x;
@@ -1705,27 +1728,33 @@ void anm_draw_vm(AnmVm* vm)
         world._21 *= parent->scale_y;
         world._22 *= parent->scale_y;
         world._23 *= parent->scale_y;
-        if (render_type<=3) {
+        if (geometry_type<=3) {
             world._11*=parent->scale_extra_x;world._12*=parent->scale_extra_x;
             world._21*=parent->scale_extra_y;world._22*=parent->scale_extra_y;
         }
     }
+    if(geometry_type==8 && !background_3d) {
+        // Convert the native +/-128 vertex geometry to the screen port's projection.
+        const float scale=2.0f/gfx_render_scale();
+        float* matrix=reinterpret_cast<float*>(&world);
+        for(int i=0;i<12;++i)matrix[i]*=scale;
+    }
     if(!batched)set_matrix(dev, D3DTS_WORLD, world);
 
-    const float width = vm->sprite_w;
-    const float height = vm->sprite_h;
+    const float width = geometry_type==8?256.0f:vm->sprite_w;
+    const float height = geometry_type==8?256.0f:vm->sprite_h;
     const float half_w = width * 0.5f;
     const float half_h = height * 0.5f;
     const int anchor_x = (vm->flags2 >> 22) & 3;
     const int anchor_y = (vm->flags2 >> 24) & 3;
     const float left = (anchor_x == 1 ? 0.0f : (anchor_x == 2 ? -width : -half_w)) -
-                      (render_type == 8 ? 0.0f : vm->origin_x);
+                      (geometry_type == 8 ? 0.0f : vm->origin_x);
     const float top = (anchor_y == 1 ? 0.0f : (anchor_y == 2 ? -height : -half_h)) -
-                     (render_type == 8 ? 0.0f : vm->origin_y);
+                     (geometry_type == 8 ? 0.0f : vm->origin_y);
     const float right = left + width;
     const float bottom = top + height;
     uint32_t right_color = color;
-    if (render_type == 0x14 || render_type == 0x16)
+    if (geometry_type == 0x14 || geometry_type == 0x16)
         right_color = vm->color_alt;
     SpriteVertex vertices[4] = {
         {left, top, 0.0f, color, vm->uv[0][0]+vm->uv_offset_u, vm->uv[0][1]+vm->uv_offset_v},
@@ -1742,7 +1771,7 @@ void anm_draw_vm(AnmVm* vm)
         dev->SetFVF(kFvfSprite);
     }
     const float raster_scale = gfx_render_scale();
-    if (render_type == 9 || render_type == 0xd || render_type == 0xe)
+    if (geometry_type == 9 || geometry_type == 0xd || geometry_type == 0xe)
     {
         // 47bef0 builds XYZRHW vertices; 480f70 submits them unchanged (FVF 144).
         // The center has already passed 4063d0. Neither the STD projection nor
@@ -1760,13 +1789,13 @@ void anm_draw_vm(AnmVm* vm)
         outer *= size_scale * 0.5f * raster_scale;
         inner *= size_scale * 0.5f * raster_scale;
         const uint32_t secondary = (vm->flags2 & 0xe0000) == 0 ? vm->color : vm->color_alt;
-        const uint32_t outer_color = render_type == 9 ? vm->color : secondary;
+        const uint32_t outer_color = geometry_type == 9 ? vm->color : secondary;
         const float center_x = position[0] * raster_scale;
         const float center_y = position[1] * raster_scale;
         const float z = position[2] * raster_scale;
-        const float span = render_type == 9 ? 6.283185482f : vm->rot_a;
-        float angle = vm->rot_z - (render_type == 0xd ? span * 0.5f : 0.0f);
-        if (render_type != 9) {
+        const float span = geometry_type == 9 ? 6.283185482f : vm->rot_a;
+        float angle = vm->rot_z - (geometry_type == 0xd ? span * 0.5f : 0.0f);
+        if (geometry_type != 9) {
             int wraps = 0;
             while (angle > 3.1415927410125732f) {
                 angle -= 6.2831854820251465f;
@@ -1781,7 +1810,7 @@ void anm_draw_vm(AnmVm* vm)
         const float v_step = static_cast<float>(repeat) / (points - 1);
         float v = 0.0f;
         std::vector<ScreenVertex> strip(vm->draw_arg * 2);
-        const int generated = render_type == 9 ? points - 1 : points;
+        const int generated = geometry_type == 9 ? points - 1 : points;
         for (int i = 0; i < generated; ++i) {
             const float c = std::cos(angle), s = std::sin(angle);
             strip[i * 2] = {center_x + outer * c, center_y + outer * s, z, 1,
@@ -1800,7 +1829,7 @@ void anm_draw_vm(AnmVm* vm)
                 if (wraps++ >= 0x21) break;
             }
         }
-        if (render_type == 9) {
+        if (geometry_type == 9) {
             strip[(points - 1) * 2] = strip[0];
             strip[(points - 1) * 2 + 1] = strip[1];
             strip[(points - 1) * 2].v = v + vm->uv_offset_v;
@@ -1811,7 +1840,7 @@ void anm_draw_vm(AnmVm* vm)
         manager->draw_count++;
         return;
     }
-    if (render_type == 8 && !background_3d) {
+    if (geometry_type == 8 && !background_3d) {
         // 480160保留三维顶点，54950用屏幕平面的透视相机；不能把旋转后的Z压在0..1。
         // 世界XY仍使用本层已映射到最终Scene的原点，camera1的离屏裁剪在此等价折入viewport。
         D3DVIEWPORT9 previous_viewport;
@@ -1855,6 +1884,7 @@ void anm_draw_vm(AnmVm* vm)
         set_matrix(dev, D3DTS_PROJECTION, previous_projection);
     } else dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SpriteVertex));
     manager->draw_count++;
+    if(render_type==0xf)gfx_set_fog(false);
 }
 
 void anm_vm_native_position(const AnmVm* vm, float position[3])
@@ -1951,8 +1981,8 @@ void anm_set_sprite(AnmVm* vm, AnmResource* res, int sprite)
     vm->sprite_w = vm->rot_x = entry.width;
     vm->sprite_h = vm->rot_y = entry.height;
     std::memset(vm->matrix_src, 0, sizeof(vm->matrix_src));
-    vm->matrix_src[0] = entry.width * 0.5f;
-    vm->matrix_src[5] = entry.height * 0.5f;
+    vm->matrix_src[0] = entry.width * 0.00390625f; // 477b00 / 004b9088: 1/256.
+    vm->matrix_src[5] = entry.height * 0.00390625f;
     vm->matrix_src[10] = vm->matrix_src[15] = 1.0f;
     std::memcpy(vm->matrix_world, vm->matrix_src, sizeof(vm->matrix_world));
     vm->texture = res->segment_textures[entry.segment_index];
@@ -3748,21 +3778,7 @@ static void update_vm_scaled(AnmVm* vm)
         vm->uv_velocity_u = interp_eval1(raw + 0x34c);
     if (*reinterpret_cast<int32_t*>(raw + 0x3a4) != 0)
         vm->uv_velocity_v = interp_eval1(raw + 0x37c);
-    const float cos_z = std::cos(vm->rot_z);
-    const float sin_z = std::sin(vm->rot_z);
-    const float sx = vm->scale_x;
-    const float sy = vm->scale_y;
-    float* m = vm->matrix_world;
-    std::memset(m, 0, sizeof(vm->matrix_world));
-    m[0] = cos_z * sx;
-    m[1] = sin_z * sx;
-    m[4] = -sin_z * sy;
-    m[5] = cos_z * sy;
-    m[10] = 1;
-    m[12] = vm->pos_x;
-    m[13] = vm->pos_y;
-    m[14] = vm->pos_z;
-    m[15] = 1.0f;
+    // 478580 leaves +414 to sprite assignment and the actual drawing entries.
     // 405990 uses MOVSS/ADDSS here: the fractional accumulator is preserved.
     const float speed = stage::g_speed_scale;
     if(vm->script_latch>=1)vm->script_latch=0;

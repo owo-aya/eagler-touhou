@@ -33,6 +33,25 @@ static bool g_reset_pending = false;
 static bool g_raster_wait;
 static D3DCOLOR g_clear_color = 0xff000000; // DAT_004cd948
 static float g_render_scale = 1.0f;
+// 004cd918/004cd91c start at zero and survive device Reset.
+static uint32_t g_fog_enabled;
+static uint32_t g_depth_write;
+
+void gfx_set_fog(bool enabled) {
+    const uint32_t value = enabled;
+    if (g_fog_enabled == value) return;
+    anm_flush_batch();
+    g_fog_enabled = value;
+    g_dev->SetRenderState(D3DRS_FOGENABLE, value);
+}
+
+void gfx_set_depth_write(bool enabled) {
+    const uint32_t value = enabled;
+    if (g_depth_write == value) return;
+    anm_flush_batch();
+    g_depth_write = value;
+    g_dev->SetRenderState(D3DRS_ZWRITEENABLE, value);
+}
 
 static void create_scene_surface() {
     // 4734e0/454b20: rasterize at the selected internal resolution before
@@ -66,6 +85,8 @@ static void release_scene_surface() {
 
 static void initialize_anm_device_state() {
     // 4740d0's shared blend/alpha/sampler state, on CreateDevice and Reset.
+    // 4740d0 writes only the device: the two App cache fields are retained.
+    g_dev->SetRenderState(D3DRS_FOGENABLE,TRUE);
     g_dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
     g_dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
     g_dev->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
@@ -186,6 +207,9 @@ bool gfx_begin() {
     g_dev->SetRenderTarget(0, g_scene_surface);
     g_dev->BeginScene();
     anm_begin_batch();
+    // 471ba0 / 472ef6 / 47304f: invalidate only Fog on each drawn frame.
+    g_fog_enabled = 0xff;
+    gfx_set_fog(false);
     return true;
 }
 
@@ -215,9 +239,7 @@ void gfx_select_camera(int camera, bool clipped) {
         RECT{0, 0, LONG(640 * g_render_scale), LONG(480 * g_render_scale)};
     g_dev->SetScissorRect(&clip);
     g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, game_clip ? TRUE : FALSE);
-    g_dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
     g_dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
-    g_dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
 }
 
 int gfx_current_camera() { return g_camera; }
@@ -347,9 +369,11 @@ IDirect3DTexture9* gfx_sample_scene() {
     anm_flush_batch(); // 455610: commit the source before changing its RT.
     // 455610/455530 keep @R on the GPU. Copy into a second render target
     // so the distortion never reads back into a MANAGED texture each frame.
-    // The port-only texture blit borrows these four device states. Native
-    // 455610 never writes samplers, so both actual old values and ANM caches survive.
+    // The port-only blit borrows actual device state without changing App caches.
     DWORD min_filter,mag_filter,address_u,address_v;
+    DWORD fog,depth_write;
+    g_dev->GetRenderState(D3DRS_FOGENABLE,&fog);
+    g_dev->GetRenderState(D3DRS_ZWRITEENABLE,&depth_write);
     g_dev->GetSamplerState(0,D3DSAMP_MINFILTER,&min_filter);
     g_dev->GetSamplerState(0,D3DSAMP_MAGFILTER,&mag_filter);
     g_dev->GetSamplerState(0,D3DSAMP_ADDRESSU,&address_u);
@@ -384,6 +408,8 @@ IDirect3DTexture9* gfx_sample_scene() {
     g_dev->SetSamplerState(0,D3DSAMP_MAGFILTER,mag_filter);
     g_dev->SetSamplerState(0,D3DSAMP_ADDRESSU,address_u);
     g_dev->SetSamplerState(0,D3DSAMP_ADDRESSV,address_v);
+    g_dev->SetRenderState(D3DRS_FOGENABLE,fog);
+    g_dev->SetRenderState(D3DRS_ZWRITEENABLE,depth_write);
     // 455878..455913: after the diffuse-only alpha fill, restore TSS/test,
     // invalidate only blend (+3120e08), then set the inherited separate-alpha factors.
     g_dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);

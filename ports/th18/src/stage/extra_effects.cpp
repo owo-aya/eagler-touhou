@@ -71,7 +71,6 @@ ThreadStatus draw_auras(void*) {
     device->SetRenderState(D3DRS_LIGHTING,FALSE);
     device->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
     device->SetRenderState(D3DRS_ZENABLE,FALSE);
-    device->SetRenderState(D3DRS_FOGENABLE,FALSE);
     device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
     device->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
     device->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
@@ -101,13 +100,13 @@ ThreadStatus draw_auras(void*) {
     // 455d80 uses text66's @R texture. The pause-copy rectangle excludes
     // its right/bottom texels, but 42f890 can sample those edge texels.
     IDirect3DTexture9* aura_texture=gfx_sample_scene();
+    gfx_set_depth_write(false); // 455571, before the layer35 copy draw.
     gfx_select_camera(3);
     texture_state(device);device->SetTexture(0,aura_texture);
     AnmVm draw_state{};
     draw_state.flags3=0x2000u; // Aura: blend 0, point filtering, wrap U/V.
     anm_apply_blend(&draw_state);
     device->SetRenderState(D3DRS_ZENABLE,FALSE);
-    device->SetRenderState(D3DRS_FOGENABLE,FALSE);
     device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
     // 42b1f0 overrides text66's copy blend (3) with normal alpha blend (0).
     // The zero-alpha vertices outside the circle must preserve the background.
@@ -269,16 +268,12 @@ bool extra_maple_update(AnmVm* vm) {
 }
 void extra_maple_draw(AnmVm* vm) {
     auto* device=gfx_device();
-    DWORD fog,write;
-    device->GetRenderState(D3DRS_FOGENABLE,&fog);
-    if(fog!=TRUE) {anm_flush_batch();device->SetRenderState(D3DRS_FOGENABLE,TRUE);}
-    device->GetRenderState(D3DRS_ZWRITEENABLE,&write);
-    if(write!=FALSE) {anm_flush_batch();device->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);}
+    gfx_set_fog(true);
+    gfx_set_depth_write(false);
     anm_flush_batch(); // 407d00 is unconditional, before ZFUNC and 480a50's flags gate.
     device->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
     if((vm->flags2&3)!=3)return; // 480a84..a8e: no alpha or flags3 gate.
-    const DWORD strip_write=(vm->flags2&0x2000u)==0;
-    if(strip_write!=FALSE) {anm_flush_batch();device->SetRenderState(D3DRS_ZWRITEENABLE,strip_write);}
+    gfx_set_depth_write((vm->flags2&0x2000u)==0);
     auto& maple=*static_cast<Maple*>(vm->callback_object);RibbonVertex vertices[64];
     for(int n=0;n<32;++n) {
         const Point p=maple.points[n],d=maple.directions[n];

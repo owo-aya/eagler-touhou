@@ -17,6 +17,9 @@ bool gfx_raster_wait();
 bool gfx_present_interval_one();
 void gfx_wait_vblank();
 IDirect3DDevice9* gfx_device();
+// App +b28/+b2c: compare software fields, submit, then write field and device.
+void gfx_set_fog(bool enabled);
+void gfx_set_depth_write(bool enabled);
 // Native scene pixels per 640-space unit (1, 1.5 or 2); independent of window upscaling.
 float gfx_render_scale();
 // 487580/458480：把上一完整场景的游戏区复制到暂停底图精灵的texture区域。
