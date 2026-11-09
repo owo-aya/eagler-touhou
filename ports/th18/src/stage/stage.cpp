@@ -587,22 +587,24 @@ void stage_finish() {
         return;
     }
     if (!spell_practice) {
-        st.clear_bonus = stage * 1000000u;
-        session().score = std::min(session().score + st.clear_bonus / 10, 999999999u);
-        g_status.score = session().score;
         auto* front = anm_get(5, "front.anm");
-        st.clear_vm = anm_vm_alloc(front);
+        AnmVm* clear_vm = anm_vm_alloc(front);
         // 4446cc..444722: copy 407420's initialized template before the
         // caller flags and the first 478580 execution, as for the other GUI VMs.
-        anm_vm_bind_script(st.clear_vm, front, 0x6f);
-        st.clear_vm->flags3 |= 0x1000;
-        anm_vm_update(st.clear_vm);
-        anm_queue_add(st.clear_vm);
-        anm_manage_vm(st.clear_vm, &st.clear_vm);
+        anm_vm_bind_script(clear_vm, front, 0x6f);
+        clear_vm->flags3 |= 0x1000;
+        anm_vm_update(clear_vm);
+        anm_queue_add(clear_vm);
+        anm_manage_vm(clear_vm, &st.clear_vm);
+        // 44474d..444781: publish the running VM before either award field.
+        st.clear_bonus = uint32_t(stage) * 1000000u;
+        const uint32_t score = g_status.score + st.clear_bonus / 10u;
+        g_status.score = std::min(score, 999999999u);
+        session().score = g_status.score;
         st.flags |= 0x100;
-        st.wave_prev = -1;
         st.wave_current = 0;
         st.wave_frac = 0;
+        st.wave_prev = -1;
     }
     player_set_shop_active(true);
     if (bomb_active()) bomb_on_stage_end();
@@ -628,32 +630,56 @@ void stage_finish() {
         app_advance_stage(stage + 1);
         return;
     }
-    st.flags |= 0x10;
-    // 444650: the achievement's Extra ending returns before clear awards.
-    if(app_context()->extra_ending_view>=0) {
-        app_context()->extra_ending_view=-1;
-        app_context()->next_state=4;
-        return;
-    }
-    record_play_time(); // 4448ec / 444cc4: final normal/Extra clear only.
-    s->flags |= 0x4000;
-    s->retry_counter = 0;
-    if (playback) return;
-
-    const uint32_t remaining_bonus = (g_status.unk_07c + g_status.lives * 5) * 1000000u;
-    session().score = std::min(session().score + remaining_bonus / 10, 999999999u);
-    g_status.score = session().score;
-    st.clear_bonus += remaining_bonus;
     const bool continued = g_status.continues != 0;
-    const bool has_blank = card_manager_owned(Blank);
-    const uint64_t acquired = card_profile_record_clear(session().player, difficulty,
-        stage == 7, continued, has_blank, g_status.miss);
-    for (int id = 0; id < 56; ++id)
-        if ((acquired & (uint64_t{1} << id)) != 0)
-            trophy_notify(static_cast<CardId>(id), 1);
-    score_record_clear(session().player, difficulty, continued);
-    app_context()->ending_index = continued ? session().player + 8 :
-        session().player * 2 + (has_blank ? 0 : 1);
+    if (stage == 6) {
+        // 4448d1..4448ec: normal clear settles time before the final award.
+        s->flags |= 0x4000;
+        s->retry_counter = 0;
+        st.flags |= 0x10;
+        record_play_time();
+        const bool has_blank = card_manager_owned(Blank);
+        app_context()->ending_index = continued ? session().player + 8 :
+            session().player * 2 + (has_blank ? 0 : 1);
+        const uint64_t acquired = card_profile_record_clear(session().player, difficulty,
+            false, continued, has_blank, g_status.miss);
+        for (int id = 0; id < 56; ++id)
+            if ((acquired & (uint64_t{1} << id)) != 0)
+                trophy_notify(static_cast<CardId>(id), 1);
+    } else {
+        st.flags |= 0x10;
+        // 444b97: only Extra's ending viewer skips the remaining-life award.
+        if (app_context()->extra_ending_view >= 0) {
+            app_context()->extra_ending_view = -1;
+            app_context()->next_state = 4;
+            return;
+        }
+        // 444bd3: Mukade is acquired before Extra's final award.
+        if (card_profile_mark_acquired(Mukade)) trophy_notify(Mukade, 1);
+    }
+    // 444ae5 / 444c0c: both paths publish the same 32-bit award before
+    // playback exits; only normal clear gates the bonus by difficulty.
+    const uint32_t remaining_bonus = (stage == 7 || unsigned(difficulty) <= 3u) ?
+        (uint32_t(g_status.unk_07c) + uint32_t(g_status.lives) * 5u) * 1000000u : 0u;
+    const uint32_t score = g_status.score + remaining_bonus / 10u;
+    g_status.score = std::min(score, 999999999u);
+    session().score = g_status.score;
+    st.clear_bonus += remaining_bonus;
+    if (stage == 7) {
+        score_mark_achievement(session().player + 0xc);
+        if (g_status.miss == 0) score_mark_achievement(0x1b);
+    }
+    if (!playback) score_record_clear(session().player, difficulty, continued);
+    if (stage == 7) {
+        // 444cc4..444cd5: Extra settles time and ends after the final score.
+        record_play_time();
+        s->flags |= 0x4000;
+        s->retry_counter = 0;
+    }
+    if (playback) return;
+    if (stage == 7) {
+        app_context()->ending_index = continued ? session().player + 8 :
+            session().player * 2 + (card_manager_owned(Blank) ? 0 : 1);
+    }
     app_context()->run_cleared = true;
     replay_finish_run(true);
 }
