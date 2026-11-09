@@ -971,9 +971,6 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
     return (frame & 3) == 0 ? b.damage : 0;
 }
 
-// 自机子弹伤害对分数的影响（原版 DAT_004cccfc，0x45f0f0 行 201–209）。
-int32_t g_damage_score = 0;
-
 } // namespace
 
 int32_t player_bullet_count() {
@@ -1165,11 +1162,11 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
         total = cap;
     }
     if (mode == 0 && total != 0) {
-        g_damage_score += (total / 10 + 10) / 10;
-        session().score += (total / 10 + 10) / 10;
-        if (g_damage_score > 999999999) {
-            g_damage_score = 999999999;
-        }
+        // 45f2a2: signed damage / 10, then unsigned / 10 and 32-bit score add.
+        // DAT_004cccfc is the score itself; 45f2cd caps the unsigned sum.
+        session().score = std::min(session().score +
+            static_cast<uint32_t>(total / 10 + 10) / 10u, 999999999u);
+        g_status.score = session().score;
     }
     return total;
 }
