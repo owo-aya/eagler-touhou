@@ -233,12 +233,14 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         const bool inside=rectangle? -a*0.5f<=rect_x && rect_x<=a*0.5f && -b*0.5f<=rect_y && rect_y<=b*0.5f:dx*dx+dy*dy<=a*a;
         hit.push_back(inside);
         if(inside) {
+            // 44af8e/44be94/44d3de/44e204 pass a sampled position with Z = 0.
+            // Whole-axis cancellation instead carries the laser's own Z.
             if(!line && !rectangle) {
                 // 44e050 requests the reward before testing the animation bounds.
-                stage::cancel_bullet_point(px,py,kind);
+                stage::cancel_bullet_point(px,py,0,kind);
                 if(px+32>-192 && px-32<192 && py+32>0 && py-32<448)
-                    stage::laser_cancel_animation(px,py,l.z,l.type,l.color,false);
-            } else stage::laser_cancel_effect(px,py,l.z,kind,l.type,l.color,rectangle);
+                    stage::laser_cancel_animation(px,py,0,l.type,l.color,false);
+            } else stage::laser_cancel_effect(px,py,0,kind,l.type,l.color,rectangle);
         }
         px+=step_x;py+=step_y;
         if(rectangle){rect_x+=rect_step_x;rect_y+=rect_step_y;}
@@ -607,7 +609,7 @@ void clear_one(Laser& l,int kind) {
             // Full cancellation ticks and queues the animation before 4290e0;
             // the four partial-cancellation callbacks request the reward first.
             stage::laser_cancel_animation(x,y,l.z,l.type,l.color,false);
-            stage::cancel_bullet_point(x,y,kind);
+            stage::cancel_bullet_point(x,y,l.z,kind);
         }
         x+=step_x;y+=step_y;
     }

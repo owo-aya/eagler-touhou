@@ -127,7 +127,7 @@ static ThreadStatus bullets_render_task(void*) {
     return THREAD_CONTINUE;
 }
 static void bullet_fire(Enemy& self,int slot);
-static void pickup_create(float x,float y,int kind);
+static void pickup_create(float x,float y,float z,int kind);
 static void enemy_defeat(Enemy& self);
 static void enemy_drop_items(Enemy& self);
 static void reset_drop_timer(Enemy& e) {
@@ -1184,7 +1184,7 @@ static void bullet_cancel(EnemyBullet& b,int kind) {
             if(b.cancel_flag!=0)anm_set_label(vm,3);
         }
         sound_play_se_at(71,b.x);
-        cancel_bullet_point(b.x,b.y,kind);
+        cancel_bullet_point(b.x,b.y,b.z,kind);
     }
     b.cancel_state=4;b.x+=b.vx*g_speed_scale*0.5f;b.y+=b.vy*g_speed_scale*0.5f;b.z+=b.vz*g_speed_scale*0.5f;
     b.age=0;b.collision_time=0;
@@ -1195,20 +1195,20 @@ void clear_all_enemy_bullets() {
         bullet_cancel(b,0);
     }
 }
-void cancel_bullet_point(float x,float y,int kind) {
+void cancel_bullet_point(float x,float y,float z,int kind) {
     compare_cancel_point(reinterpret_cast<uint32_t>(_ReturnAddress()),x,y,kind);
     if(kind!=0 && x+32>-192 && x-32<192 && y+32>0 && y-32<448) {
         const int n=++g_cancel_count;
-        if(kind==1)pickup_create(x,y,9);
+        if(kind==1)pickup_create(x,y,z,9);
         else if(kind==4) {
             const int mod=n%5;
             const bool coin=mod==0 || (mod==2 && (rng_next()&1u)==0) || (mod==4 && rng_next()%3u==0);
-            pickup_create(x,y,coin?2:9);
+            pickup_create(x,y,z,coin?2:9);
         }
     }
 }
 void laser_cancel_effect(float x,float y,float z,int kind,int type,int color,bool rectangle) {
-    cancel_bullet_point(x,y,kind);
+    cancel_bullet_point(x,y,z,kind);
     laser_cancel_animation(x,y,z,type,color,rectangle);
 }
 void laser_cancel_animation(float x,float y,float z,int type,int color,bool rectangle) {
@@ -1310,9 +1310,9 @@ void miko_flash_cancel() {
         index+=1+rng_next()%3;
     }
 }
-static void pickup_create(float x,float y,int kind) {
+static void pickup_create(float x,float y,float z,int kind) {
     float angle=-1.57079637f;if(kind==9)angle+=rng_float_pm1()*0.17453292f;
-    const float position[3]={x,y,0};
+    const float position[3]={x,y,z};
     spawn_item(kind,position,angle,2.2f,0);
 }
 static void enemy_drop_items(Enemy& e) {
