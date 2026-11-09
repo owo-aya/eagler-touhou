@@ -95,16 +95,22 @@ static Thread* g_bullet_logic;
 static Thread* g_bullet_render;
 static bool g_bullet_manager_present; // Published 4cf2bc owner, including construction before A1d/B26.
 static ThreadStatus bullets_logic_task(void*) {
-    if(stage_session_started() && !shop_active())bullets_update();
+    // 424e70: these gates precede 424c50's bucket/count reset.
+    if(stage_session()!=nullptr && (stage_session_flags()&5u)!=0)return THREAD_CONTINUE;
+    if(shop_active())return THREAD_CONTINUE;
+    bullets_update();
     return THREAD_CONTINUE;
 }
 static ThreadStatus bullets_render_task(void*) {
-    if(!stage_session_started() || (stage_session_flags()&4u))return THREAD_CONTINUE;
+    // 424eb0: a missing Session still draws the retained buckets.
+    if(stage_session()!=nullptr && (stage_session_flags()&4u)!=0)return THREAD_CONTINUE;
     gfx_select_camera(3);
     for(int bucket=0;bucket<6;++bucket)
         for(auto* entry=g_bullet_render_heads[bucket];entry;entry=entry->render_next) {
             auto& bullet=*entry;
             if(bullet.render_bucket==bucket && !bullet.suspended) {
+                // 424efa..424f10: publish XYZ even when 481210 later rejects the VM.
+                bullet.vm->extra_x=bullet.x;bullet.vm->extra_y=bullet.y;bullet.vm->extra_z=bullet.z;
                 // 424ef0..424f68: apply auto-facing after the ANM tick, at draw time.
                 // The sprite's zero-angle axis is perpendicular to the motion axis.
                 if(bullet.vm->flags3&0x200) {
@@ -1136,8 +1142,8 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
             b.x-=b.vx*4;b.y-=b.vy*4;b.z-=b.vz*4;
             ++b.cursor;
         } else vm->label=2; // 425ab9 writes VM+494; the second ANM tick consumes label 2.
-        // 424fe0 runs 425c60 and the second tick before publishing draw position.
-        bullet_extra_start(b);anm_vm_update_self(vm);vm->extra_x=b.x;vm->extra_y=b.y;
+        // 424fe0 runs 425c60 and the second tick; 424eb0 publishes draw position.
+        bullet_extra_start(b);anm_vm_update_self(vm);
     }
 finished:
     if(slot.const474&0x20)sound_play_se_at(int(slot.const478),origin_x);
@@ -1845,9 +1851,11 @@ static void bullets_update() {
     for(auto it=g_enemy_bullets.begin();it!=g_enemy_bullets.end();) {
         auto current=it++;auto& b=**current;
         const float timer_step=g_speed_scale>0.99f && g_speed_scale<1.01f?1.0f:g_speed_scale;
-        if(b.frozen && b.cancel_state==0 && (!b.appearing || b.age>=8)) {
+        // 424d27 precedes even the frozen collision query, but not the manager tail.
+        const bool skip_update=stage_session()!=nullptr && (stage_session_flags()&0x400u)!=0;
+        if(skip_update || (b.frozen && b.cancel_state==0 && (!b.appearing || b.age>=8))) {
             // 424d9f calls the query directly, without filtering bit 0x200.
-            bullet_player_collision(b,true);
+            if(!skip_update)bullet_player_collision(b,true);
             link_bullet_render_bucket(b);
             ++g_enemy_bullet_count;
             b.collision_time+=timer_step;b.age=int(b.collision_time);
@@ -1908,16 +1916,15 @@ static void bullets_update() {
         }
         if(b.delay!=0)--b.delay;
         if(b.outside_delay>0)--b.outside_delay;
-        b.vm->extra_x=b.x;b.vm->extra_y=b.y;
         // 42486d also applies to state 4: cancellation does not clear bit 0x200,
         // and state 4 no longer advances the ET that could clear it.
-        if(!b.suspended)anm_vm_update(b.vm);
-        const bool ended=!b.suspended && b.vm->script_cursor<0 && (b.vm->flags2&1)==0;
-        if(ended)recycle_enemy_bullet(current);
-        else {
-            link_bullet_render_bucket(b);++g_enemy_bullet_count;
-            b.collision_time+=timer_step;b.age=int(b.collision_time);
+        // 424879 -> 42488a: only this call's nonzero result retires the slot.
+        // A stopped or hidden VM returning zero still reaches the manager tail.
+        if(!b.suspended && anm_vm_update_self(b.vm)) {
+            recycle_enemy_bullet(current);continue;
         }
+        link_bullet_render_bucket(b);++g_enemy_bullet_count;
+        b.collision_time+=timer_step;b.age=int(b.collision_time);
     }
 }
 
