@@ -205,7 +205,11 @@ void collect(Pickup& p) {
             player_refresh_power_options();pickup_popup(&p.x,-1,0xffffff40);sound_play_se_at(13,p.x);
         }
         break;
-    case 9:case 10:case 11:case 12:case 13:case 14:add_score(g_status.money/10);break;
+    case 9:case 10:case 11:case 12:case 13:case 14: {
+        // 446547: signed /10, then uint32 award before the unsigned /10.
+        const uint32_t award=uint32_t((g_status.money/10)*10);
+        add_score(award/10);break;
+    }
     case 16:case 17:case 18:case 19:
         card_manager_acquire(static_cast<CardId>(item_scripts[p.kind][0]),0);break;
     }
