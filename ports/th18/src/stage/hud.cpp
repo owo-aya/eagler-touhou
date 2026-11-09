@@ -406,6 +406,19 @@ void hud_create(int difficulty, int player) {
         g_boss_marker=create(front,100,false);
         anm_manage_vm(g_boss_marker,&g_boss_marker);
     }
+    // 43aeeb..43b090: the first live stage or ItemLine's pending hint.
+    if ((g_status.current_stage == 1 && app_context()->stage_param == 0 &&
+         g_status.continues == 0) || (g_stage->flags & 0x2000u) != 0) {
+        AnmVm* hint = create(front, 0x39, false);
+        const float line_y = *reinterpret_cast<const float*>(
+            reinterpret_cast<const uint8_t*>(g_player) + 0x47998);
+        hint->extra_x = 0.0f;
+        hint->extra_y = line_y + line_y - 80.0f;
+        hint->extra_z = 0.0f;
+        // A22 owns this temporary tree; script57 ends without a GUI owner slot.
+        anm_manage_vm(hint, nullptr);
+        g_stage->flags &= ~0x2000u;
+    }
     if (g_rank) anm_manage_vm(g_rank, nullptr);
     if (g_character) anm_manage_vm(g_character, nullptr);
     g_rank = create(front, 75 + difficulty, false);
