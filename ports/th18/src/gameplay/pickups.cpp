@@ -109,7 +109,10 @@ ThreadStatus draw_popups(void*) {
     return THREAD_CONTINUE;
 }
 void retire(Pickup& p) {
-    anm_vm_free(p.card);p.card=nullptr;p.state=0;
+    p.state=0;
+    // 445e38/446595 -> 488cf0: ANM deletes the card after the slot is returned.
+    if(p.card){anm_vm_delete(p.card);anm_manage_vm(p.card,nullptr);}
+    p.card=nullptr;
     const int index=int(&p-items.data()),pool=index<600?0:1;
     p.next=free_head[pool];free_head[pool]=index;
 }
@@ -335,19 +338,25 @@ void spawn_item(int32_t kind,const float* position,float angle,float speed,int32
     const int pool=cancel?1:0,index=free_head[pool];
     if(index<0)return; // Original pool exhaustion returns no item.
     Pickup& p=items[index];
-    p.x=cancel?position[0]:std::clamp(position[0],-192.0f,192.0f);p.y=position[1];p.z=position[2];
-    pickup_velocity(angle,speed,&p.vx);
-    p.vz=0;
-    p.previous=-1;p.frame=0;p.time=0;p.spawn_sound=-1;
-    p.kind=kind==15?6:kind;p.pull_speed=0;p.indicator_shown=0;
     if(cancel) {
-        p.state=5;p.cancel_value=cancel_value;p.speed=speed;p.angle=angle;
+        // 44713a: preserve C28/card, C80/pull_speed and the embedded VMs.
+        p.cancel_value=cancel_value;
         p.delay=cancel_density<256?created%4:
             cancel_density<512?created%8+4:cancel_density<1024?created%16+8:created%32+16;
-        p.indicator_shown=kind;
+        p.state=5;p.kind=kind;p.indicator_shown=kind; // C7c, distinct from C8c.
+        p.x=position[0];p.y=position[1];p.z=position[2];
+        pickup_velocity(angle,speed,&p.vx);
+        p.vz=0;p.previous=-1;p.frame=0;p.time=0;
+        p.angle=angle;p.speed=speed;
     } else {
-        p.state=1;p.delay=delay;p.speed=0;
+        p.state=1;
+        p.x=std::clamp(position[0],-192.0f,192.0f);p.y=position[1];p.z=position[2];
+        pickup_velocity(angle,speed,&p.vx);
+        p.vz=0;p.previous=-1;p.frame=0;p.time=0;
+        // 447037/447041 clear C44/C80; C48/angle and C88/cancel_value survive.
+        p.speed=0;p.pull_speed=0;p.delay=delay;p.kind=kind==15?6:kind;p.spawn_sound=-1;
         if(delay==0)appearance(p);
+        p.indicator_shown=0;
         if(p.kind>=16 && p.kind<=19) {
             p.main.flags2&=~1u;p.main.script_cursor=-1;
             p.indicator.flags2&=~1u;p.indicator.script_cursor=-1;
@@ -363,6 +372,7 @@ void spawn_item(int32_t kind,const float* position,float angle,float speed,int32
         }
     }
     free_head[pool]=p.next;p.next=-1;
+    if(cancel)p.spawn_sound=-1; // 447295 follows unlinking, just as in the original.
 }
 void pickups_reset() {
     free_head[0]=free_head[1]=-1;created=onscreen=cancel_density=cancel_value=0;movement_factor=1;
