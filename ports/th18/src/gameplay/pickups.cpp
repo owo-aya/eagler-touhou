@@ -210,6 +210,18 @@ bool auto_collect() {
     return ((g_player->state!=2 && g_player->state!=4) && g_player->y<player_field(0x47998)) ||
         (bomb_active() && bomb_elapsed_frames()<60) || msg_active();
 }
+// 447430: multiply both x87 results by speed before rounding to float.
+void pickup_velocity(float angle,float speed,float* velocity) {
+    __asm {
+        fld angle
+        fsincos
+        fmul speed
+        mov eax,velocity
+        fstp dword ptr [eax]
+        fmul speed
+        fstp dword ptr [eax+4]
+    }
+}
 ThreadStatus update(void*) {
     if(!stage_session_started() || (stage_session_flags()&0x405)!=0 || shop_active())return THREAD_CONTINUE;
     cancel_density=0;onscreen=0;
@@ -252,7 +264,7 @@ ThreadStatus update(void*) {
         if(p.state==3 || p.state==4) {
             const float dx=g_player->x-p.x,dy=g_player->y-p.y;
             const float angle=dx==0 && dy==0?1.5707963705062866f:std::atan2(dy,dx);
-            p.vx=std::cos(angle)*p.pull_speed;p.vy=std::sin(angle)*p.pull_speed;
+            pickup_velocity(angle,p.pull_speed,&p.vx);
             p.x+=p.vx*g_speed_scale;p.y+=p.vy*g_speed_scale;p.z+=p.vz*g_speed_scale;
             if(p.pull_speed<12)p.pull_speed+=0.2f;
             if(g_player->state==4){p.state=1;p.vx=p.vy=0;}
@@ -321,7 +333,8 @@ void spawn_item(int32_t kind,const float* position,float angle,float speed,int32
     if(index<0)return; // Original pool exhaustion returns no item.
     Pickup& p=items[index];
     p.x=cancel?position[0]:std::clamp(position[0],-192.0f,192.0f);p.y=position[1];p.z=position[2];
-    p.vx=std::cos(angle)*speed;p.vy=std::sin(angle)*speed;p.vz=0;
+    pickup_velocity(angle,speed,&p.vx);
+    p.vz=0;
     p.previous=-1;p.frame=0;p.time=0;p.spawn_sound=-1;
     p.kind=kind==15?6:kind;p.pull_speed=0;p.indicator_shown=0;
     if(cancel) {
