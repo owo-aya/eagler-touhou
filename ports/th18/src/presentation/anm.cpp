@@ -354,6 +354,41 @@ void polar_position(float angle,float radius,float* x,float* y)
     }
 }
 
+struct WorldStripVertex {float x,y,z;uint32_t color;float u,v;};
+
+// 47bef0 case18/19: generate local cylinder/ring vertices after interpolation.
+void update_world_strip(AnmVm* vm) {
+    const uint32_t type=(vm->flags2>>26)&31;
+    if(type!=0x18 && type!=0x19)return;
+    const auto* raw=reinterpret_cast<const uint8_t*>(vm);
+    const auto* f=reinterpret_cast<const float*>(raw+0x4b4);
+    const int points=int32_t(vm->frame_counter);
+    const int repeat=*reinterpret_cast<const int32_t*>(raw+0x4a8);
+    const auto wrap=[](float angle) {
+        int wraps=0;
+        while(angle>3.1415927410125732f){angle-=6.2831854820251465f;if(wraps++>=0x21)break;}
+        while(angle< -3.1415927410125732f){angle+=6.2831854820251465f;if(wraps++>=0x21)break;}
+        return angle;
+    };
+    float angle=wrap(f[3]-f[0]*0.5f);
+    const float angle_step=f[0]/float(points-1);
+    const float v_step=float(repeat)/float(points-1);
+    float height=f[1]*0.5f,first_radius=f[2],second_radius=f[2];
+    if(type==0x19) {
+        first_radius-=height;second_radius+=height;height=0;
+    }
+    const uint32_t color=(vm->flags2&0xe0000u)?vm->color_alt:vm->color;
+    auto* vertices=static_cast<WorldStripVertex*>(vm->draw_buffer);
+    float v=0;
+    for(int i=0;i<points;++i) {
+        float x,z;polar_position(angle,first_radius,&x,&z);
+        vertices[0]={x,height,z,color,vm->uv[0][0]+vm->uv_offset_u,v+vm->uv_offset_v};
+        polar_position(angle,second_radius,&x,&z);
+        vertices[1]={x,-height,z,color,vm->uv[1][0]+vm->uv_offset_u,v+vm->uv_offset_v};
+        v+=v_step;angle=wrap(angle+angle_step);vertices+=2;
+    }
+}
+
 // TH 像素格式（anm_file.h PixelFormat）→ D3D9 格式 + 每像素字节数。
 // 原版用表 DAT_004b4944（D3DFORMAT）与 DAT_004b4920（bpp）。
 struct TextureFormat {
@@ -956,6 +991,80 @@ void anm_apply_texture_transform(AnmVm* vm) {
         matrix._31=vm->uv[0][0]+vm->uv_offset_u;
         matrix._32=vm->uv[0][1]+vm->uv_offset_v;
         gfx_device()->SetTransform(D3DTS_TEXTURE0,&matrix);
+    }
+}
+
+void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
+    if((vm->flags2&3u)!=3u)return;
+    anm_flush_batch();
+    gfx_set_depth_write((vm->flags2&0x2000u)==0);
+    // 480ac0 always replaces both matrices, even with the type8 freeze bit set.
+    std::memset(vm->matrix_src,0,sizeof(vm->matrix_src));
+    vm->matrix_src[0]=vm->matrix_src[5]=vm->matrix_src[10]=vm->matrix_src[15]=1;
+    std::memcpy(vm->matrix_world,vm->matrix_src,sizeof(vm->matrix_world));
+    vm->matrix_world[0]*=vm->scale_extra_x*vm->scale_x;
+    vm->matrix_world[5]*=vm->scale_extra_y*vm->scale_y;
+    vm->flags2&=~8u;
+    using MatrixRotation=D3DMATRIX*(WINAPI*)(D3DMATRIX*,float);
+    using MatrixMultiply=D3DMATRIX*(WINAPI*)(D3DMATRIX*,const D3DMATRIX*,const D3DMATRIX*);
+    static const HMODULE d3dx=GetModuleHandleW(L"d3dx9_43.dll");
+    static const MatrixRotation rotations[]={
+        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationX")),
+        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationY")),
+        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationZ"))
+    };
+    static const auto multiply=reinterpret_cast<MatrixMultiply>(GetProcAddress(d3dx,"D3DXMatrixMultiply"));
+    auto* matrix=reinterpret_cast<D3DMATRIX*>(vm->matrix_world);
+    // 480be3..c63 reads local angles in XYZ order, without root inheritance.
+    const float angles[]={vm->rot_a,vm->rot_b,vm->rot_z};
+    for(int axis=0;axis<3;++axis)if(angles[axis]!=0) {
+        D3DMATRIX rotation;rotations[axis](&rotation,angles[axis]);
+        multiply(matrix,matrix,&rotation);
+    }
+    vm->flags2&=~4u;
+    D3DMATRIX world;std::memcpy(&world,vm->matrix_world,sizeof(world));
+    const auto* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
+    world._41=vm->extra_x+vm->pos_x+offset[0];
+    if((vm->flags3&0x300000u) && !vm->parent)world._41+=float(int(640*gfx_render_scale())/2);
+    world._42=vm->extra_y+vm->pos_y+offset[1];
+    world._43=vm->extra_z+vm->pos_z+offset[2];
+    auto* device=gfx_device();
+    device->SetTransform(D3DTS_WORLD,&world);
+    anm_apply_blend(vm);
+    device->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
+    anm_apply_texture_transform(vm);
+    device->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
+    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+    device->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+    device->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+    const auto& camera=gfx_anm_camera();
+    if(camera.background)device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,count-2,vertices,24);
+    else {
+        // Screen passes use a virtual orthographic canvas in the port. XYZ keeps
+        // the native perspective camera; map its viewport through the compositor.
+        D3DVIEWPORT9 previous_viewport;
+        D3DMATRIX previous_view,previous_projection;
+        device->GetViewport(&previous_viewport);
+        device->GetTransform(D3DTS_VIEW,&previous_view);
+        device->GetTransform(D3DTS_PROJECTION,&previous_projection);
+        D3DMATRIX projection=camera.projection;
+        projection._31+=2*camera.shake_x/camera.viewport.Width;
+        projection._32-=2*camera.shake_y/camera.viewport.Height;
+        const D3DVIEWPORT9 viewport{
+            DWORD(camera.viewport.X*camera.scene_scale+camera.scene_x),
+            DWORD(camera.viewport.Y*camera.scene_scale+camera.scene_y),
+            DWORD(camera.viewport.Width*camera.scene_scale),
+            DWORD(camera.viewport.Height*camera.scene_scale),0,1};
+        device->SetViewport(&viewport);
+        device->SetTransform(D3DTS_VIEW,&camera.view);
+        device->SetTransform(D3DTS_PROJECTION,&projection);
+        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,count-2,vertices,24);
+        device->SetViewport(&previous_viewport);
+        device->SetTransform(D3DTS_VIEW,&previous_view);
+        device->SetTransform(D3DTS_PROJECTION,&previous_projection);
     }
 }
 
@@ -1584,6 +1693,10 @@ void anm_draw_vm(AnmVm* vm)
     AnmManager* manager = anm_manager();
     const uint32_t render_type = (vm->flags2 >> 26) & 31;
     if(render_type<=7) {draw_screen_sprite(vm,render_type);return;}
+    if(render_type==0x18 || render_type==0x19) {
+        anm_draw_world_strip(vm,vm->draw_buffer,int32_t(vm->frame_counter)*2);
+        return;
+    }
     if((render_type>=0x10 && render_type<=0x16) || (render_type>=0x1a && render_type<=0x1c)) {
         draw_primitive_vm(vm,render_type);
         return;
@@ -1833,7 +1946,7 @@ void anm_draw_vm(AnmVm* vm)
         const float angle_step = span / (points - 1);
         const float v_step = static_cast<float>(repeat) / (points - 1);
         float v = 0.0f;
-        std::vector<ScreenVertex> strip(vm->draw_arg * 2);
+        auto* strip=static_cast<ScreenVertex*>(vm->draw_buffer);
         const int generated = geometry_type == 9 ? points - 1 : points;
         for (int i = 0; i < generated; ++i) {
             const float c = std::cos(angle), s = std::sin(angle);
@@ -1860,7 +1973,7 @@ void anm_draw_vm(AnmVm* vm)
             strip[(points - 1) * 2 + 1].v = v + vm->uv_offset_v;
         }
         dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, points * 2 - 2, strip.data(), sizeof(ScreenVertex));
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, points * 2 - 2, strip, sizeof(ScreenVertex));
         manager->draw_count++;
         return;
     }
@@ -2155,6 +2268,7 @@ void anm_vm_reset(AnmVm* vm)
     vm->scale_extra_x = vm->scale_extra_y = 1.0f;
     vm->scale_velocity_x = vm->scale_velocity_y = 0;
     std::memset(vm->texture_matrix,0,sizeof(vm->texture_matrix));
+    vm->draw_buffer=nullptr;vm->draw_buffer_size=0; // 41b430 clears the runtime tail.
     *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm) + 0x4d8) = 1.0f;
     *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm) + 0x4dc) = 3.1415927410125732f;
     *reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(vm) + 0x4e0) = 0x10000;
@@ -2170,6 +2284,7 @@ void anm_free_vm(AnmVm* vm)
 {
     if (vm->handle != 0)
         anm_queue_remove(vm->handle);
+    std::free(vm->draw_buffer); // 4885d0 -> 41b6f0.
     anm_vm_reset(vm);
 }
 
@@ -2228,6 +2343,7 @@ void anm_vm_free(AnmVm* vm)
         if(next)next->node_prev=previous;
         else (second?manager->queue_tail2:manager->queue_tail)=previous;
     }
+    std::free(vm->draw_buffer); // 41b6f0, after callback/queue teardown.
     free(vm);
 }
 
@@ -2251,6 +2367,9 @@ void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id)
     void* node_next = vm->node_next;
     void* node_prev = vm->node_prev;
     *vm = *anm_vm_at(res, script_id);
+    // 407420 zeros +544..60b and copies only the template prefix through +543.
+    // Neither an old allocation nor a template allocation is carried across.
+    vm->draw_buffer=nullptr;vm->draw_buffer_size=0;
     vm->child_head=child_head;
     vm->independent_prev=independent_prev;vm->independent_next=independent_next;
     vm->independently_managed=independently_managed;
@@ -3611,11 +3730,17 @@ void anm_execute_script(AnmVm* vm)
         case 600:
         case 601:
         case 602:
+        case 609:
+        case 610:
         {
-            const uint32_t shape = instr->type == 600 ? 9 : instr->type == 601 ? 0xd : 0xe;
+            const uint32_t shape = instr->type == 600 ? 9 : instr->type == 601 ? 0xd :
+                instr->type == 602 ? 0xe : instr->type == 609 ? 0x18 : 0x19;
             vm->flags2 = (vm->flags2 & 0x83ffffffu) | (shape << 26);
             const uint32_t count = *reinterpret_cast<const uint32_t*>(payload);
-            vm->draw_arg = mask & 1 ? anm_vm_get_var(vm, count) : count;
+            const uint32_t allocated=mask&1?anm_vm_get_var(vm,count):count;
+            // 405d40 replaces the pointer without freeing its predecessor or changing I0.
+            vm->draw_buffer_size=allocated*(instr->type>=609?0x30u:0x38u);
+            vm->draw_buffer=std::malloc(vm->draw_buffer_size);
             vm->script_cursor += length;
             break;
         }
@@ -3674,9 +3799,7 @@ void anm_delete_independent(int resource_index)
     }
 }
 
-// sub_478580 的入口 + 每帧矩阵重建。
-// 原版矩阵来自脚本指令（VM +0x3d4），本层按 pos/scale/rot_z 重建，语义等价于
-// “平移到 pos、绕 Z 旋转 rot_z、缩放到 sprite 尺寸”。
+// 478580: execute the script, interpolate, produce strip vertices, then advance time.
 void anm_vm_update(AnmVm* vm)
 {
     // owner推进的嵌入对象仍持整树；原托管VM的子节点各由自己的A22/A0b队列推进。
@@ -3704,18 +3827,16 @@ static void update_vm_scaled(AnmVm* vm)
         vm->script_cursor=-1;vm->flags2&=~1u;return;
     }
     // 478580: stopped/deleted scripts bypass clocks, motion and interpolation.
-    if (vm->script_cursor<0) return;
+    if (vm->script_cursor<0 || (vm->flags2&0x200000u)) return;
     // 478580 increments +560 independently of ANM script time (+54c).
     // Charge particles use this age to start their second Hermite segment.
-    if(!(vm->flags2&0x200000u)) {
-        if(vm->elapsed_latch>=1)vm->elapsed_latch=0;
-        vm->elapsed_previous=vm->elapsed;
-        if(stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f) {
-            ++vm->elapsed;vm->elapsed_fraction+=1.0f;
-        } else {
-            vm->elapsed_fraction+=stage::g_speed_scale;
-            vm->elapsed=int32_t(vm->elapsed_fraction);
-        }
+    if(vm->elapsed_latch>=1)vm->elapsed_latch=0;
+    vm->elapsed_previous=vm->elapsed;
+    if(stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f) {
+        ++vm->elapsed;vm->elapsed_fraction+=1.0f;
+    } else {
+        vm->elapsed_fraction+=stage::g_speed_scale;
+        vm->elapsed=int32_t(vm->elapsed_fraction);
     }
     anm_execute_script(vm);
     if (vm->script_cursor<0) return;
@@ -3807,6 +3928,7 @@ static void update_vm_scaled(AnmVm* vm)
         vm->uv_velocity_u = interp_eval1(raw + 0x34c);
     if (*reinterpret_cast<int32_t*>(raw + 0x3a4) != 0)
         vm->uv_velocity_v = interp_eval1(raw + 0x37c);
+    update_world_strip(vm); // 47bef0 follows 47c750, before the script clock.
     // 478580 leaves +414 to sprite assignment and the actual drawing entries.
     // 405990 uses MOVSS/ADDSS here: the fractional accumulator is preserved.
     const float speed = stage::g_speed_scale;

@@ -198,8 +198,9 @@ struct AnmVm {
     AnmVm*   root;              // +0x5bc 位置和旋转继承使用的根 VM
     void*    parent;             // +0x5c0 父 VM（绘制时叠加变换）
     void*    callback_object;    // +0x5c4 Bullet/Laser回指；原+0x5fc在本层用作texture
-    uint32_t draw_arg;           // +0x5c8 部分绘制类型的附加参数
-    uint8_t  pad_5cc[0x0c];      // +0x5cc
+    void*    draw_buffer;        // +0x5c8 405d40's owned vertex buffer
+    uint32_t draw_buffer_size;   // +0x5cc allocation bytes, independent of I0
+    uint8_t  pad_5d0[8];         // +0x5d0
     uint32_t callback_index;     // +0x5d8 绘制前回调下标（callbacks 表 0x4b48d0）
     // +0x5dc 原版是绘制后回调下标；本层把绘制队列链表指针存这里。
     AnmVm*   queue_next;         // +0x5dc
@@ -311,6 +312,8 @@ void anm_end_batch();
 void anm_draw_vm(AnmVm* vm);
 // 480160/480a50 share Texture0 and its sprite-pointer cache.
 void anm_apply_texture_transform(AnmVm* vm);
+// 480a50: XYZ/diffuse/UV triangle strip, including Maple's direct callback.
+void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count);
 // sub_47d910；loading406d00在此之后改独立alpha状态，再画effect194。
 void anm_apply_blend(AnmVm* vm);
 // Original blend-cache writes at 4554c8, 4558da, 4756df and device setup 4743d8.

@@ -271,8 +271,6 @@ void extra_maple_draw(AnmVm* vm) {
     gfx_set_depth_write(false);
     anm_flush_batch(); // 407d00 is unconditional, before ZFUNC and 480a50's flags gate.
     device->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
-    if((vm->flags2&3)!=3)return; // 480a84..a8e: no alpha or flags3 gate.
-    gfx_set_depth_write((vm->flags2&0x2000u)==0);
     auto& maple=*static_cast<Maple*>(vm->callback_object);RibbonVertex vertices[64];
     for(int n=0;n<32;++n) {
         const Point p=maple.points[n],d=maple.directions[n];
@@ -283,44 +281,7 @@ void extra_maple_draw(AnmVm* vm) {
         vertices[n*2]={p.x-nx,p.y-ny,p.z,maple.colors[n],u,vm->uv[2][1]};
         vertices[n*2+1]={p.x+nx,p.y+ny,p.z,maple.colors[n],u,vm->uv[0][1]};
     }
-    // 480ac0..b90: identity at +3d4, copied to +414 before scale/rotation.
-    std::memset(vm->matrix_src,0,sizeof(vm->matrix_src));
-    vm->matrix_src[0]=vm->matrix_src[5]=vm->matrix_src[10]=vm->matrix_src[15]=1;
-    std::memcpy(vm->matrix_world,vm->matrix_src,sizeof(vm->matrix_src));
-    // 480b94..bc0: own scale pairs; no parent scale or 4063d0 conversion here.
-    vm->matrix_world[0]*=vm->scale_extra_x*vm->scale_x;
-    vm->matrix_world[5]*=vm->scale_extra_y*vm->scale_y;
-    vm->flags2&=~8u;
-    // 480be3/bf3, 480c18/c28, 480c4d/c5d: matrix = matrix * RotationX/Y/Z.
-    using MatrixRotation=D3DMATRIX*(WINAPI*)(D3DMATRIX*,float);
-    using MatrixMultiply=D3DMATRIX*(WINAPI*)(D3DMATRIX*,const D3DMATRIX*,const D3DMATRIX*);
-    static const HMODULE d3dx=GetModuleHandleW(L"d3dx9_43.dll");
-    static const MatrixRotation rotations[]={
-        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationX")),
-        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationY")),
-        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationZ"))
-    };
-    static const auto multiply=reinterpret_cast<MatrixMultiply>(GetProcAddress(d3dx,"D3DXMatrixMultiply"));
-    auto* matrix=reinterpret_cast<D3DMATRIX*>(vm->matrix_world);
-    D3DMATRIX rotation;
-    const float angles[]={vm->rot_a,vm->rot_b,vm->rot_z};
-    for(int axis=0;axis<3;++axis)if(angles[axis]!=0) {
-        rotations[axis](&rotation,angles[axis]);
-        multiply(matrix,matrix,&rotation);
-    }
-    vm->flags2&=~4u;
-    D3DMATRIX world;std::memcpy(&world,vm->matrix_world,sizeof(world));
-    const auto* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
-    // 480c77..d12: local XYZ, then X += integer half-width only if origin/no parent.
-    world._41=vm->extra_x+vm->pos_x+offset[0];
-    if((vm->flags3&0x300000u) && !vm->parent)world._41+=float(int(640*gfx_render_scale())/2);
-    world._42=vm->extra_y+vm->pos_y+offset[1];world._43=vm->extra_z+vm->pos_z+offset[2];
-    device->SetTransform(D3DTS_WORLD,&world);anm_apply_blend(vm);
-    device->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
-    device->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-    texture_state(device);
-    anm_apply_texture_transform(vm); // 480a50 shares the last 480160 Texture0.
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,62,vertices,sizeof(RibbonVertex));
+    anm_draw_world_strip(vm,vertices,64); // 407d21 -> 480a50, also used by type24/25.
 }
 void extra_maple_free(AnmVm* vm) {delete static_cast<Maple*>(vm->callback_object);vm->callback_object=nullptr;}
 
