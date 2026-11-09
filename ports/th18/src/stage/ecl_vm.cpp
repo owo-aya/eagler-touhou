@@ -1311,7 +1311,12 @@ void miko_flash_cancel() {
     }
 }
 static void pickup_create(float x,float y,float z,int kind) {
-    float angle=-1.57079637f;if(kind==9)angle+=rng_float_pm1()*0.17453292f;
+    float angle=-1.57079637f;
+    if(kind==9) {
+        // 429172/42920f round the x87 product before subtracting pi/2 with SUBSS.
+        const volatile float offset=rng_float_pm1()*0.17453292f;
+        angle=offset-1.57079637f;
+    }
     const float position[3]={x,y,z};
     spawn_item(kind,position,angle,2.2f,0);
 }
