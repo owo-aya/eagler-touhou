@@ -42,11 +42,11 @@ struct AttackObject {
     uint32_t flags;          // +0x00 bit0 = 已激活
     int32_t id;              // +0x04 生成序号 → 子弹 +0x90
     uint32_t anm_handle;     // +0x08 子弹 ANM 句柄（FUN_00488350 返回）
-    int32_t life_prev;       // +0x0c 上一帧寿命（浮点）
-    float life;              // +0x10 寿命（浮点，每帧 +1）
-    float life_i;            // +0x14 寿命整数（浮点保存）
-    uint32_t flags_018;      // +0x18 bit0 初始化标记
-    int32_t unk_01c;         // +0x1c
+    int32_t life_prev;       // +0x0c 上一帧整数寿命
+    int32_t life_i;          // +0x10 当前整数寿命
+    float life;             // +0x14 浮点累计寿命
+    int32_t life_cached;     // +0x18 计时缓存（推进前清零）
+    uint32_t life_flags;     // +0x1c bit0 初始化标记
     int32_t lock_previous;   // +0x20 蛇弹锁定计时上一帧
     int32_t lock_timer;      // +0x24
     float lock_time;         // +0x28 按游戏速度累计

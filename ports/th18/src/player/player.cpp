@@ -1252,8 +1252,8 @@ void player_script_a_start(Player* p, int32_t start) {
 
 // 0x405990：计时器推进（双字段：索引/计时 + 浮点累计）。
 void player_timer_advance(int32_t* index_field, int32_t* timer_field, float* value_field) {
+    if (static_cast<uint32_t>(index_field[3]) > 0) index_field[3] = 0;
     *index_field = *timer_field;
-    index_field[3]=0;
     const float speed=stage::g_speed_scale;
     if(speed>0.99f && speed<1.01f){++*timer_field;*value_field+=1.0f;}
     else {*value_field+=speed;*timer_field=int32_t(*value_field);}
@@ -1395,25 +1395,25 @@ int32_t player_attack_spawn(Player* p, const ShtInstruction* instr, int32_t comm
     }
     AttackObject* a = &pool[slot];
     a->active = 1;
-    a->flags |= 1u;
-    a->flags_018 |= 1u;
-    a->life_prev = -1;
-    a->life = 0.0f;
-    a->life_i = 0.0f;
-    a->id = slot;
     a->command = static_cast<uint32_t>(command);
+    // 45e362..45e38b: a reused timer retains its initialized cache.
+    if (!(a->life_flags & 1u)) {
+        a->life_cached = 0;
+        a->life_flags |= 1u;
+    }
+    a->life_i = 0;
+    a->life = 0.0f;
+    a->life_prev = -1;
     a->damage = instr->damage;
     a->half_width = instr->unk_00c;
     a->half_height = instr->unk_010;
     a->param = uint32_t(reinterpret_cast<uintptr_t>(option));
+    // 45e3c5..45e3d2: bit0 is set later, after the card callbacks and allocation.
+    a->flags = (a->flags & ~2u) | ((uint32_t(p->focus_mode) & 1u) << 1);
     a->handler_fire=instr->handler_a;a->handler_update=instr->handler_b;
     a->handler_c=instr->handler_c;a->handler_d=instr->handler_d;
-    a->unk_090=0;
-    a->laser_hit=0;
-    a->laser_hit_anm=0;
-    if(instr->kind==2)put_i32(p,0x476fc+group*4,g_status.power/g_status.power_step);
-    a->anm_handle = 0;
-    a->bullet_index = 0;
+    // 45e3f8: only Motion is cleared; callback-specific state and the old +b0 survive.
+    std::memset(&a->motion, 0, sizeof(a->motion));
     // 子机序号 0：直接用自机位置；非 0 需要子机系统（0x45E320 行 120–131）。
     a->motion.x = base_pos[0];
     a->motion.y = base_pos[1];
@@ -1425,6 +1425,7 @@ int32_t player_attack_spawn(Player* p, const ShtInstruction* instr, int32_t comm
         a->motion.y=*reinterpret_cast<int32_t*>(q+0x60)/128.0f;
         a->motion.z=0;
     }
+    if(instr->kind==2)put_i32(p,0x476fc+group*4,g_status.power/g_status.power_step);
     a->motion.speed = instr->speed;
     a->motion.angle = instr->angle;
     a->motion.type_flags = 0;
@@ -1469,7 +1470,9 @@ int32_t player_attack_spawn(Player* p, const ShtInstruction* instr, int32_t comm
     b->kind = 1;
     b->damage_max = 10000000;
     b->attack_id = a->id;
-    if(instr->handler_a==2) {
+    a->flags |= 1u; // 45e8aa: immediately before handler_fire.
+    if(instr->handler_a==1)a->unk_090=0; // 45f7b0 is the homing initializer.
+    else if(instr->handler_a==2) {
         a->half_width=0;b->half_width=0;a->flags&=~1u;
         sound_play_se_at(20,p->x);
     }
@@ -1653,7 +1656,7 @@ void player_attack_update(Player* p) {
             static_cast<const PlayerSht*>(p->sht)->sub_offset[a->command >> 8]) + (a->command & 255);
         float corners[4][2];
         bool keep = true;
-        if (a->life >= 15.0f && instr->kind != 2) {
+        if (a->life_i >= 15 && instr->kind != 2) {
             keep = false;
             // 45edb0 consumes the VM's old extra in the native playfield.
             const int32_t width=int32_t(640.0f*gfx_render_scale());
@@ -1695,9 +1698,8 @@ void player_attack_update(Player* p) {
             b->half_height = a->half_height;
             b->damage = a->damage;
         }
-        a->life += stage::g_speed_scale;
-        a->life_prev = static_cast<int32_t>(a->life_i);
-        a->life_i = static_cast<float>(static_cast<int32_t>(a->life));
+        // 45f050..45f0a7 inlines the same timer advance as 405990.
+        player_timer_advance(&a->life_prev, &a->life_i, &a->life);
     }
     // 行 246：每帧清掉 0x4779C 的 0x40 标记。
     p->flags_4779c &= ~0x40u;
