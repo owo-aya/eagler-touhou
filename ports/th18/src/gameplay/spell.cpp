@@ -360,21 +360,26 @@ void spell_end() {
     display_label(1);
     spell.flags &= ~1u;
     free_vm(spell.background);
-    free_vm(spell.circle);
     spell.flags &= ~0x20u;
     stage::hud_spell_end();
+    free_vm(spell.circle);
     if (!(spell.flags & 2)) {
         game_origin(create_vm(anm_get(5, "front.anm"), 0x32));
+        g_result = create_vm(anm_get(5, "front.anm"), 0x54);
+        game_origin(g_result);
     } else {
-        session().score = static_cast<uint32_t>((std::min)(static_cast<int64_t>(session().score) + spell.bonus / 10, int64_t{999999999}));
-        g_status.score = session().score;
+        // 42a801..42a816: unsigned bonus / 10, wrapping dword add, unsigned cap.
+        const uint32_t score = g_status.score + static_cast<uint32_t>(spell.bonus) / 10u;
+        g_status.score = (std::min)(score, 999999999u);
+        session().score = g_status.score;
         capture_display(spell.bonus);
+        // 441d7d..441d9e runs before capture statistics and the success sound.
+        g_result = create_vm(anm_get(5, "front.anm"), 0x54);
+        game_origin(g_result);
         if (replay_mode() != ReplayMode::Playback)
             score_spell_capture(session().player, spell.id, session().mode == GameMode::SpellPractice);
         sound_play_se(0x2e);
     }
-    g_result = create_vm(anm_get(5, "front.anm"), 0x54);
-    game_origin(g_result);
     if (spell.flags & 0x80) sound_play_se(0x45);
 }
 
