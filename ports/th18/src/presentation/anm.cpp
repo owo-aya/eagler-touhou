@@ -1250,16 +1250,6 @@ void transform_vertex(const float* matrix, const float* input, float* output) {
                     input[2]*matrix[8+col]+input[3]*matrix[12+col];
 }
 
-void project_vertex(const GfxAnmCamera& camera, const float* position, float* output) {
-    const float input[4]={position[0],position[1],position[2],1};
-    float view[4],clip[4];
-    transform_vertex(&camera.view._11,input,view);
-    transform_vertex(&camera.projection._11,view,clip);
-    output[0]=camera.viewport.X+(1+clip[0]/clip[3])*camera.viewport.Width*0.5f;
-    output[1]=camera.viewport.Y+(1-clip[1]/clip[3])*camera.viewport.Height*0.5f;
-    output[2]=camera.viewport.MinZ+(clip[2]/clip[3])*(camera.viewport.MaxZ-camera.viewport.MinZ);
-}
-
 uint32_t sprite_tint(uint32_t color) {
     const auto* manager=anm_manager();
     const unsigned tint[4]={manager->color_b,manager->color_g,manager->color_r,manager->color_a};
@@ -1306,23 +1296,42 @@ uint32_t fog_sprite_color(const GfxAnmCamera& camera,uint32_t color,float amount
 
 // 47f090: both D3DXVec3Project calls share the translation-only world matrix.
 bool billboard_sprite(AnmVm* vm,const GfxAnmCamera& camera) {
+    const float angle=total_rotation(vm)[2];
+    float c,s;
+    __asm {
+        fld angle
+        fsincos
+        fstp c
+        fstp s
+    }
     const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
-    const float position[3]={vm->extra_x+vm->pos_x+offset[0],vm->extra_y+vm->pos_y+offset[1],
-                             vm->extra_z+vm->pos_z+offset[2]};
+    D3DMATRIX world{};
+    world._11=world._22=world._33=world._44=1;
+    world._41=vm->extra_x+vm->pos_x+offset[0];
+    world._42=vm->extra_y+vm->pos_y+offset[1];
+    world._43=vm->extra_z+vm->pos_z+offset[2];
+    using Project=float*(WINAPI*)(float*,const float*,const D3DVIEWPORT9*,
+        const D3DMATRIX*,const D3DMATRIX*,const D3DMATRIX*);
+    static const auto project=reinterpret_cast<Project>(
+        GetProcAddress(GetModuleHandleW(L"d3dx9_43.dll"),"D3DXVec3Project"));
+    const float origin[3]={};
     float projected[3],reference[3];
-    project_vertex(camera,position,projected);
-    if(projected[2]<0 || projected[2]>1)return false;
-    // Local zero and camera +30 become position and position + reference in world space.
-    const float reference_position[3]={position[0]+camera.reference[0],
-                                       position[1]+camera.reference[1],
-                                       position[2]+camera.reference[2]};
-    project_vertex(camera,reference_position,reference);
+    project(projected,origin,&camera.viewport,&camera.projection,&camera.view,&world);
+    if(!(projected[2]>=0 && projected[2]<=1))return false;
+    // 47f1d5/47f220 share the same world matrix. Pre-adding position to the
+    // reference changes D3DX's matrix multiplication and float rounding order.
+    project(reference,camera.reference,&camera.viewport,&camera.projection,&camera.view,&world);
     const float dx=reference[0]-projected[0],dy=reference[1]-projected[1],dz=reference[2]-projected[2];
     const float distance=static_cast<float>(std::sqrt(static_cast<double>(dx*dx+dy*dy+dz*dz)))*0.5f;
-    const float width=vm->sprite_w*distance*vm->scale_x*vm->scale_extra_x;
-    const float height=vm->sprite_h*distance*vm->scale_y*vm->scale_extra_y;
+    const float width=vm->rot_x*distance*vm->scale_x*vm->scale_extra_x;
+    const float height=vm->rot_y*distance*vm->scale_y*vm->scale_extra_y;
+    __asm {
+        fld angle
+        fsincos
+        fstp c
+        fstp s
+    }
     const int ax=(vm->flags2>>22)&3,ay=(vm->flags2>>24)&3;
-    const float angle=total_rotation(vm)[2],c=std::cos(angle),s=std::sin(angle);
     const float left=ax==1?0:ax==2?-width:ax==0?-width*0.5f:s;
     const float right=ax==1?width:ax==2?0:ax==0?width*0.5f:s;
     const float top=ay==1?0:ay==2?-height:ay==0?-height*0.5f:s;
