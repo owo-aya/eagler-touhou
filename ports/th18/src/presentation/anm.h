@@ -354,7 +354,7 @@ AnmVm* anm_find_child(AnmVm* vm, int script, int index = 0);
 //     0x65..0x83、0xc9.. 等为各类属性/变换/精灵指令
 //   表达式栈：vm+0x54c（sub_402a60 操作）与 vm+0x560（sub_402a80 复位）。
 //   变量访问：sub_4781e0(vm, id) 读、sub_478480(vm, &id, mask) 取地址。
-void anm_execute_script(AnmVm* vm);
+bool anm_execute_script(AnmVm* vm);
 
 // sub_4885d0: 释放 VM：摘出绘制队列、调用 +0x5dc 回调、归还对象池。
 //   池槽编号 = vm->handle_mask(+0x548)，槽步长 0x624，池起点 manager+0xd0c；
@@ -392,7 +392,8 @@ void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot);
 // 477d60：嵌入VM从原始指令流执行，重置两组时钟、清flags2 bit0后首次推进，
 // 保留预装回调并处理flags3的30000状态；模板复制另走anm_vm_bind_script。
 void anm_vm_set_script(AnmVm* vm, AnmResource* res, int script_id);
-void anm_vm_update_self(AnmVm* vm); // 478580, without the port owner's child-tree walk
+// True only when this call returns 1 from native 478580; stopped VMs return false.
+bool anm_vm_update_self(AnmVm* vm); // without the port owner's child-tree walk
 // 407420：复制执行过-1帧的模板，清除旧脚本状态，第0帧由调用者推进。
 void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id);
 // 原458480→487580：取text59当前精灵区域，复制场景游戏区并将alpha置255。
@@ -403,7 +404,7 @@ void anm_process_copy_requests(); // 4731b0, after EndScene and before Present.
 
 // 设脚本时立即执行第 0 帧。以后每帧推进根 VM 一次，子 VM 由此递归推进；
 // anm_set_label / anm_vm_free 同样作用于它用 op500 创建的子 VM。
-void anm_vm_update(AnmVm* vm);
+bool anm_vm_update(AnmVm* vm);
 // op506的独立发射VM由原第一队列A0x22推进，场景卸载时按资源销毁。
 void anm_delete_independent(int resource_index);
 // 原版 ANM/STD 共用的0x58字节三向量插值块及缓动函数。

@@ -32,7 +32,7 @@
 #undef max
 #endif
 
-void anm_vm_update_self(AnmVm* vm);
+bool anm_vm_update_self(AnmVm* vm);
 
 // ANM v8 运行时（原版 AnmManager / AnmVm）的 P1 实现。
 // 已确认的原版地址见 anm.h；未确认/未实现的部分只在函数体里按 opcode 注释说明。
@@ -97,8 +97,8 @@ ThreadStatus update_managed(void* context)
             const uint32_t state = vm->flags3 & 0x180u;
             if (state == 0x80u) collect_managed_delete(vm, pending);
             else if (state == 0) {
-                anm_vm_update_self(vm);
-                if (vm->script_cursor < 0 && (vm->flags2 & 1u) == 0)
+                // 487f76/4880b6 consume this update's result, not persistent VM fields.
+                if (anm_vm_update_self(vm))
                     collect_managed_delete(vm, pending);
             }
         }
@@ -2795,10 +2795,10 @@ void interp_eval2(uint8_t* base, float out[2])
 // sub_478580：ANM 脚本解释器。
 // 指令流：vm->script->stream（= 段基址 + script offset），游标 vm->script_cursor；
 // 执行条件 instr->time <= (int)vm->time，执行后 cursor += instr->length。
-void anm_execute_script(AnmVm* vm)
+bool anm_execute_script(AnmVm* vm)
 {
     if (vm->script == nullptr)
-        return;
+        return false;
 
     // sub_478580 开头（LAB_00478806/LAB_0047885e）：label 非 0 时在当前脚本流里找
     // type 5 且 payload(float) == label 的指令，把游标设到该指令并清 label 与
@@ -2842,10 +2842,10 @@ void anm_execute_script(AnmVm* vm)
     while (vm->script_cursor >= 0)
     {
         if (vm->script == nullptr)
-            return;
+            return false;
         const AnmInstr* instr = reinterpret_cast<const AnmInstr*>(
             vm->script->stream + vm->script_cursor);
-        if (instr->time > static_cast<int16_t>(vm->time))
+        if (instr->time > static_cast<int32_t>(vm->time))
             break;
 
         const uint16_t length = instr->length;
@@ -2860,11 +2860,11 @@ void anm_execute_script(AnmVm* vm)
         case 1:  // delete
             vm->flags2 &= ~1u;
             vm->script_cursor = -1;
-            return;
+            return true; // 47b851 -> 47b827: this invocation returns 1.
         case 2:  // stop：停止脚本，保留当前图像
         case 0xffff:
             vm->script_cursor = -1;
-            return;
+            return false; // 47b861 -> 47b877: static does not return deletion.
 
         case 3:  // 等待中断；游标和脚本时间停在这条指令，插值仍继续
         case 4:
@@ -2879,7 +2879,7 @@ void anm_execute_script(AnmVm* vm)
                 vm->expr_stack_a2-=stage::g_speed_scale;
                 vm->time=uint32_t(int32_t(vm->expr_stack_a2));
             }
-            return;
+            return false;
 
         case 0:
         case 5:  // 中断入口；顺序执行只跳过标记
@@ -3759,6 +3759,7 @@ void anm_execute_script(AnmVm* vm)
             break;
         }
     }
+    return false;
 }
 
 void anm_mark_resource_vms(int index)
@@ -3800,34 +3801,33 @@ void anm_delete_independent(int resource_index)
 }
 
 // 478580: execute the script, interpolate, produce strip vertices, then advance time.
-void anm_vm_update(AnmVm* vm)
+bool anm_vm_update(AnmVm* vm)
 {
     // owner推进的嵌入对象仍持整树；原托管VM的子节点各由自己的A22/A0b队列推进。
     if (!managed_vm(vm)) {
         for(AnmVm* child=vm->child_head;child;) {
             AnmVm* next=child->sibling_next;
-            anm_vm_update(child);
-            if (child->script_cursor < 0 && (child->flags2 & 1u) == 0)
+            if (anm_vm_update(child))
                 anm_vm_free(child);
             child=next;
         }
     }
-    anm_vm_update_self(vm);
+    return anm_vm_update_self(vm);
 }
 
-static void update_vm_scaled(AnmVm* vm)
+static bool update_vm_scaled(AnmVm* vm)
 {
     if(vm->callback_index==3 && extra_lightning_update(vm)) {
-        vm->script_cursor=-1;vm->flags2&=~1u;return;
+        return true;
     }
     if(vm->callback_index==7 && extra_maple_update(vm)) {
-        vm->script_cursor=-1;vm->flags2&=~1u;return;
+        return true;
     }
     if(vm->callback_index==2 && extra_charge_update(vm)) {
-        vm->script_cursor=-1;vm->flags2&=~1u;return;
+        return true;
     }
     // 478580: stopped/deleted scripts bypass clocks, motion and interpolation.
-    if (vm->script_cursor<0 || (vm->flags2&0x200000u)) return;
+    if (vm->script_cursor<0 || (vm->flags2&0x200000u)) return false;
     // 478580 increments +560 independently of ANM script time (+54c).
     // Charge particles use this age to start their second Hermite segment.
     if(vm->elapsed_latch>=1)vm->elapsed_latch=0;
@@ -3838,8 +3838,11 @@ static void update_vm_scaled(AnmVm* vm)
         vm->elapsed_fraction+=stage::g_speed_scale;
         vm->elapsed=int32_t(vm->elapsed_fraction);
     }
-    anm_execute_script(vm);
-    if (vm->script_cursor<0) return;
+    // 4786c0..6e2: raw VMs pause after the elapsed clock; an interrupt bypasses it.
+    if(vm->label==0 && (vm->flags3&0x30000u)==0x10000u &&
+       stage_session()!=nullptr && (stage_session_flags()&2u))return false;
+    if(anm_execute_script(vm))return true;
+    if(vm->script_cursor<0)return false;
 
     // 47bce0 runs before interpolation; 415/416/425/426 share this flag.
     if (vm->flags3&0x4000000u) {
@@ -3940,9 +3943,10 @@ static void update_vm_scaled(AnmVm* vm)
         vm->expr_stack_a2 += speed;
         vm->time = static_cast<uint32_t>(static_cast<int32_t>(vm->expr_stack_a2));
     }
+    return false; // 47b877: normal interpolation/clock completion.
 }
 
-void anm_vm_update_self(AnmVm* vm)
+bool anm_vm_update_self(AnmVm* vm)
 {
     // 478580 / 405bb0: inherit the root's slowdown unless bit40000 stops it.
     const float saved=stage::g_speed_scale;
@@ -3954,8 +3958,9 @@ void anm_vm_update_self(AnmVm* vm)
         const __m128 scaled=_mm_sub_ss(speed,_mm_mul_ss(_mm_set_ss(root->local_slowdown),speed));
         stage::g_speed_scale=_mm_cvtss_f32(_mm_max_ss(_mm_setzero_ps(),scaled));
     }
-    update_vm_scaled(vm);
+    const bool ended=update_vm_scaled(vm);
     stage::g_speed_scale=saved;
+    return ended;
 }
 
 
