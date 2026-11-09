@@ -2695,6 +2695,15 @@ static int32_t enemy_exec(void* host) {
         if(effect==2 || effect==3)laser::spawn_extra_border_enemies(effect);
         break;
     }
+    case 638: {
+        const int32_t raw=arg_int(e,0);
+        // 430ea8: unsigned /10, wrapping addition, then saturation.
+        uint32_t score=g_status.score+uint32_t(raw)/10u;
+        if(score>=1000000000u)score=999999999u;
+        g_status.score=score;session().score=score;
+        pickup_popup(&e.x,raw,0xffffffff);
+        break;
+    }
     case 640: {
         const int slot=arg_int(e,0),index=arg_int(e,1);
         auto* extra=reinterpret_cast<BulletExtra*>(reinterpret_cast<uint8_t*>(&e.bullets[slot])+0x28)+index;
