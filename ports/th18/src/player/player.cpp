@@ -1299,7 +1299,7 @@ static float motion_angle(float angle) {
     return angle;
 }
 
-// 404dd0: multiply each extended-precision trig result before storing float.
+// 404dd0/4615c0: multiply each extended-precision trig result before storing float.
 static void motion_polar(float angle,float radius,float* destination) {
     __asm {
         fld angle
@@ -1624,13 +1624,19 @@ void player_attack_update(Player* p) {
                     a->half_width+=18.0f;
                     b->half_width=a->half_width;
                 }
+                // 45ffbb..460002: halve the length, store the x87 products,
+                // then add the option origin with single-precision additions.
+                float center[2];
+                motion_polar(a->motion.angle,a->half_width*0.5f,center);
+                center[0]+=a->motion.x;
+                center[1]+=a->motion.y;
                 a->anm_vm->sprite_w=a->half_width;
                 a->anm_vm->rot_x=a->half_width;
                 a->anm_vm->uv_scale_u=a->half_width/512.0f;
                 a->anm_vm->flags2|=0x18u;
                 auto* motion=reinterpret_cast<Motion*>(b->motion);
-                motion->x=a->motion.x+std::cos(a->motion.angle)*a->half_width*0.5f;
-                motion->y=a->motion.y+std::sin(a->motion.angle)*a->half_width*0.5f;
+                motion->x=center[0];
+                motion->y=center[1];
                 motion->z=0;
                 if(a->laser_hit==0 && a->laser_hit_anm==1) {
                     anm_set_label(a->anm_vm,3);
