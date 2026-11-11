@@ -290,9 +290,22 @@ void update_marisa() {
         const float distances[] = {208, 240, 304};
         const float heights[] = {32, 128, 256};
         const int damage[] = {50, 15, g_enhanced ? 40 : 15};
+        float pos[3] = {};
         for (int i = 0; i < 3; ++i) {
-            const float pos[] = {g_pos[0] + std::cos(g_angle) * distances[i],
-                                 g_pos[1] + std::sin(g_angle) * distances[i], g_pos[2]};
+            // 42098e/420a23/420ab9 -> 4210d0: multiply before storing float.
+            const float angle = g_angle, distance = distances[i];
+            __asm {
+                fld angle
+                fsincos
+                fmul distance
+                lea eax, pos
+                fstp dword ptr [eax]
+                fmul distance
+                fstp dword ptr [eax+4]
+            }
+            pos[0] += g_pos[0];
+            pos[1] += g_pos[1];
+            pos[2] += g_pos[2];
             PlayerBullet* hit = player_damage_rectangle(pos, g_angle, 512, heights[i], 0, damage[i]);
             hit->flags |= 4;
             if (g_enhanced && i == 2) hit->kind = 3;
