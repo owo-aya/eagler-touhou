@@ -17,6 +17,7 @@
 #include "player/player.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
+#include "presentation/trophy.h"
 #include "presentation/text.h"
 #include "replay/replay.h"
 #include "stage/session.h"
@@ -267,6 +268,9 @@ void buy(Shop* shop)
     const CardInfo& info = *shop->goods[shop->selected];
     // 00417cc0 applies acquisition before pricing: YAMAWARO discounts itself.
     card_manager_acquire(static_cast<CardId>(info.id), CardAdd_CheckEquip);
+    // 418441 records a real purchase after acquisition, before its price is read.
+    if (card_profile_mark_acquired(static_cast<CardId>(info.id)))
+        trophy_notify(static_cast<CardId>(info.id));
     const int price = card_price(info.tier);
     if (price <= g_status.money)
         g_status.money -= price;
@@ -431,9 +435,13 @@ bool shop_update(Shop* shop)
             anm_set_label(shop->heading, 7);
             set_state(shop, 4);
             card_manager_clear_cards();
-            for (int i = 0; i < shop->count; ++i)
-                if (shop->goods[i]->unk_1c == 0)
-                    card_manager_acquire(static_cast<CardId>(shop->goods[i]->id), CardAdd_CheckEquip);
+            for (int i = 0; i < shop->count; ++i) {
+                if (shop->goods[i]->unk_1c == 0) {
+                    const auto id = static_cast<CardId>(shop->goods[i]->id);
+                    card_manager_acquire(id, CardAdd_CheckEquip);
+                    if (card_profile_mark_acquired(id)) trophy_notify(id); // 4185d1.
+                }
+            }
             g_status.money = 0;
         }
         break;

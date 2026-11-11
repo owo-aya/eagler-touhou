@@ -12,7 +12,6 @@
 #include "player/player.h"
 #include "player/player_sht.h"
 #include "presentation/anm.h"
-#include "presentation/trophy.h"
 #include "presentation/sound.h"
 #include "stage/stage.h"
 #include "stage/hud.h"
@@ -321,7 +320,7 @@ int32_t card_manager_acquire(CardId id, uint32_t flags) {
     if (g_instance_count > 255) return -1; // 原411460的实际持卡上限。
     if (id == Blank) card_manager_clear_cards();
     AbilityCard* card = install_instance(id, flags);
-    if ((flags & CardAdd_NoImmediate) == 0 && card_profile_mark_acquired(id)) trophy_notify(id);
+    // 411460 creates run-local instances; 418de0 belongs to purchase/clear callers.
     // 00411460 returns before 00408d00 for consumed items and skips it for
     // flags == 1 (initial equipment). Buying a card preserves the active HUD.
     if (card && flags != CardAdd_NoImmediate && g_task) stage::hud_refresh_cards(false);
