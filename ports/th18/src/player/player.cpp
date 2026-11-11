@@ -52,6 +52,9 @@ GameStatusBlock g_status = {.difficulty = 1}; // Original image: DAT_004ccd00 st
 int32_t g_continue_credits = 0;       // DAT_004cccd0
 
 namespace {
+constexpr float kTwoPiF = 6.28318548f;
+constexpr float kPiF = 3.14159265f;
+
 int32_t player_bullet_alloc(const float* pos,float angle,int32_t life,int32_t damage,
                            float shape_a,float shape_b,bool circular);
 
@@ -851,8 +854,8 @@ bool player_laser_edge(float ax, float ay, float bx, float by,
         if (edge_right<left || edge_top<bottom || right<edge_left || top<edge_bottom) return false;
     } else if (((ay-cy)*(cx-dx)+(cx-ax)*(cy-dy))*
                ((by-cy)*(cx-dx)+(cx-bx)*(cy-dy)) > 0) return false;
-    const bool axis_sloped = std::fabs(bx-ax) >= 0.01f;
-    const bool edge_sloped = std::fabs(dx-cx) >= 0.01f;
+    const bool axis_sloped = !(std::fabs(bx-ax) < 0.01f);
+    const bool edge_sloped = !(std::fabs(dx-cx) < 0.01f);
     const float axis_slope = axis_sloped ? (by-ay)/(bx-ax) : 0;
     const float axis_intercept = axis_sloped ? ay-((by-ay)*ax)/(bx-ax) : ax;
     const float edge_slope = edge_sloped ? (dy-cy)/(dx-cx) : 0;
@@ -883,8 +886,19 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
         const float along = dx*c + dy*s;
         const float across = dy*c - dx*s;
         const float r = radius + b.half_height*0.5f;
-        const float ratio = across/r;
-        a.half_width = std::fmax(0.0f, along - float(std::sqrt(double(1.0f-ratio*ratio)))*r + 8.0f);
+        // 460344/4603f7 reuse the Player-pointer scratch word for 403f30's
+        // first output. Its rejected intersections leave that word untouched.
+        const uint32_t scratch = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(g_player));
+        float entry;
+        std::memcpy(&entry, &scratch, sizeof(entry));
+        const bool outside = std::fabs(across)>r || -r>along ||
+            (along<0.0f && along*along+across*across>r*r);
+        if (!outside) {
+            const float ratio = across/r;
+            entry = along - float(std::sqrt(double(1.0f-ratio*ratio)))*r;
+        }
+        a.half_width = entry + 8.0f;
+        if (a.half_width < 0.0f) a.half_width = 0.0f;
         b.half_width = a.half_width;
     } else {
         const float hw = (size[0]+b.half_height)*0.5f;
@@ -907,15 +921,21 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
             if (player_laser_edge(ax,ay,bx,by,from[0],from[1],to[0],to[1],points[count])) ++count;
         }
         if (count == 0) {
-            a.half_width = std::fmax(0.0f, float(std::sqrt(double(dx*dx+dy*dy)))-24.0f);
+            a.half_width = float(std::sqrt(double(dx*dx+dy*dy)))-24.0f;
+            if (a.half_width < 0.0f) a.half_width = 0.0f;
             b.half_width = a.half_width+16.0f;
         } else {
             int near_index=0;
-            if (count==2 && (ax-points[1][0])*(ax-points[1][0])+(ay-points[1][1])*(ay-points[1][1]) <=
-                            (ax-points[0][0])*(ax-points[0][0])+(ay-points[0][1])*(ay-points[0][1])) near_index=1;
+            // 4043d0 selects the second point for equality or an unordered comparison.
+            if (count==2 && !((ax-points[1][0])*(ax-points[1][0])+(ay-points[1][1])*(ay-points[1][1]) >
+                             (ax-points[0][0])*(ax-points[0][0])+(ay-points[0][1])*(ay-points[0][1]))) near_index=1;
             const float x=points[near_index][0]-a.motion.x, y=points[near_index][1]-a.motion.y;
-            const float angle=std::remainder(std::atan2(y,x)-a.motion.angle,6.28318530718f);
-            a.half_width = std::fabs(angle)>=1.57079637f ? 8.0f : float(std::sqrt(double(x*x+y*y)))+8.0f;
+            // 46050a..460550 keeps the add/subtract before the second subtraction.
+            const float point_angle=std::atan2(y,x);
+            float angle=point_angle-a.motion.angle;
+            if(angle>kPiF)angle=point_angle-(a.motion.angle+kTwoPiF);
+            else if(a.motion.angle-point_angle>kPiF)angle=point_angle-(a.motion.angle-kTwoPiF);
+            a.half_width = std::fabs(angle)<1.57079637f ? float(std::sqrt(double(x*x+y*y)))+8.0f : 8.0f;
             b.half_width = a.half_width;
         }
     }
@@ -953,6 +973,9 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
         spark->extra_z = 0;
         spark->rot_z = 0;
         anm_vm_update_self(spark);
+        // 460791..4607e4 publishes the initialized VM before the hit animation writes.
+        anm_queue_add(spark);
+        anm_manage_vm(spark,nullptr);
         spark->rot_z = a.motion.angle;
         spark->flags2 |= 4u;
         auto* block = reinterpret_cast<uint8_t*>(spark)+0x90;
@@ -965,8 +988,6 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
         fields[20]=20; fields[21]=4;
         if(!(fields[19]&1)){fields[18]=0;fields[19]|=1;}
         fields[15]=-1; fields[16]=0; values[17]=0;
-        anm_manage_vm(spark,nullptr);
-        anm_queue_add(spark);
     }
     return (frame & 3) == 0 ? b.damage : 0;
 }
@@ -1172,9 +1193,6 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
 }
 
 namespace {
-
-constexpr float kTwoPiF = 6.28318548f;
-constexpr float kPiF = 3.14159265f;
 
 int32_t& player_bullet_cursor(Player* p) {
     return *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(p) + 0x20570);
