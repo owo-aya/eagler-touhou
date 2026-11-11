@@ -15,7 +15,7 @@
 //   0x00437360  var_get_int     ECL 变量取值（含 -10000.. 特殊变量）
 //   0x00437b20  var_get_ptr     ECL 变量取地址
 //   0x00438aa0 / 0x00438ad0 / 0x00438b10 / 0x00438bc0   取第 i 个 int / float / float(默认) / float
-//   0x0048d4f0  float 参数取值（task 版本，返回 XMM0）
+//   0x0048d4f0 / 0x0048d5a0 task 的 int / float 参数取值（栈引用只读）
 // 全局：DAT_004cf2d0 = EnemyManager*，DAT_004cccdc = GameState 本体（+0x24 难度 0..3）。
 namespace stage {
 
@@ -47,7 +47,7 @@ struct EclThread {
     int32_t offset;      // +0x0008 子程序内指令字节偏移，-1 表示未开始
     uint8_t stack[0x1000]; // +0x000c 表达式栈区
     int32_t stack_ptr;   // +0x100c 栈顶（0x0048b3a0 的 param_1[0x403]）
-    int32_t stack_ret;   // +0x1010 暂存的上一栈顶（param_1[0x404]）
+    int32_t stack_ret;   // +0x1010 当前局部栈帧基址，40/41建立/恢复（param_1[0x404]）
     int32_t id;          // +0x1014 线程编号；主线程和无编号 async 为 -1。
     Enemy* owner;        // +0x1018 所属敌机（构造写 this）
     int32_t field101c;   // +0x101c opcode 0x14 写入的整数。
@@ -62,14 +62,7 @@ struct EclThread {
     // 端口补充字段：原版 EclThread 没有它，ECL 资源是从 owner 的 +0x1218 取的；
     // 关卡脚本宿主（非敌机）没有 +0x1218，所以把资源指针缓存在线程里。
     void* ecl_res;
-    // 端口补充字段：同步子程序调用（opcode 11）的返回地址栈。原版把返回地址压在表达式栈里，
-    // 端口单独开一个数组，避免与 0x28/0x29 的栈分配冲突。
-    int32_t call_sub[16];
-    int32_t call_off[16];
-    int32_t call_sp;
-    float call_time[16];
-    int32_t call_stack[16];
-    int32_t call_base[16];
+    // 48b030/48b43e keep return frames in stack alongside locals and expressions.
     // 48d850: all async contexts belong to one host list, immediately after
     // owner->thread. An async creator does not own the contexts it creates.
     EclThread* next;

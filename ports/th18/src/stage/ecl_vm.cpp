@@ -396,10 +396,9 @@ void thread_start(EclThread* thread, void* ecl_resource, const char* sub_name) {
     thread->sub_index = sub_find(ecl_resource, sub_name);
     thread->time = 0.0f;
     thread->offset = 0;
-    // 原版线程构造把栈顶放在栈区末端；0x0048b3a0 的 push 先 sp -= 4 再写 thread+0xc+sp。
+    // New/reset contexts use the native upward-growing shared expression stack.
     thread->stack_ptr = 0;
     thread->stack_ret = 0;
-    thread->call_sp = 0;
     thread->id = -1;
 }
 
@@ -2720,13 +2719,13 @@ static const EclHostTable kEnemyHost = {
 
 static const EclHostTable& enemy_host_table() { return kEnemyHost; }
 
-struct StackValue { uint32_t bits; bool floating; };
+struct StackValue { uint32_t bits; uint8_t type; };
 static StackValue stack_pop(EclThread* t) {
     t->stack_ptr -= 8;
-    return {*reinterpret_cast<uint32_t*>(t->stack+t->stack_ptr+4), t->stack[t->stack_ptr]=='f'};
+    return {*reinterpret_cast<uint32_t*>(t->stack+t->stack_ptr+4), t->stack[t->stack_ptr]};
 }
-static float stack_float(StackValue v) { return v.floating ? *reinterpret_cast<float*>(&v.bits) : float(int32_t(v.bits)); }
-static int32_t stack_int(StackValue v) { return v.floating ? int32_t(*reinterpret_cast<float*>(&v.bits)) : int32_t(v.bits); }
+static float stack_float(StackValue v) { return v.type=='i' ? float(int32_t(v.bits)) : *reinterpret_cast<float*>(&v.bits); }
+static int32_t stack_int(StackValue v) { return v.type=='f' ? int32_t(*reinterpret_cast<float*>(&v.bits)) : int32_t(v.bits); }
 static void stack_push_int(EclThread* t,int32_t v) {
     t->stack[t->stack_ptr]='i'; *reinterpret_cast<int32_t*>(t->stack+t->stack_ptr+4)=v; t->stack_ptr+=8;
 }
@@ -2740,7 +2739,7 @@ static int32_t vm_read_int(EclThread* t,const ecl::InsHeader* ins,int32_t index)
     if(v>=0) return *reinterpret_cast<int32_t*>(t->stack+t->stack_ret+v);
     if(v>=-100) {
         const int offset=t->stack_ptr+v*8;
-        return stack_int({*reinterpret_cast<uint32_t*>(t->stack+offset+4),t->stack[offset]=='f'});
+        return stack_int({*reinterpret_cast<uint32_t*>(t->stack+offset+4),t->stack[offset]});
     }
     auto* host=*reinterpret_cast<EclHostTable**>(t->owner);return host->var_int(t->owner,v);
 }
@@ -2750,9 +2749,9 @@ static float vm_read_number(EclThread* t,const ecl::InsHeader* ins,int32_t index
     float v=*reinterpret_cast<const float*>(p);
     if((ins->param_mask & (1u<<index))==0) return v;
     if(v>=0) return *reinterpret_cast<float*>(t->stack+t->stack_ret+int32_t(v));
-    if(v>=-100) {
-        const int offset=t->stack_ptr+int32_t(v)*8;
-        return stack_float({*reinterpret_cast<uint32_t*>(t->stack+offset+4),t->stack[offset]=='f'});
+    if(v>=-100.0f && v<=-1.0f) {
+        const int offset=t->stack_ptr-int32_t(v*-8.0f);
+        return stack_float({*reinterpret_cast<uint32_t*>(t->stack+offset+4),t->stack[offset]});
     }
     auto* host=*reinterpret_cast<EclHostTable**>(t->owner);return host->var_float(t->owner,int32_t(v));
 }
@@ -2774,28 +2773,73 @@ static float* vm_write_float(EclThread* t,const ecl::InsHeader* ins,int32_t inde
     return host->var_float_ptr(t->owner,id);
 }
 
-static void call_arguments(EclThread* from,const ecl::InsHeader* ins,EclThread* to,int skip) {
+// 48d690 consumes stack arguments; the ordinary host argument reader only peeks.
+static int32_t call_argument_int(EclThread* from,const ecl::InsHeader* ins,int index,const uint8_t* value) {
+    const int32_t id=*reinterpret_cast<const int32_t*>(value);
+    if((ins->param_mask&(1u<<index))==0)return id;
+    if(id>=0)return *reinterpret_cast<const int32_t*>(from->stack+from->stack_ret+id);
+    if(id>=-100)return stack_int(stack_pop(from));
+    auto* table=*reinterpret_cast<EclHostTable**>(from->owner);
+    return table->var_int(from->owner,id);
+}
+
+static int call_subroutine(EclThread* from,const ecl::InsHeader* ins,EclThread* to,int skip) {
     const auto* data=reinterpret_cast<const uint8_t*>(ins)+16;
     const uint8_t* p=data+4+*reinterpret_cast<const uint32_t*>(data)+skip*4;
-    std::vector<uint32_t> arguments;
-    for(int i=1+skip;i<ins->param_count;++i,p+=8) {
+    const int entry=to->stack_ptr;
+    int destination=entry?entry+16:20;
+    if(entry==0) {
+        *reinterpret_cast<uint32_t*>(to->stack)=0;
+        to->stack_ptr=4;
+    }
+    // 48b030 copies each argument immediately, preserving aliases with the source stack.
+    for(int i=1+skip;i<ins->param_count;++i,p+=8,destination+=4) {
         const bool floating=p[0]=='f'||p[0]=='g';
         uint32_t bits=*reinterpret_cast<const uint32_t*>(p+4);
-        StackValue value{bits,floating};
-        if(ins->param_mask&(1u<<i)) {
-            const int id=floating?int(*reinterpret_cast<float*>(&bits)):int32_t(bits);
-            if(id>=0)value.bits=*reinterpret_cast<uint32_t*>(from->stack+from->stack_ret+id);
-            else if(id>=-100)value=stack_pop(from);
-            else {
-                auto* table=*reinterpret_cast<EclHostTable**>(from->owner);
-                if(floating){float f=table->var_float(from->owner,id);value={*reinterpret_cast<uint32_t*>(&f),true};}
-                else value={uint32_t(table->var_int(from->owner,id)),false};
+        if(floating) {
+            float value=*reinterpret_cast<float*>(&bits);
+            if(ins->param_mask&(1u<<i)) {
+                const float id=value;
+                if(id>=0)value=*reinterpret_cast<const float*>(from->stack+from->stack_ret+int32_t(id));
+                else if(id>=-100.0f && id<=-1.0f)value=stack_float(stack_pop(from));
+                else {
+                    auto* table=*reinterpret_cast<EclHostTable**>(from->owner);
+                    value=table->var_float(from->owner,int32_t(id));
+                }
             }
+            bits=p[1]=='f'?*reinterpret_cast<uint32_t*>(&value):uint32_t(int32_t(value));
+        } else {
+            const int32_t value=call_argument_int(from,ins,i,p+4);
+            if(p[1]=='f') {const float converted=float(value);std::memcpy(&bits,&converted,4);}
+            else bits=uint32_t(value);
         }
-        if(p[1]=='f'){float f=stack_float(value);arguments.push_back(*reinterpret_cast<uint32_t*>(&f));}
-        else arguments.push_back(uint32_t(stack_int(value)));
+        *reinterpret_cast<uint32_t*>(to->stack+destination)=bits;
     }
-    for(size_t i=0;i<arguments.size();++i)*reinterpret_cast<uint32_t*>(to->stack+to->stack_ptr+i*4)=arguments[i];
+    const int return_stack=to->stack_ptr;
+    if(entry) {
+        to->stack_ptr-=4;
+        const uint32_t previous=*reinterpret_cast<uint32_t*>(to->stack+to->stack_ptr);
+        to->stack_ptr=entry;
+        *reinterpret_cast<uint32_t*>(to->stack+entry-4)=previous;
+    } else to->stack_ptr=4;
+    *reinterpret_cast<int32_t*>(to->stack+to->stack_ptr)=return_stack;to->stack_ptr+=4;
+    if(entry) {
+        std::memcpy(to->stack+to->stack_ptr,&from->time,4);to->stack_ptr+=4;
+        *reinterpret_cast<int32_t*>(to->stack+to->stack_ptr)=from->offset;to->stack_ptr+=4;
+        *reinterpret_cast<int32_t*>(to->stack+to->stack_ptr)=from->sub_index;to->stack_ptr+=4;
+    } else {
+        for(int i=0;i<3;++i) {
+            *reinterpret_cast<uint32_t*>(to->stack+to->stack_ptr)=0xffffffffu;to->stack_ptr+=4;
+        }
+    }
+    auto* root=from->owner->thread;
+    auto* previous=root->current;root->current=to;
+    to->ecl_res=from->ecl_res;
+    to->sub_index=sub_find(to->ecl_res,reinterpret_cast<const char*>(ins)+20);
+    to->offset=0;to->time=0;
+    if(to->sub_index<0) {from->sub_index=from->offset=-1;return -1;}
+    root->current=previous;
+    return 0;
 }
 
 // 角度归一到 (-π, π]：0x0048b3a0 的 case 0x51/0x52/0x5e 共用。
@@ -2809,10 +2853,8 @@ static float normalize_angle(float angle) {
 
 // 0x0048b3a0：脚本 VM。只有 id < 0x5f 的指令在本函数里执行；其余指令转调
 // owner 的 vtable[0]（EnemyInf 为 0x00430d30 的 adjustor thunk，ECX = owner+0x122c）。
-// 需要的第一关指令：0（空操作）/1（结束）/0x16（空操作）/0x17（时间回退 = 等待 N 帧）/
-// 0x57（两点夹角写变量，待补）/ 其余高号全部转调 0x00430d30。
 int32_t script_vm_run(EclThread* t,float delta) {
-    if(t->sub_index<0 || t->offset<0)return -1;
+    if(t->sub_index==-1 || t->offset==-1)return -1;
     auto* resource=static_cast<ecl::EclResource*>(t->ecl_res);
     const ecl::InsHeader* ins=thread_current(t);
     while(float(ins->time)<=t->time) {
@@ -2821,20 +2863,29 @@ int32_t script_vm_run(EclThread* t,float delta) {
             ins=reinterpret_cast<const ecl::InsHeader*>(reinterpret_cast<const uint8_t*>(ins)+ins->size);
             continue;
         }
-        bool jump=false;
+        bool jump=false,returned=false;
         switch(ins->id) {
         case 0:case 22:case 30:case 31:break;
         case 1:t->sub_index=-1;t->offset=-1;return -1;
-        case 10:
-            if(t->call_sp==0) {t->sub_index=-1;t->offset=-1;return -1;}
-            --t->call_sp;t->sub_index=t->call_sub[t->call_sp];t->offset=t->call_off[t->call_sp];
-            t->time=t->call_time[t->call_sp];t->stack_ptr=t->call_stack[t->call_sp];t->stack_ret=t->call_base[t->call_sp];jump=true;break;
+        case 10: {
+            t->stack_ptr-=4;
+            const int frame=t->stack_ret;
+            t->stack_ret=*reinterpret_cast<int32_t*>(t->stack+t->stack_ptr);
+            t->stack_ptr=frame;
+            if(frame==0) {t->sub_index=-1;t->offset=-1;return -1;}
+            t->stack_ptr-=4;t->sub_index=*reinterpret_cast<int32_t*>(t->stack+t->stack_ptr);
+            t->stack_ptr-=4;t->offset=*reinterpret_cast<int32_t*>(t->stack+t->stack_ptr);
+            t->stack_ptr-=4;std::memcpy(&t->time,t->stack+t->stack_ptr,4);
+            t->stack_ptr-=4;t->stack_ptr=*reinterpret_cast<int32_t*>(t->stack+t->stack_ptr);
+            ins=thread_current(t);
+            if(t->offset<0) {t->sub_index=-1;t->offset=-1;return -1;}
+            returned=true;break;
+        }
         case 11: {
-            call_arguments(t,ins,t,0);
-            const int n=t->call_sp++;
-            t->call_sub[n]=t->sub_index;t->call_off[n]=t->offset+ins->size;t->call_time[n]=t->time;
-            t->call_stack[n]=t->stack_ptr;t->call_base[n]=t->stack_ret;
-            t->sub_index=sub_find(t->ecl_res,reinterpret_cast<const char*>(ins)+20);t->offset=0;t->time=0;jump=true;break;
+            // 48b676 clears only the low reference byte in the loaded instruction.
+            *reinterpret_cast<uint8_t*>(&const_cast<ecl::InsHeader*>(ins)->stack_refs)=0;
+            if(call_subroutine(t,ins,t,0)!=0)return -1;
+            jump=true;break;
         }
         case 12:case 13:case 14: {
             bool taken=ins->id==12;
@@ -2843,16 +2894,19 @@ int32_t script_vm_run(EclThread* t,float delta) {
             break;
         }
         case 15:case 16: {
+            const auto* data=reinterpret_cast<const uint8_t*>(ins)+16;
+            const int32_t id=ins->id==16?
+                call_argument_int(t,ins,1,data+4+*reinterpret_cast<const uint32_t*>(data)):-1;
             auto* async=new EclThread{};async->owner=t->owner;
-            thread_start(async,t->ecl_res,reinterpret_cast<const char*>(ins)+20);
-            async->id=ins->id==16?vm_read_int(t,ins,1):-1;
+            async->id=id;
+            async->offset=async->sub_index=-1;
             async->rank_mask=t->rank_mask;
             // 48d850 inserts at the host head even when another async calls it.
             auto* root=t->owner->thread;
             async->next=root->next;async->prev=root;
             if(root->next)root->next->prev=async;
             root->next=async;
-            call_arguments(t,ins,async,ins->id==16?1:0);
+            call_subroutine(t,ins,async,ins->id==16?1:0);
             break;
         }
         case 17:case 18:case 19:case 20: {
@@ -2873,11 +2927,32 @@ int32_t script_vm_run(EclThread* t,float delta) {
             break;
         case 23:t->time-=float(vm_read_int(t,ins,0));break;
         case 24:t->time-=vm_read_number(t,ins,0);break;
-        case 40:{const int old=t->stack_ptr;t->stack_ptr+=vm_read_int(t,ins,0);*reinterpret_cast<int32_t*>(t->stack+t->stack_ptr)=t->stack_ret;t->stack_ptr+=4;t->stack_ret=old;break;}
+        case 40: {
+            const int size=vm_read_int(t,ins,0),old=t->stack_ptr,next=old+size;
+            // 48b762..48b79b: the native upper-bound branch leaves the frame unchanged.
+            if(next<0x1000) {
+                t->stack_ptr=next;
+                *reinterpret_cast<int32_t*>(t->stack+t->stack_ptr)=t->stack_ret;
+                t->stack_ptr+=4;t->stack_ret=old;
+            }
+            break;
+        }
         case 41:{t->stack_ptr-=4;const int frame=t->stack_ret;t->stack_ret=*reinterpret_cast<int32_t*>(t->stack+t->stack_ptr);t->stack_ptr=frame;break;}
-        case 42:{int v=vm_read_int(t,ins,0);int raw=*reinterpret_cast<const int32_t*>(ins+1);if((ins->param_mask&1)&&raw>=-100&&raw<0)t->stack_ptr-=8;stack_push_int(t,v);break;}
+        case 42:{const int v=call_argument_int(t,ins,0,reinterpret_cast<const uint8_t*>(ins+1));stack_push_int(t,v);break;}
         case 43:{const StackValue v=stack_pop(t);*vm_write_int(t,ins,0)=stack_int(v);break;}
-        case 44:{float v=vm_read_number(t,ins,0);float raw=*reinterpret_cast<const float*>(ins+1);if((ins->param_mask&1)&&raw>=-100&&raw<0)t->stack_ptr-=8;stack_push_float(t,v);break;}
+        case 44: {
+            float value=*reinterpret_cast<const float*>(ins+1);
+            if(ins->param_mask&1) {
+                const float id=value;
+                if(id>=0)value=*reinterpret_cast<const float*>(t->stack+t->stack_ret+int32_t(id));
+                else if(id>=-100.0f && id<=-1.0f)value=stack_float(stack_pop(t));
+                else {
+                    auto* host=*reinterpret_cast<EclHostTable**>(t->owner);
+                    value=host->var_float(t->owner,int32_t(id));
+                }
+            }
+            stack_push_float(t,value);break;
+        }
         case 45:{const StackValue v=stack_pop(t);*vm_write_float(t,ins,0)=stack_float(v);break;}
         case 50:case 51:case 52:case 53:case 54:case 55:case 56:case 57:case 58:
         case 59:case 60:case 61:case 62:case 63:case 64:case 65:case 66:case 67:case 68:case 69:case 70:
@@ -2934,8 +3009,9 @@ int32_t script_vm_run(EclThread* t,float delta) {
             break;
         }
         }
-        if (!(ins->id==11 || ins->id==15 || ins->id==16 || (ins->id >= 42 && ins->id <= 45) || (ins->id >= 50 && ins->id <= 80)))
-            t->stack_ptr -= ins->stack_refs;
+        if (returned || !(ins->id==11 || ins->id==15 || ins->id==16 || ins->id==84 ||
+                          (ins->id >= 42 && ins->id <= 45) || (ins->id >= 50 && ins->id <= 80)))
+            t->stack_ptr -= static_cast<uint8_t>(ins->stack_refs);
         if(jump)ins=thread_current(t);
         else {
             t->offset+=ins->size;
