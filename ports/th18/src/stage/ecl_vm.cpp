@@ -3077,6 +3077,7 @@ static void open_menu(IngameMenuReason reason) {
         if(reason==IngameMenuReason::GameOver){g_game_over_track=bgm_current_track();g_game_over_position=bgm_position();bgm_play(17);}
     }
     if(msg_active())msg_set_paused(true);
+    if(reason!=IngameMenuReason::GameOver)stage::stage_set_pause_vm_visible(false);
     const int credits=g_continue_credits; // 4cccd0, initialized by 4428d9 and consumed at 45a38a.
     ingame_menu_open(g_ingame_menu,reason,credits,-1);
     if(reason==IngameMenuReason::PracticeClear) {
@@ -3089,19 +3090,20 @@ void open_game_over() {open_menu(IngameMenuReason::GameOver);}
 void open_replay_end() {open_menu(IngameMenuReason::ReplayEnd);}
 void open_practice_clear() {open_menu(IngameMenuReason::PracticeClear);}
 static void resume_menu() {
+    const bool pause=g_menu_reason==IngameMenuReason::Pause || g_menu_reason==IngameMenuReason::ReplayEnd;
     if(spell_manager()->flags&0x40)
         spell_manager()->excluded_seconds+=std::chrono::duration<double>(std::chrono::steady_clock::now()-g_pause_started).count();
-    if(g_menu_reason!=IngameMenuReason::Pause) {
+    if(!pause) {
         stage::g_speed_scale=g_pause_speed;stage_session_set_paused(false);
-        stage_session_resume_shop();
     }
     sound_resume_se();if(g_status.spell_id<0) {
         if(g_menu_reason==IngameMenuReason::GameOver)bgm_play_at(g_game_over_track,g_game_over_position);
         else bgm_resume();
     }
-    if(g_menu_reason!=IngameMenuReason::Pause && msg_active())msg_set_paused(false);
+    if(!pause && msg_active())msg_set_paused(false);
+    if(!pause)stage::stage_set_pause_vm_visible(true); // 45a405, before frame-wait restoration.
     // 45a24e..45a297: only Pause's selection-0 path restarts the shop entrance.
-    if(g_menu_reason==IngameMenuReason::Pause)stage_session_resume_shop();
+    if(pause)stage_session_resume_shop();
 }
 
 // 0x004424e0 内联构造（DAT_004cf40c = 0x3f8 激光管理器）。
@@ -3157,21 +3159,24 @@ ThreadStatus laser_update_task(void* ctx) {
     }
     if(ingame_menu_active(g_ingame_menu)) {
         const auto action=ingame_menu_update(g_ingame_menu);
-        if(action!=IngameMenuAction::None && g_menu_reason==IngameMenuReason::Pause) {
+        const bool closed=!ingame_menu_active(g_ingame_menu);
+        if(closed && (g_menu_reason==IngameMenuReason::Pause || g_menu_reason==IngameMenuReason::ReplayEnd)) {
             // 45a0c1..45a13b precedes the choice dispatch for every Pause exit.
             // A10 and the later battle tasks resume in this same logic frame.
             stage_session_set_paused(false);
             stage::g_speed_scale=g_pause_speed;
             if(msg_active())msg_set_paused(false);
-            ingame_menu_finish_pause_close(g_ingame_menu);
+            stage::stage_set_pause_vm_visible(true); // 45a0fe, separate from MSG.
+        }
+        if(closed) {
+            stage::g_speed_scale=g_pause_speed;
+            ingame_menu_finish_close(g_ingame_menu);
         }
         if(action==IngameMenuAction::Resume)resume_menu();
-        else if(action==IngameMenuAction::Continue) {
-            // 45a2af/45a2c7 select whole-session retry before the ordinary
-            // in-place Continue writes or decrementing the credit counter.
-            if(g_menu_reason==IngameMenuReason::PracticeClear)
-                app_context()->next_state=0xa;
-            else if(session().stage==7)app_context()->next_state=0xe;
+        else if(action==IngameMenuAction::Continue && g_menu_reason==IngameMenuReason::GameOver) {
+            // 458b8a initializes GameOver's +1fc to zero, including failed Practice.
+            // Native result reason 3 has no selection-0 action; Extra retries the session.
+            if(session().stage==7)app_context()->next_state=0xe;
             else {
                 g_status.lives=2;g_status.unk_070=0;
                 g_status.unk_07c=std::min(3,g_status.unk_088);stage::hud_refresh_bombs();
@@ -3183,14 +3188,11 @@ ThreadStatus laser_update_task(void* ctx) {
                 const int next_continues=continues<9?continues+1:continues;
                 --g_continue_credits;g_status.continues=next_continues;
                 resume_menu();
+                ingame_menu_restore_frame_wait(g_ingame_menu); // 45a40a, after in-place Continue.
             }
         } else if(action==IngameMenuAction::ReturnTitle || action==IngameMenuAction::RestartRun) {
-            if(g_menu_reason!=IngameMenuReason::Pause) {
-                sound_resume_se();stage::g_speed_scale=g_pause_speed;
-            }
             if(action==IngameMenuAction::ReturnTitle)
-                app_context()->next_state=g_menu_reason==IngameMenuReason::Pause?
-                    ((app_context()->runtime_flags&0x800u)?2:4):0x10; // 45a20d..45a221.
+                app_context()->next_state=(app_context()->runtime_flags&0x800u)?2:4; // 45a20d..45a221, all reasons.
             else app_context()->next_state=replay_mode()==ReplayMode::Playback?0xb:0xa;
         }
     } else if(app_context()->extra_ending_view<0 && stage_session_can_pause() &&

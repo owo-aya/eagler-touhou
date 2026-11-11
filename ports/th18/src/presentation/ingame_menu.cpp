@@ -18,6 +18,7 @@
 #include "replay/replay.h"
 #include "replay/replay_menu.h"
 #include "stage/stage.h"
+#include "stage/session.h"
 
 namespace {
 enum class MenuStep { Closed, Opening, Main, Confirm, ConfirmClosing,
@@ -204,11 +205,11 @@ void begin_restart(IngameMenu* menu) {
     if (menu->reason == IngameMenuReason::Pause && replay_mode() == ReplayMode::Record) {
         begin_confirmation(menu, false);
     } else {
-        // Direct retry removes the captured background immediately; the menu
-        // root remains until sequence 18 finishes twelve frames later.
+        // 459530: direct retry retires the captured background before the
+        // root is retired at the end of sequence 18.
         if (menu->background != nullptr) {
-            anm_vm_free(menu->background);
-            menu->background = nullptr;
+            anm_vm_delete(menu->background);
+            anm_manage_vm(menu->background, nullptr);
         }
         begin_close(menu, IngameMenuAction::RestartRun);
     }
@@ -584,13 +585,12 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
     case MenuStep::Closing:
         if (menu->timer >= 12) {
             const IngameMenuAction action = menu->closing_action;
+            stage_session_reset_play_time();
             menu->step = MenuStep::Closed;
-            if(menu->reason!=IngameMenuReason::Pause) {
-                if(action==IngameMenuAction::Resume ||
-                   (action==IngameMenuAction::Continue && session().stage!=7))
-                    platform_set_frame_wait_slot(menu->saved_frame_wait_slot);
-                if (menu->root != nullptr) { anm_vm_free(menu->root); menu->root = nullptr; }
-                if (menu->background != nullptr) { anm_vm_free(menu->background); menu->background = nullptr; }
+            if(menu->reason!=IngameMenuReason::Pause && menu->reason!=IngameMenuReason::ReplayEnd) {
+                // 45a164..45a179: results leave both trees to execute their labels.
+                if(menu->background)anm_set_label(menu->background,1);
+                if(menu->root)anm_set_label(menu->root,1);
             }
             return action;
         }
@@ -602,8 +602,13 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
     return IngameMenuAction::None;
 }
 
-void ingame_menu_finish_pause_close(IngameMenu* menu) {
-    platform_set_frame_wait_slot(menu->saved_frame_wait_slot); // 45a132..45a138.
+void ingame_menu_restore_frame_wait(IngameMenu* menu) {
+    platform_set_frame_wait_slot(menu->saved_frame_wait_slot);
+}
+
+void ingame_menu_finish_close(IngameMenu* menu) {
+    if(menu->reason==IngameMenuReason::Pause || menu->reason==IngameMenuReason::ReplayEnd)
+        ingame_menu_restore_frame_wait(menu); // 45a132; ReplayEnd also has native reason 1.
     if(menu->closing_action==IngameMenuAction::ReturnTitle) {
         // 45a1f3..45a208: labels, rather than immediate destruction.
         if(menu->background)anm_set_label(menu->background,1);

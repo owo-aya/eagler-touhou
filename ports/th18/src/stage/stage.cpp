@@ -54,6 +54,16 @@ uint32_t g_hud_high_score;
 int32_t g_hud_high_score_continues;
 float g_speed_scale = 1.0f;
 
+static void set_pause_tree_visible(AnmVm* vm, bool visible) {
+    if(visible)vm->flags2|=2u;else vm->flags2&=~2u;
+    for(AnmVm* child=vm->child_head;child;child=child->sibling_next)
+        set_pause_tree_visible(child,visible);
+}
+
+void stage_set_pause_vm_visible(bool visible) {
+    if(g_stage->vm114)set_pause_tree_visible(g_stage->vm114,visible);
+}
+
 // .data 0x4c93f0 资源名表：每关 std/ecl/msg a-d/logo.anm 这些文件名。
 // 同区 0x4c9410 另有一张 9 项表（含旧版 anm 名 th18_03/th17_04），运行时是否使用未确认。
 const StageResources& stage_resources(StageId id) {
@@ -540,11 +550,13 @@ bool stage_session_can_pause() {
 }
 void stage_session_set_paused(bool paused) {
     // 458680 / 458a30 / 458bd0 settle before opening Pause or either result.
-    // 45a0c1 also resets the live interval when Pause closes into Title/Retry.
     if (paused) record_play_time();
-    else if (g_stage_session->param == 0) g_play_time_started = play_time_seconds();
     if(paused)g_stage_session->flags|=0x10;else g_stage_session->flags&=~0x10u;
     if(paused && stage::active_shop)shop_set_paused(stage::active_shop,true);
+}
+
+void stage_session_reset_play_time() {
+    if (g_stage_session->param == 0) g_play_time_started = play_time_seconds();
 }
 
 void stage_session_resume_shop() {

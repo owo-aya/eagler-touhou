@@ -79,8 +79,9 @@ struct Stage {
     uint8_t pad00c[0x108 - 0x00c];
     AnmVm* clear_vm;        // +0x108 front.anm 0x6f; retained with the GUI across stages
     AnmVm* clear_secondary_vm; // +0x10c also receives label 1 at 443e9b
-    void* effect_handle;    // +0x114 0x00488be0 的表现对象句柄
-    uint8_t pad114[0x11c - 0x114];
+    void* effect_handle;    // +0x110
+    AnmVm* vm114;           // +0x114 442330/442370 pause visibility; constructed empty.
+    uint8_t pad118[0x11c - 0x118];
     int32_t timer;          // +0x11c 场景计时
     uint8_t pad120[0x134 - 0x120];
     int32_t hi_score_shown;  // +0x134 非 0 时 HUD 画 hi-score
@@ -123,6 +124,7 @@ extern int32_t g_hud_high_score_continues;
 
 // 原版 DAT_004ccbf0：全局速度缩放（1.0 为常速；波次计数按它步进）。
 extern float g_speed_scale;
+void stage_set_pause_vm_visible(bool visible); // 442330/442370, separate from MSG trees.
 
 // EclResourceInf 按名字加载一个 .ecl：0x0042d3e0（this = ECL 资源对象）。
 // 返回 0 成功、-1 失败（原版返回 (int)(ret > -1) - 1）。
