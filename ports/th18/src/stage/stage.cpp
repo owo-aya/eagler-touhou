@@ -719,8 +719,13 @@ ThreadStatus session_update(void* ctx) {
                 thread_set_priority(g_clear_fade_render, 0x59);
                 thread_enqueue_render(g_clear_fade_render);
             }
-            if (s->retry_counter > 379)
-                app_context()->next_state = session().stage == 7 ? 0x10 : 0xf;
+            if (s->retry_counter > 379) {
+                // 443902..44393d: hide before restoring the selected saved deck.
+                stage::hud_hide_cards();
+                card_manager_restore_deck(card_manager()->deck_bank);
+                app_context()->next_state = (app_context()->runtime_flags & 0x800u) != 0 ?
+                    2 : app_context()->difficulty == 4 ? 0x10 : 0xf;
+            }
         }
     }
 
@@ -954,8 +959,10 @@ int32_t stage_session_load(StageSession* s) {
     if(new_run) {
         // 4424e0: Extra's default Magatama2 is added before the replay card
         // checkpoint, before playback replaces the title's equipped deck.
-        if (stage_index == 7 && !card_manager_owned(Magatama2))
+        if (stage_index == 7 && !card_manager_owned(Magatama2)) {
             card_manager_acquire(Magatama2, 0);
+            stage::hud_hide_cards(); // 442a57: newly created icons wait hidden for stage entry.
+        }
     }
     // 442a81..442ac4: construct disabled, enqueue, then publish each handle.
     Thread* logic=thread_create(session_dispatch);logic->flags&=~2u;

@@ -37,7 +37,7 @@ struct CardManager {
     int32_t slot_objects[256];   // +0x58 FUN_00408d00 遍历的 256 个槽
     uint8_t unk_458[0xc58 - 0x458]; // +0x458..+0xc57 未整理区
     float lily_multiplier;       // +0xc58 Lily 卡的道具价值倍率（FUN_0040fe70 读取）
-    uint8_t unk_c5c[4];
+    int32_t deck_bank;            // +0xc5c 407da0(1) restores this starting-deck bank.
     volatile int32_t resources_ready; // +0xc60 4082b0 publishes after all three ANMs.
     uint8_t unk_c64[0xc84 - 0xc64];
     int32_t owned[kCardIdCount]; // +0xc84 每卡 4 字节，工厂加入时置 1

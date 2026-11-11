@@ -61,7 +61,6 @@ AnmVm* create(AnmResource* resource, int script, bool second_queue) {
 
 void clear_card_icons() {
     for (int i = 0; i < g_card_count; ++i) {
-        if (g_card_objects[i]->id == Mukade) g_card_objects[i]->extra_58 = 0;
         // 408d20..408d67 marks each icon tree; A0b/A22 reclaim it later.
         if(g_cards[i]) {
             anm_vm_delete(g_cards[i]);
@@ -488,9 +487,18 @@ void hud_forget_card_icons() {
     g_card_count=0;
 }
 
+void hud_hide_cards() {
+    // 4094c0: hide the roots and descendants without retiring their VMs.
+    // Native +458 aliases the active-category roots already held in g_cards.
+    for (int i = 0; i < g_card_count; ++i)
+        if (g_cards[i]) active_card_visible(g_cards[i], false);
+    if (g_active) active_card_visible(g_active, false);
+}
+
 void hud_refresh_cards(bool animate) {
-    if (g_frame == nullptr) return; // 初装/回放恢复早于本关HUD创建。
     clear_card_icons();
+    // 408d75 gates creation on Session, including Extra's pre-GUI grant.
+    if (stage_session() == nullptr) return;
     AnmResource* cards = anm_get(0x1f, "abcard.anm");
     const CardManager* manager = card_manager();
     const int category_count[] = {manager->count_kind8, manager->count_kind40, manager->count_other};

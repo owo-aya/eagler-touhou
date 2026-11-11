@@ -144,6 +144,7 @@ void start_run_tasks() {
 
 CardManager* card_manager_create() {
     g_cards.flags_0 = 2;
+    g_cards.deck_bank = 0;
     g_ability = anm_get(30, "ability.anm");
     g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
     g_cards.anm_abcard = static_cast<int32_t>(reinterpret_cast<uintptr_t>(anm_get(31, "abcard.anm")));
@@ -328,6 +329,7 @@ int32_t card_manager_acquire(CardId id, uint32_t flags) {
 }
 
 void card_manager_restore_deck(int bank) {
+    g_cards.deck_bank = bank;
     card_manager_clear_cards();
     // 407da0(1) clears the 56 acquisition entries, then creates every saved
     // slot with flags=1, including NULL slots; it does not attach a Player.
