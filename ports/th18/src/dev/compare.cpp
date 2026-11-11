@@ -309,13 +309,14 @@ void compare_end_frame() {
             cancel_trace_active = true;
             cancel_trace_bomb = false;
         } else if (tick == 33922) cancel_trace_active = false;
-        if (tick == 15840 && g_status.current_stage == 2 && replay_compare_frame() == 5879) {
+        if ((tick == 15840 && g_status.current_stage == 2 && replay_compare_frame() == 5879) ||
+            (tick == 203 && g_status.current_stage == 7 && replay_compare_frame() == 20)) {
             visual_rng = {};
-            visual_rng.tick = 15841;
+            visual_rng.tick = tick + 1;
             visual_rng_active = true;
             visual_rng_phase = visual_rng_float_caller = 0;
             visual_rng_boundary(0);
-        } else if (visual_rng_active && tick == 15841) {
+        } else if (visual_rng_active && tick == visual_rng.tick) {
             visual_rng_boundary(2);
             visual_rng_active = false;
         }

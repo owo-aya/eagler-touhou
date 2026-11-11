@@ -641,7 +641,7 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
                 for (auto& h : original.hooks)
                     if (std::find(std::begin(cancel_sites), std::end(cancel_sites), h.address) != std::end(cancel_sites)) patch(h, false);
             }
-            if (visual_rng_active && original.tick == 15841) {
+            if (visual_rng_active && original.tick == native_visual_rng.tick) {
                 visual_rng_boundary(2);
                 visual_rng_active = false;
                 for (auto& h : original.hooks)
@@ -907,7 +907,7 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
     for (const auto* snapshot : {&a, &b}) {
         const auto& r = snapshot->visual_rng;
         if (!r.tick) continue;
-        std::printf("  visual RNG window %s tick=%u sources=%u (0 native integer, 1 ANM integer, 2 shop integer, 3 ANM float, 4 native float01, 5 native pm1, 6 native angle, 7 native pm1*pi)\n",
+        std::printf("  visual RNG window %s tick=%u sources=%u (0 native integer, 1 ANM integer, 2 shop integer, 3 ANM float, 4 native float01, 5 native pm1, 6 native angle, 7 native pm1*pi, 8 effect float01)\n",
             snapshot == &a ? "original" : "candidate", r.tick, r.count);
         for (int boundary = 0; boundary < 3; ++boundary) {
             const auto* b = r.boundaries[boundary];
@@ -1263,10 +1263,11 @@ int run() {
             for (uint32_t site : homing_sites) add_hook(site);
             homing_armed = true;
         }
-        if (!visual_rng_armed && frame_boundary && current_original.phase == FrameEnd && current_original.tick == 15840 &&
-            current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 5879) {
+        if (!visual_rng_armed && frame_boundary && current_original.phase == FrameEnd &&
+            ((current_original.tick == 15840 && current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 5879) ||
+             (current_original.tick == 203 && current_original.fields[FieldStage] == 7 && current_original.fields[FieldReplayFrame] == 20))) {
             native_visual_rng = {};
-            native_visual_rng.tick = 15841;
+            native_visual_rng.tick = current_original.tick + 1;
             visual_rng_phase = 0;
             visual_rng_boundary(0);
             for (uint32_t site : visual_rng_sites) add_hook(site);
