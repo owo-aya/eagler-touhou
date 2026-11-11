@@ -1,4 +1,6 @@
 #include "core/rng.h"
+#include "dev/compare.h"
+#include <intrin.h>
 
 static Rng g_rng;
 static Rng g_card_rng;
@@ -23,6 +25,8 @@ uint32_t rng_next() {
 }
 
 uint32_t rng_next(Rng& random) {
+    if (&random == &g_rng)
+        compare_visual_rng(8, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress())), 32);
     uint32_t s = random.state;
     uint32_t a = ((s ^ 0x9630u) + 0x9aadu) & 0xffffu;
     uint32_t b = ((((a >> 14) + a * 4) ^ 0x9630u) + 0x9aadu) & 0xffffu;
@@ -32,6 +36,7 @@ uint32_t rng_next(Rng& random) {
 }
 
 uint16_t rng_next16() {
+    compare_visual_rng(8, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress())), 16);
     const uint32_t value=((uint32_t(g_rng.state)^0x9630u)+0x9aadu)&0xffffu;
     g_rng.state=uint16_t(((value>>14)+value*4)&0xffffu);++g_rng.counter;
     return uint16_t(value);

@@ -139,7 +139,8 @@ void cancel_lines(uint32_t boundary) {
 }
 void visual_rng_boundary(int index) {
     auto* b = native_visual_rng.boundaries[index];
-    b[0] = word(kCardRng) & 0xffff; b[1] = word(kCardRng + 4);
+    const uint32_t random = native_visual_rng.tick == 16296 ? kRng : kCardRng;
+    b[0] = word(random) & 0xffff; b[1] = word(random + 4);
     b[2] = word(kInput); b[3] = word(kInput + 0xc);
     b[4] = word(kBattleInput); b[5] = word(kBattleInput + 0xc);
     const uint32_t bomb = word(0x4cf2b8), gui = word(0x4cf2e0);
@@ -499,7 +500,7 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
         if (visual_rng_active && address == 0x4012e0) {
             visual_rng_phase = 1;
             visual_rng_boundary(1);
-        } else if (visual_rng_active && ctx.Ecx == kCardRng) {
+        } else if (visual_rng_active && ctx.Ecx == (native_visual_rng.tick == 16296 ? kRng : kCardRng)) {
             const uint32_t bits = address == 0x4026d0 ? 16 : 32;
             uint32_t caller = word(ctx.Esp), source = 0;
             if (bits == 32 && (caller == 0x4027dc || caller == 0x40281c || caller == 0x40285c)) {
@@ -907,7 +908,7 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
     for (const auto* snapshot : {&a, &b}) {
         const auto& r = snapshot->visual_rng;
         if (!r.tick) continue;
-        std::printf("  visual RNG window %s tick=%u sources=%u (0 native integer, 1 ANM integer, 2 shop integer, 3 ANM float, 4 native float01, 5 native pm1, 6 native angle, 7 native pm1*pi)\n",
+        std::printf("  RNG window %s tick=%u sources=%u (0 native integer, 1 ANM integer, 2 shop integer, 3 ANM float, 4 native float01, 5 native pm1, 6 native angle, 7 native pm1*pi, 8 gameplay integer)\n",
             snapshot == &a ? "original" : "candidate", r.tick, r.count);
         for (int boundary = 0; boundary < 3; ++boundary) {
             const auto* b = r.boundaries[boundary];
@@ -1265,7 +1266,7 @@ int run() {
         }
         if (!visual_rng_armed && frame_boundary && current_original.phase == FrameEnd &&
             ((current_original.tick == 15840 && current_original.fields[FieldStage] == 2 && current_original.fields[FieldReplayFrame] == 5879) ||
-             (current_original.tick == 203 && current_original.fields[FieldStage] == 7 && current_original.fields[FieldReplayFrame] == 20))) {
+             (current_original.tick == 16295 && current_original.fields[FieldStage] == 7 && current_original.fields[FieldReplayFrame] == 16112))) {
             native_visual_rng = {};
             native_visual_rng.tick = current_original.tick + 1;
             visual_rng_phase = 0;

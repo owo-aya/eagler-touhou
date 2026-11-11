@@ -16,8 +16,8 @@ bool compare_service_loading(); // Main A1: resource/BGM service and worker chec
 void compare_shutdown(); // After all loading workers have joined.
 void compare_homing_begin(const float* attack, const float* target, float angle, float speed, int32_t life);
 void compare_homing_end(float target_angle, float delta, float step, float angle_after);
-// Only the known 15840 FrameEnd -> 15841 FrameEnd visual-RNG window.
-// source: 1 ANM integer, 2 shop integer, 3 ANM float (assigned by float marker).
+// Known stage2 5879->5880 visual / Extra 16112->16113 gameplay RNG windows only.
+// source: 1 ANM integer, 2 shop integer, 3 ANM float, 8 gameplay integer.
 void compare_visual_rng(uint32_t source, uint32_t caller, uint32_t bits);
 void compare_visual_rng_float(uint32_t caller);
 void compare_visual_rng_logic();

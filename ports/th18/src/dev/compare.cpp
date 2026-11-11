@@ -52,7 +52,8 @@ bool visual_rng_active;
 uint32_t visual_rng_phase, visual_rng_float_caller;
 void visual_rng_boundary(int index) {
     auto* b = visual_rng.boundaries[index];
-    b[0] = card_rng().state; b[1] = card_rng().counter;
+    const auto& random = visual_rng.tick == 16296 ? rng() : card_rng();
+    b[0] = random.state; b[1] = random.counter;
     b[2] = input_state().held; b[3] = input_state().pressed;
     b[4] = input_battle_state().held; b[5] = input_battle_state().pressed;
     b[6] = bomb_active(); b[7] = msg_active();
@@ -310,7 +311,7 @@ void compare_end_frame() {
             cancel_trace_bomb = false;
         } else if (tick == 33922) cancel_trace_active = false;
         if ((tick == 15840 && g_status.current_stage == 2 && replay_compare_frame() == 5879) ||
-            (tick == 203 && g_status.current_stage == 7 && replay_compare_frame() == 20)) {
+            (tick == 16295 && g_status.current_stage == 7 && replay_compare_frame() == 16112)) {
             visual_rng = {};
             visual_rng.tick = tick + 1;
             visual_rng_active = true;
@@ -411,7 +412,7 @@ void compare_homing_end(float target_angle, float delta, float step, float angle
     homing.angle_after = float_bits(angle_after);
 }
 void compare_visual_rng(uint32_t source, uint32_t caller, uint32_t bits) {
-    if (!visual_rng_active) return;
+    if (!visual_rng_active || ((visual_rng.tick == 16296) != (source == 8))) return;
     if (source == 1 && visual_rng_float_caller) {
         source = 3; caller = visual_rng_float_caller; visual_rng_float_caller = 0;
     }
