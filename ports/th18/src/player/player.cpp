@@ -1614,10 +1614,22 @@ void player_attack_update(Player* p) {
             a->motion.y=*reinterpret_cast<const int32_t*>(option+0x60)/128.0f;
             const auto* sht=static_cast<const PlayerSht*>(p->sht);
             const auto* instruction=reinterpret_cast<const ShtInstruction*>(sht->sub_offset[a->command>>8])+(a->command&255);
-            const float target=p->focus_mode?-1.57079637f:instruction->angle;
-            const float delta=std::remainder(target-a->motion.angle,kTwoPiF);
-            a->motion.angle=std::fabs(delta)>=0.001f?target:
-                std::remainder(a->motion.angle+delta*0.1f,kTwoPiF);
+            const float target=motion_angle(p->focus_mode?-1.57079637f:instruction->angle);
+            const float previous=a->motion.angle;
+            float difference=previous-target;
+            if(difference>kPiF)difference=previous-(target+kTwoPiF);
+            else if(target-previous>kPiF)difference=previous-(target-kTwoPiF);
+            difference=motion_angle(difference);
+            // 45fdd7..45ff28: only a difference below 0.001 takes the slow branch.
+            if(std::fabs(difference)<0.001f) {
+                float delta=target-previous;
+                if(delta>kPiF)delta=target-(previous+kTwoPiF);
+                else if(previous-target>kPiF)delta=target-(previous-kTwoPiF);
+                delta=motion_angle(delta);
+                delta=motion_angle(delta*0.1f);
+                const float angle=motion_angle(previous+delta);
+                a->motion.angle=motion_angle(angle);
+            } else a->motion.angle=motion_angle(target);
             if(a->active==1) {
                 sound_set_se_pan(20,p->x);
                 if(a->half_width<512.0f) {
@@ -1642,12 +1654,14 @@ void player_attack_update(Player* p) {
                     anm_set_label(a->anm_vm,3);
                     a->laser_hit_anm=0;
                 }
-                const int group=instruction->option_index<16?instruction->option_index:instruction->option_index>>4;
-                if(p->script_a_timer<0 || p->state==2 || p->state==4 || (p->flags_4779c&0x40)!=0 || msg_active() || (instruction->option_index!=0 &&
-                   (instruction->option_index-1>=get_i32(p,0x476f8) || p->focus_mode || get_i32(p,0x476fc+group*4)!=g_status.power/g_status.power_step))) {
-                    a->active=2;anm_set_label(a->anm_vm,1);put_i32(p,0x476fc+group*4,0);
+                const int option_index=static_cast<int8_t>(instruction->option_index);
+                const int group=option_index<16?(option_index&15):option_index>>4;
+                if(p->script_a_timer<0 || p->state==2 || p->state==4 || (p->flags_4779c&0x40)!=0 || msg_active() ||
+                   stage::g_enemy_manager==nullptr || (option_index!=0 &&
+                   (option_index-1>=get_i32(p,0x476f8) || p->focus_mode || get_i32(p,0x476fc+group*4)!=g_status.power/g_status.power_step))) {
+                    // 46026f..46030e disables the hitbox but retains its index until retirement.
                     if(a->bullet_index)bullets[a->bullet_index-1].flags&=~1u;
-                    a->bullet_index=0;
+                    a->active=2;anm_set_label(a->anm_vm,1);put_i32(p,0x476fc+group*4,0);
                     sound_stop_se(20);
                 }
                 a->laser_hit=0;
