@@ -907,7 +907,7 @@ void print_pair(const Snapshot& a, const Snapshot& b) {
     for (const auto* snapshot : {&a, &b}) {
         const auto& r = snapshot->visual_rng;
         if (!r.tick) continue;
-        std::printf("  visual RNG window %s tick=%u sources=%u (0 native integer, 1 ANM integer, 2 shop integer, 3 ANM float, 4 native float01, 5 native pm1, 6 native angle, 7 native pm1*pi, 8 effect float01)\n",
+        std::printf("  visual RNG window %s tick=%u sources=%u (0 native integer, 1 ANM integer, 2 shop integer, 3 ANM float, 4 native float01, 5 native pm1, 6 native angle, 7 native pm1*pi)\n",
             snapshot == &a ? "original" : "candidate", r.tick, r.count);
         for (int boundary = 0; boundary < 3; ++boundary) {
             const auto* b = r.boundaries[boundary];

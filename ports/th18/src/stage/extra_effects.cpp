@@ -4,11 +4,9 @@
 #include <cmath>
 #include <cstring>
 #include <list>
-#include <intrin.h>
 
 #include "core/rng.h"
 #include "core/thread.h"
-#include "dev/compare.h"
 #include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "stage/background.h"
@@ -49,10 +47,7 @@ struct Aura {
 std::list<Aura> auras;
 Thread* aura_render;
 
-float visual_random() {
-    compare_visual_rng(8, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress())), 32);
-    return float(rng_next(card_rng()))*2.3283064e-10f;
-}
+float visual_random() {return float(rng_next(card_rng()))*2.3283064e-10f;}
 float angle(float value) {
     while(value>pi)value-=2*pi;
     while(value<-pi)value+=2*pi;
