@@ -253,12 +253,12 @@ void update_ranking_name(IngameMenu* menu, const FrameInput& input) {
         return;
     }
     if (menu->character == 90) {
+        // 00459b09..00459b70 updates memory only; 00443300 saves on session teardown.
+        sound_play_se(7);
         auto* record = score_data().character[session().player] + 0x10 +
             static_cast<int>(session().difficulty) * 0x140 + menu->ranking_index * 0x20;
         std::memcpy(record + 6, menu->name, 9);
         std::memcpy(score_data().state + 0xc, menu->name, 9);
-        score_save();
-        sound_play_se(7);
         show_main(menu);
         return;
     }
