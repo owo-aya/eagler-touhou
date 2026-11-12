@@ -1,0 +1,3 @@
+LIBRARY XINPUT1_3.dll
+EXPORTS
+    XInputGetState@8 @2 NONAME

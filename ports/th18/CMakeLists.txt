@@ -67,4 +67,19 @@ add_executable(th18 WIN32 ${TH18_SOURCES})
 target_include_directories(th18 PRIVATE src)
 target_compile_definitions(th18 PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(th18 PRIVATE /utf-8)
-target_link_libraries(th18 PRIVATE d3d9 dsound winmm user32 gdi32 shell32 dinput8 dxguid xinput wbemuuid ole32 oleaut32)
+
+# The original imports XINPUT1_3.dll ordinal 2; the current SDK's xinput.lib uses 1_4.
+set(TH18_XINPUT_IMPORT_LIB "${CMAKE_CURRENT_BINARY_DIR}/xinput1_3.lib")
+add_custom_command(
+    OUTPUT "${TH18_XINPUT_IMPORT_LIB}"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/xinput1_3.exp"
+    COMMAND "${CMAKE_AR}" /nologo /machine:x86
+        "/def:${CMAKE_CURRENT_SOURCE_DIR}/src/platform/xinput1_3.def"
+        "/out:${TH18_XINPUT_IMPORT_LIB}"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/xinput1_3.def"
+    VERBATIM
+)
+add_custom_target(th18_xinput_import DEPENDS "${TH18_XINPUT_IMPORT_LIB}")
+add_dependencies(th18 th18_xinput_import)
+target_link_libraries(th18 PRIVATE d3d9 dsound winmm user32 gdi32 shell32 dinput8 dxguid
+    "${TH18_XINPUT_IMPORT_LIB}" wbemuuid ole32 oleaut32)
