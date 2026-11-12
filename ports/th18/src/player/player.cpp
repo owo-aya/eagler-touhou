@@ -1601,7 +1601,10 @@ void player_attack_update(Player* p) {
                     for(auto* node=stage::g_enemy_manager->enemy_head;node;node=node->next) {
                         stage::Enemy& e=*node->self;
                         if(e.flag&0xc000021)continue;
-                        if(std::fabs(e.y-a->motion.y)>16 || std::fabs(e.x-a->motion.x)<16)continue;
+                        // 460e46..460e7e rounds the enemy's +/-16 bounds before
+                        // comparing. Subtracting the shot first changes edge locks.
+                        if(!(a->motion.y>=e.y-16.0f && e.y+16.0f>=a->motion.y))continue;
+                        if(!(e.x-16.0f>=a->motion.x || a->motion.x>=e.x+16.0f))continue;
                         a->flags=(a->flags&~0x38u)|4;
                         anm_set_label(a->anm_vm,2);
                         // 460db0 -> 405d10: reset the native timer before this tick's advance.
