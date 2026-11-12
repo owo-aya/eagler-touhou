@@ -4,11 +4,11 @@
 
 更新于 **2026-11-13**。工具用于原版同输入运行和首差定位。各份录像的首差、调用链和修复入口见[总交接](2026-10-29-未解决机制补充与修复交接.md)。
 
-本轮恢复，当前游戏 `bd7f416`、工具 `28e1c49`。下表各份均在所列构建从头逐帧比较；终点实读原Replay+218的0x2位和候菜单的ReplayEnd原因3，退出码均为0。G36修复后的真实GameOver返回标题已从头严格到25137步，24837双方next4，最终标题state1/substate2、退出0；当前自然档包含38，输入见本地 `compare18-menu-return-20261113.input`。
+本轮恢复，当前游戏 `05f1533`、工具 `28e1c49`。下表各份均在所列构建从头逐帧比较；终点实读原Replay+218的0x2位和候菜单的ReplayEnd原因3，退出码均为0。G36修复后的真实GameOver返回标题已从头严格到25137步，24837双方next4，最终标题state1/substate2、退出0；当前自然档包含38，输入见本地 `compare18-menu-return-20261113.input`。灵梦N结束菜单的G37已修复并从头重跑：100013输入/帧号保留一致，100313双方标题所属录像列表state12/substate2，退出0。
 
 | 指定原录像 | 实际运行的游戏构建 | 最后对照步 | 录像终点 |
 | --- | --- | ---: | --- |
-| ReimuN | b9d7ec1 | 100000 | 六面23033 |
+| ReimuN | 05f1533 | 100313 | 六面23033，随后回录像列表 |
 | ReimuE | 43448ff | 72000 | 四面1994 |
 | ReimuH | bedc8c1 | 109000 | 六面27444 |
 | ReimuL | e57e74d、efd7874，各完整一遍 | 106638 | 六面26093 |
@@ -45,7 +45,7 @@ a5448d8把省等待加速限制在两边MenuReady/seed握手之后：原仍在�
 
 d05ae33首次集成启动还发生候自身RVA1CE2F（upload_segment）的AV，事件时间早于同次原版CA8025异常。原因是新前景worker误请求fronttr.anm；原43A870/4B65B4为front.anm。9c2b2a6恢复原资源名，未加空段表兜底；随后出现的G19由43ec147处理。GUI的43B800仍按原请求fronttr.anm并复用已存在slot5，不能把两个调用者混改。
 
-Extra `15138` 的两处首差已由G33/G35修复，同一原文件现已到实际终点。魔理沙 `13353` 的激光/Bomb伤害区修复见G31/G34，待最终栈版本重跑。公共ECL栈改动后灵梦N/咲夜L也需复跑；三个其余Extra样本尚未开始。Card12路线已自然取得18、44、38，目标12尚未购买；G36返回标题已实际通过，继续正常购买路线。当前自然档包含38，不能用相同输入冒充此前未取得38的起点。
+Extra `15138` 的两处首差已由G33/G35修复，同一原文件现已到实际终点。魔理沙 `13353` 的激光/Bomb伤害区修复见G31/G34，待最终栈版本重跑。公共ECL栈改动后的灵梦N已通过，咲夜L正在复跑；三个其余机体Extra及新增独立样本尚未开始。Card12路线已自然取得18、44、38，目标12尚未购买；G36返回标题已实际通过，继续正常购买路线。当前自然档包含38，不能用相同输入冒充此前未取得38的起点。
 
 ## 构建与启动
 
@@ -85,6 +85,14 @@ Extra `15138` 的两处首差已由G33/G35修复，同一原文件现已到实�
 | `MarisaExtra-13578.rpy` | 魔理沙 Extra 通关 | [13578](https://www.isndes.com/jc/rpy/th18_ud03X0.rpy) |
 | `SakuyaExtra-13759.rpy` | 咲夜 Extra 通关 | [13759](https://www.isndes.com/jc/rpy/th18_ud03Zv.rpy) |
 | `SanaeExtra-14365.rpy` | 早苗 Extra 通关 | [14365](https://www.isndes.com/jc/rpy/th18_ud03jh.rpy) |
+| `MarisaEasy-8875.rpy` | 魔理沙 Easy 六关 All，空卡组 | [8875](https://www.isndes.com/jc/rpy/th18_ud02J9.rpy) |
+| `MarisaHard-7939.rpy` | 魔理沙 Hard 六关 All，空卡组 | [7939](https://www.isndes.com/jc/rpy/th18_ud0243.rpy) |
+| `MarisaLunatic-15113.rpy` | 魔理沙 Lunatic 六关 All，空卡组 | [15113](https://www.isndes.com/jc/rpy/th18_ud03vl.rpy) |
+| `SanaeEasy-8870.rpy` | 早苗 Easy 六关 All，空卡组 | [8870](https://www.isndes.com/jc/rpy/th18_ud02J4.rpy) |
+| `SanaeHard-7345.rpy` | 早苗 Hard 六关 All，空卡组 | [7345](https://www.isndes.com/jc/rpy/th18_ud01uT.rpy) |
+| `SanaeLunatic-15289.rpy` | 早苗 Lunatic 六关 All，空卡组 | [15289](https://www.isndes.com/jc/rpy/th18_ud03yb.rpy) |
+
+根目录四份Extra也保留：`MarisaEx.rpy`为54463帧/seed24655/初卡55，`ReimuEx.rpy`为97327帧/seed27177/初卡42、26、34、55，均不同于上表对应样本，须分别运行。`SakuyaEx.rpy`与13759、`SanaeEx.rpy`与14365分别为相同文件内容，每组共一次运行并注明两个名称即可。新增六份E/H/L与上述根目录独立样本均未以头部All标记代替运行结论。
 
 默认原版为 `toolchains/game18/th18.exe`，候选为 `ports/th18/build/native/th18.exe`。控制器可从任意工作目录调用；资源工作目录取原 EXE 所在目录。`compare.cmd` 将相对输入文件路径解释为项目根路径。
 
