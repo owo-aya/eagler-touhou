@@ -34,6 +34,7 @@ struct Original {
     DEBUG_EVENT pending{};
     Hook* stepping = nullptr;
     DWORD stepping_thread = 0;
+    bool stepping_tf = false;
     DWORD held_thread = 0;
     std::vector<std::pair<Hook*, DWORD>> deferred;
     DWORD stage_loader = 0, title_loader = 0;
@@ -69,6 +70,18 @@ struct NativeLaserBirth { CompareLaserBirth value; uint32_t seen; };
 std::map<uint32_t, NativeLaserBirth> native_laser_births;
 bool laser_birth_armed, laser_birth_active;
 constexpr uint32_t laser_birth_site = 0x4490d0;
+bool border_armed;
+constexpr uint32_t border_sites[] = {0x4390f0, 0x439270, 0x4391a0};
+constexpr uint32_t border_z_offsets[] = {0x24, 0x30, 0x3c};
+struct BorderWrite {
+    uint32_t count = 0, tick = 0, value = 0;
+    CONTEXT context{};
+    uint32_t stack[64]{};
+};
+BorderWrite border_writes[3];
+bool border_watch_active, border_watch_done;
+DWORD border_watch_thread;
+uint32_t border_watch_stack, border_watch_tick;
 FILE* recording;
 bool recorded_difference;
 int process_result;
@@ -80,6 +93,64 @@ void read(uint32_t address, void* data, size_t size) {
         throw std::runtime_error("ReadProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
 }
 uint32_t word(uint32_t address) { uint32_t result; read(address, &result, 4); return result; }
+void start_border_watch(CONTEXT& ctx, DWORD thread_id) {
+    border_watch_active = true;
+    border_watch_thread = thread_id;
+    border_watch_stack = ctx.Esp;
+    border_watch_tick = original.tick + 1;
+    ctx.Dr0 = ctx.Esp + border_z_offsets[0];
+    ctx.Dr1 = ctx.Esp + border_z_offsets[1];
+    ctx.Dr2 = ctx.Esp + border_z_offsets[2];
+    ctx.Dr6 = 0;
+    // DR0..2: local, write-only, four bytes. Leave DR3 untouched.
+    ctx.Dr7 = (ctx.Dr7 & ~0x0fff003fu) | 0x0ddd0015u;
+    std::printf("BORDER_Z_BEGIN tick=%u thread=%lu stack=%08x caller=%08x slots=%08lx,%08lx,%08lx values=%08x,%08x,%08x\n",
+        border_watch_tick, thread_id, border_watch_stack, word(ctx.Ebp + 4),
+        ctx.Dr0, ctx.Dr1, ctx.Dr2, word(ctx.Dr0), word(ctx.Dr1), word(ctx.Dr2));
+    std::fflush(stdout);
+}
+void record_border_writes(const CONTEXT& ctx, uint32_t hits) {
+    for (uint32_t i = 0; i < 3; ++i) {
+        if (!(hits & (1u << i))) continue;
+        auto& out = border_writes[i];
+        ++out.count;
+        out.tick = original.tick + 1;
+        out.value = word(border_watch_stack + border_z_offsets[i]);
+        out.context = ctx;
+        // A data breakpoint is reported after the write. For CALL, EIP is
+        // the callee and stack[0] is the return address of the writing CALL.
+        read(ctx.Esp, out.stack, sizeof(out.stack));
+    }
+}
+void finish_border_watch(CONTEXT& ctx, const char* boundary, uint32_t tick, uint32_t next_stack) {
+    std::printf("BORDER_Z_END begin_tick=%u tick=%u boundary=%s stack=%08x next_stack=%08x\n",
+        border_watch_tick, tick, boundary, border_watch_stack, next_stack);
+    const char* names[] = {"far.z", "near.z", "direction.z"};
+    for (uint32_t i = 0; i < 3; ++i) {
+        const auto& out = border_writes[i];
+        const uint32_t slot = border_watch_stack + border_z_offsets[i];
+        std::printf("  BORDER_Z_WRITE slot=%s address=%08x current=%08x writes=%u",
+            names[i], slot, word(slot), out.count);
+        if (out.count) {
+            const auto& c = out.context;
+            std::printf(" last_tick=%u value=%08x after_eip=%08lx eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx esp=%08lx ebp=%08lx flags=%08lx dr6=%08lx",
+                out.tick, out.value, c.Eip, c.Eax, c.Ebx, c.Ecx, c.Edx,
+                c.Esi, c.Edi, c.Esp, c.Ebp, c.EFlags, c.Dr6);
+        }
+        std::putchar('\n');
+        if (out.count) {
+            std::printf("  BORDER_Z_STACK slot=%s esp=%08lx", names[i], out.context.Esp);
+            for (uint32_t value : out.stack) std::printf(" %08x", value);
+            std::putchar('\n');
+        }
+    }
+    ctx.Dr0 = ctx.Dr1 = ctx.Dr2 = 0;
+    ctx.Dr6 = 0;
+    ctx.Dr7 &= ~0x0fff003fu;
+    border_watch_active = false;
+    border_watch_done = true;
+    std::fflush(stdout);
+}
 bool title_load_pending() {
     const uint32_t menu = word(kMenuPointer);
     if (!menu) return false;
@@ -455,6 +526,7 @@ void execute_hook(Hook& hook, DEBUG_EVENT& event, CONTEXT& context, DWORD thread
     SetThreadContext(original.threads.at(thread_id), &context);
     original.stepping = &hook;
     original.stepping_thread = thread_id;
+    original.stepping_tf = true;
     ContinueDebugEvent(event.dwProcessId, event.dwThreadId, DBG_CONTINUE);
 }
 void release_original() {
@@ -468,15 +540,35 @@ void release_original() {
 
 bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     const uint32_t address = hook->address;
-    CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_DEBUG_REGISTERS;
     const bool homing_site = std::find(std::begin(homing_sites), std::end(homing_sites), address) != std::end(homing_sites);
-    if (homing_site) ctx.ContextFlags |= CONTEXT_EXTENDED_REGISTERS;
+    const bool border_site = std::find(std::begin(border_sites), std::end(border_sites), address) != std::end(border_sites);
+    if (homing_site || border_site) ctx.ContextFlags |= CONTEXT_EXTENDED_REGISTERS;
     GetThreadContext(original.threads.at(thread_id), &ctx);
     bool stop = false;
     ComparePhase phase = hook->phase;
     const bool visual_site = std::find(std::begin(visual_rng_sites), std::end(visual_rng_sites), address) != std::end(visual_rng_sites);
     const bool cancel_site = std::find(std::begin(cancel_sites), std::end(cancel_sites), address) != std::end(cancel_sites);
-    if (address == laser_birth_site) {
+    if (border_site) {
+        if (address == 0x4391a0) {
+            if (border_watch_active && thread_id == border_watch_thread) {
+                const uint32_t next_stack = ((ctx.Esp - 4) & ~7u) - 0x98;
+                finish_border_watch(ctx, "next-callback", original.tick + 1, next_stack);
+            }
+        } else if (word(ctx.Esi) == 0x4b687c) {
+            uint32_t dot;
+            std::memcpy(&dot, ctx.ExtendedRegisters + 160 + 16, 4);
+            std::printf("BORDER tick=%u site=%x label=%u origin=%08x,%08x,%08x near=%08x,%08x,%08x far=%08x,%08x,%08x direction=%08x,%08x,%08x dot=%08x stack=%08x\n",
+                original.tick + 1, address, word(ctx.Esi + 0x80),
+                word(ctx.Esi + 0x54), word(ctx.Esi + 0x58), word(ctx.Esi + 0x5c),
+                word(ctx.Esp + 0x28), word(ctx.Esp + 0x2c), word(ctx.Esp + 0x30),
+                word(ctx.Esp + 0x1c), word(ctx.Esp + 0x20), word(ctx.Esp + 0x24),
+                word(ctx.Esp + 0x34), word(ctx.Esp + 0x38), word(ctx.Esp + 0x3c), dot, ctx.Esp);
+            if (address == 0x439270 && word(ctx.Esi + 0x80) == 66065 &&
+                !border_watch_active && !border_watch_done)
+                start_border_watch(ctx, thread_id);
+        }
+    } else if (address == laser_birth_site) {
         if (laser_birth_active) {
             auto& birth = native_laser_births[ctx.Ecx];
             birth = {}; birth.value.tick = original.tick + 1;
@@ -729,26 +821,50 @@ bool next_original() {
             const DWORD code = e.u.Exception.ExceptionRecord.ExceptionCode;
             Hook* hook = nullptr;
             DWORD thread_id = e.dwThreadId;
-            if (code == EXCEPTION_SINGLE_STEP && original.stepping && thread_id == original.stepping_thread) {
-                const uint32_t completed = original.stepping->address;
-                patch(*original.stepping, true);
-                original.stepping = nullptr;
-                for (HANDLE thread : original.suspended) ResumeThread(thread);
-                original.suspended.clear();
-                if (completed == kStageLoaderEntry && !original.upload_active) {
-                    SuspendThread(original.threads.at(thread_id));
-                    original.loader_parked = true;
-                } else if (completed == kTitleLoaderEntry && original.started && !original.upload_active) {
-                    SuspendThread(original.threads.at(thread_id));
-                    original.title_loader_parked = true;
+            if (code == EXCEPTION_SINGLE_STEP) {
+                CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_DEBUG_REGISTERS;
+                GetThreadContext(original.threads.at(thread_id), &ctx);
+                const uint32_t writes = border_watch_active && thread_id == border_watch_thread ? ctx.Dr6 & 7 : 0;
+                // This WOW64 reports ordinary TF completion with DR6 == 0.
+                // Track the TF actually issued by execute_hook separately from
+                // B0..2, which identify post-write data breakpoint events.
+                const bool completed_hook = original.stepping_tf && thread_id == original.stepping_thread;
+                if (writes) record_border_writes(ctx, writes);
+                if (writes || completed_hook) {
+                    ctx.Dr6 = 0;
+                    if (completed_hook) ctx.EFlags &= ~0x100u;
+                    SetThreadContext(original.threads.at(thread_id), &ctx);
+                } else {
+                    std::printf("ORIGINAL_DEBUG_STEP code=%08lx after_eip=%08lx flags=%08lx dr6=%08lx thread=%lu stepping_thread=%lu hook=%08x\n",
+                        code, ctx.Eip, ctx.EFlags, ctx.Dr6, thread_id, original.stepping_thread,
+                        original.stepping ? original.stepping->address : 0);
+                    std::fflush(stdout);
+                    status = DBG_EXCEPTION_NOT_HANDLED;
                 }
-                // Another thread may already have trapped before SuspendThread
-                // took effect. Its event was continued while that thread stayed
-                // suspended. Drain it under this still-outstanding debug event.
-                if (!original.deferred.empty()) {
-                    hook = original.deferred.front().first;
-                    thread_id = original.deferred.front().second;
-                    original.deferred.erase(original.deferred.begin());
+                // A data write and our pending TF can arrive in the same #DB.
+                // Pure data events do not complete a software-hook step.
+                if (completed_hook) {
+                    const uint32_t completed = original.stepping->address;
+                    patch(*original.stepping, true);
+                    original.stepping = nullptr;
+                    original.stepping_tf = false;
+                    for (HANDLE thread : original.suspended) ResumeThread(thread);
+                    original.suspended.clear();
+                    if (completed == kStageLoaderEntry && !original.upload_active) {
+                        SuspendThread(original.threads.at(thread_id));
+                        original.loader_parked = true;
+                    } else if (completed == kTitleLoaderEntry && original.started && !original.upload_active) {
+                        SuspendThread(original.threads.at(thread_id));
+                        original.title_loader_parked = true;
+                    }
+                    // Another thread may already have trapped before SuspendThread
+                    // took effect. Its event was continued while that thread stayed
+                    // suspended. Drain it under this still-outstanding debug event.
+                    if (!original.deferred.empty()) {
+                        hook = original.deferred.front().first;
+                        thread_id = original.deferred.front().second;
+                        original.deferred.erase(original.deferred.begin());
+                    }
                 }
             } else if (code == EXCEPTION_BREAKPOINT) {
                 const uint32_t address = reinterpret_cast<uint32_t>(e.u.Exception.ExceptionRecord.ExceptionAddress);
@@ -1240,6 +1356,21 @@ int run() {
             previous_original = current_original; previous_candidate = current_candidate; have_previous = true;
         }
         original.bits = channel->input = bits;
+        if (!border_armed && frame_boundary && current_original.phase == FrameEnd &&
+            current_original.tick == 59320 && current_original.fields[FieldStage] == 7) {
+            for (uint32_t site : border_sites) add_hook(site);
+            border_armed = true;
+        }
+        if (border_armed && frame_boundary && current_original.phase == FrameEnd && current_original.tick == 59344) {
+            if (border_watch_active) {
+                CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_DEBUG_REGISTERS;
+                GetThreadContext(original.threads.at(border_watch_thread), &ctx);
+                finish_border_watch(ctx, "window-end", original.tick, 0);
+                SetThreadContext(original.threads.at(border_watch_thread), &ctx);
+            }
+            for (auto& h : original.hooks)
+                if (std::find(std::begin(border_sites), std::end(border_sites), h.address) != std::end(border_sites)) patch(h, false);
+        }
         if (!laser_birth_armed && frame_boundary && current_original.phase == FrameEnd && current_original.fields[FieldStage] == 3 &&
             current_original.fields[FieldReplayFrame] == kCompareLaserFirstFrame - 1) {
             native_laser_births.clear();
