@@ -869,11 +869,12 @@ static ThreadStatus battle_input_dispatch(void*) {
     // remains live until 462d20 prepares the next stage.
     if(!g_stage_session)return THREAD_CONTINUE;
     if(replay_mode()==ReplayMode::Playback) {
-        if(stage::active_shop)return THREAD_CONTINUE;
+        if(replay_end_menu_opened())return THREAD_CONTINUE; // 462a60, before any input write.
         if(!replay_stage_ready()) {
             input_battle_clear();
             return THREAD_CONTINUE;
         }
+        if(stage::active_shop)return THREAD_CONTINUE;
         uint32_t held;
         if(replay_next_input(held))input_battle_update(held);
         else {

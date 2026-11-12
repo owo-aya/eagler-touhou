@@ -3087,7 +3087,11 @@ static void open_menu(IngameMenuReason reason) {
     } else anm_copy_game_region(ingame_menu_background(g_ingame_menu));
 }
 void open_game_over() {open_menu(IngameMenuReason::GameOver);}
-void open_replay_end() {open_menu(IngameMenuReason::ReplayEnd);}
+void open_replay_end() {
+    if(replay_end_menu_opened())return; // 458900: an already-ended replay cannot reopen it.
+    open_menu(IngameMenuReason::ReplayEnd);
+    replay_mark_end_menu_opened(); // 458a16, after the menu/visibility work.
+}
 void open_practice_clear() {open_menu(IngameMenuReason::PracticeClear);}
 static void resume_menu() {
     const bool pause=g_menu_reason==IngameMenuReason::Pause || g_menu_reason==IngameMenuReason::ReplayEnd;

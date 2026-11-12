@@ -122,6 +122,8 @@ bool replay_next_input(uint32_t& held);
 // then records it outside shop/pause. Physical input never passes through Replay.
 void replay_record_input(const FrameInput& input, float fps);
 bool replay_finished();
+bool replay_end_menu_opened(); // +218 bit 2 gates A11 without touching battle input or cursors.
+void replay_mark_end_menu_opened(); // 458a16, after opening the end menu.
 // Replay +208 caches the FPS byte before the pointer moves on frame 0,30,... .
 // B0x4d draws that cached byte; a byte outside the decoded file has no value here.
 bool replay_display_fps(uint8_t& fps);

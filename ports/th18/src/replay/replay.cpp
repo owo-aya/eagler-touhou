@@ -50,7 +50,8 @@ uint32_t g_fps_cursor = 0;
 size_t g_display_offset = 0;
 uint8_t g_display_fps = 0; // Replay +208: last FPS byte read by A0x11, not the advanced pointer.
 bool g_ready = false;
-bool g_finished = false;
+bool g_finished = false; // Explicit FFFF input terminator, native current-stage index -1.
+bool g_end_menu_opened = false; // Replay +218 bit 2; also set by clear/death completion.
 bool g_started = false;
 bool g_saved = false; // Original replay object +0x218 bit 0.
 // FPS manager +0x20/+0x28, independent of the replay object's lifetime.
@@ -281,6 +282,7 @@ void replay_close() {
     g_display_offset = 0;
     g_display_fps = 0;
     g_ready = g_finished = g_started = false;
+    g_end_menu_opened = false;
     g_saved = false;
     g_mode = ReplayMode::None;
     g_preview_info={};
@@ -365,6 +367,7 @@ bool replay_begin_stage(int32_t stage_index,bool new_run) {
         g_started=false;g_frame=g_mode==ReplayMode::Record?0xffffffffu:0;
         g_input_cursor=g_fps_cursor=0;g_display_fps=0;g_display_offset=0;
         g_fast_forward=false;g_saved=false;
+        g_end_menu_opened=false;
         if(g_mode==ReplayMode::Playback) {
             // 442b41 -> 4615e0(1) -> 462680: read the selected file again in
             // the loading worker. Menu mode-2 data is only a preview.
@@ -480,6 +483,7 @@ void replay_start_stage() {
         }
         player_refresh_power_options();
         apply_status(header.initial_status); // 46302f refreshes before 463040 restores status.
+        g_end_menu_opened=false; // 463045: Playback start clears bit 2 after restoring status.
     }
     g_frame = g_input_cursor = g_fps_cursor = 0;
     g_ready = true;
@@ -530,6 +534,8 @@ void replay_record_input(const FrameInput& input, float fps) {
 }
 
 bool replay_finished() { return g_finished; }
+bool replay_end_menu_opened() { return g_end_menu_opened; }
+void replay_mark_end_menu_opened() { g_end_menu_opened=true; }
 bool replay_display_fps(uint8_t& fps) {
     if (g_display_offset >= g_decoded.size()) return false;
     fps = g_display_fps;
