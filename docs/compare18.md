@@ -88,6 +88,8 @@ Extra `15138` 的两处首差已由G33/G35修复，同一原文件现已到实�
 | `MarisaExtra-13578.rpy` | 魔理沙 Extra 通关 | [13578](https://www.isndes.com/jc/rpy/th18_ud03X0.rpy) |
 | `SakuyaExtra-13759.rpy` | 咲夜 Extra 通关 | [13759](https://www.isndes.com/jc/rpy/th18_ud03Zv.rpy) |
 | `SanaeExtra-14365.rpy` | 早苗 Extra 通关 | [14365](https://www.isndes.com/jc/rpy/th18_ud03jh.rpy) |
+| `SakuyaExtra-13619.rpy` | 咲夜 Extra，初卡55；补充无蜈蚣卡路径，未运行 | [13619](https://www.isndes.com/jc/rpy/th18_ud03Xf.rpy) |
+| `SanaeExtra-13912.rpy` | 早苗 Extra，初卡56/56/56/55；补充无蜈蚣卡路径，未运行 | [13912](https://www.isndes.com/jc/rpy/th18_ud03cO.rpy) |
 | `MarisaEasy-8875.rpy` | 魔理沙 Easy 六关 All，空卡组 | [8875](https://www.isndes.com/jc/rpy/th18_ud02J9.rpy) |
 | `MarisaHard-7939.rpy` | 魔理沙 Hard 六关 All，空卡组 | [7939](https://www.isndes.com/jc/rpy/th18_ud0243.rpy) |
 | `MarisaLunatic-15113.rpy` | 魔理沙 Lunatic 六关 All，空卡组 | [15113](https://www.isndes.com/jc/rpy/th18_ud03vl.rpy) |
