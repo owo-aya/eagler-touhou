@@ -76,7 +76,7 @@ constexpr uint32_t border_z_offsets[] = {0x24, 0x30, 0x3c};
 struct BorderWrite {
     uint32_t count = 0, tick = 0, value = 0;
     CONTEXT context{};
-    uint32_t stack[64]{};
+    uint32_t stack[96]{};
 };
 BorderWrite border_writes[3];
 bool border_watch_active, border_watch_done;
@@ -117,9 +117,10 @@ void record_border_writes(const CONTEXT& ctx, uint32_t hits) {
         out.tick = original.tick + 1;
         out.value = word(border_watch_stack + border_z_offsets[i]);
         out.context = ctx;
-        // A data breakpoint is reported after the write. For CALL, EIP is
-        // the callee and stack[0] is the return address of the writing CALL.
-        read(ctx.Esp, out.stack, sizeof(out.stack));
+        // Data breakpoints report EIP after the write (CALL reports its callee).
+        // The heap writer's ESP is below a 0x128-byte frame; start at the
+        // watched locals so this window includes its outer return addresses.
+        read(border_watch_stack, out.stack, sizeof(out.stack));
     }
 }
 void finish_border_watch(CONTEXT& ctx, const char* boundary, uint32_t tick, uint32_t next_stack) {
@@ -139,7 +140,7 @@ void finish_border_watch(CONTEXT& ctx, const char* boundary, uint32_t tick, uint
         }
         std::putchar('\n');
         if (out.count) {
-            std::printf("  BORDER_Z_STACK slot=%s esp=%08lx", names[i], out.context.Esp);
+            std::printf("  BORDER_Z_STACK slot=%s base=%08x", names[i], border_watch_stack);
             for (uint32_t value : out.stack) std::printf(" %08x", value);
             std::putchar('\n');
         }
