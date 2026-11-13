@@ -2,7 +2,8 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <windows.h>
+#include <cctype>
+#include <mutex>
 
 // th14 加密参数表（原版 0x4c5360，12 字节/项）：
 // 序号 = 条目名所有字节之和 & 7（sub_46ed10 计算方式与 thtk 一致）。
@@ -26,30 +27,49 @@ static const CryptParam kCryptParams[8] = {
 };
 
 static DatFile g_dat;
-static CRITICAL_SECTION g_file_lock;
+static std::recursive_mutex g_file_lock;
 
-static HANDLE file_open_read(const char* path)
+static std::FILE* file_open_read(const char* path)
 {
-    return CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                       FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    return std::fopen(path,"rb");
 }
 
-static bool file_seek(void* handle, int64_t offset, DWORD origin)
+static bool file_seek(std::FILE* handle, int64_t offset, int origin)
 {
-    LARGE_INTEGER li;
-    li.QuadPart = offset;
-    return SetFilePointerEx(handle, li, nullptr, origin) != 0;
+#ifdef _WIN32
+    return _fseeki64(handle,offset,origin)==0;
+#else
+    return fseeko(handle,offset,origin)==0;
+#endif
 }
 
-static bool file_read_all(void* handle, void* buffer, size_t size)
-{
-    DWORD got = 0;
-    return ReadFile(handle, buffer, (DWORD)size, &got, nullptr) != 0 && got == size;
+static int64_t file_position(std::FILE* handle) {
+#ifdef _WIN32
+    return _ftelli64(handle);
+#else
+    return ftello(handle);
+#endif
 }
 
-static uint32_t file_size(void* handle)
+static bool file_read_all(std::FILE* handle, void* buffer, size_t size)
 {
-    return GetFileSize(handle, nullptr);
+    return std::fread(buffer,1,size,handle)==size;
+}
+
+static uint32_t file_size(std::FILE* handle)
+{
+    const auto position=file_position(handle);
+    file_seek(handle,0,SEEK_END);
+    const auto size=file_position(handle);
+    file_seek(handle,position,SEEK_SET);
+    return static_cast<uint32_t>(size);
+}
+
+static bool same_name(const char* left,const char* right) {
+    while(*left&&std::tolower(static_cast<unsigned char>(*left))==std::tolower(static_cast<unsigned char>(*right))) {
+        ++left;++right;
+    }
+    return std::tolower(static_cast<unsigned char>(*left))==std::tolower(static_cast<unsigned char>(*right));
 }
 
 // sub_401e40: th_decrypt。
@@ -331,11 +351,10 @@ static int crypt_param_index(const char* name)
 }
 
 // sub_46eb80 + sub_46ee90: 打开 DAT，解析条目表。
-void dat_init() { InitializeCriticalSection(&g_file_lock); }
-
 bool dat_open(const char* path)
 {
-    HANDLE handle = file_open_read(path);
+    std::FILE* handle = file_open_read(path);
+    if(!handle)return false;
     uint8_t header[16];
     if (!file_read_all(handle, header, sizeof(header)))
         return false;
@@ -353,7 +372,7 @@ bool dat_open(const char* path)
     count -= 135792468u;
 
     const uint32_t total_size = file_size(handle);
-    file_seek(handle, -(int64_t)table_zsize, FILE_END);
+    file_seek(handle, -(int64_t)table_zsize, SEEK_END);
 
     auto* zdata = static_cast<uint8_t*>(malloc(table_zsize));
     if (!file_read_all(handle, zdata, table_zsize))
@@ -372,8 +391,9 @@ bool dat_open(const char* path)
     DatEntry* prev = nullptr;
     for (uint32_t i = 0; i < count; ++i) {
         DatEntry* entry = &g_dat.entries[i];
-        entry->name = _strdup(reinterpret_cast<const char*>(ptr));
-        const size_t name_len = strlen(entry->name);
+        const size_t name_len = strlen(reinterpret_cast<const char*>(ptr));
+        auto* name=static_cast<char*>(malloc(name_len+1));
+        memcpy(name,ptr,name_len+1);entry->name=name;
         ptr += name_len + (4 - name_len % 4);
         memcpy(&entry->offset, ptr, 4);
         memcpy(&entry->size, ptr + 4, 4);
@@ -405,9 +425,8 @@ void dat_close()
     free(g_dat.entries);
     g_dat.entries = nullptr;
     g_dat.count = 0;
-    CloseHandle(g_dat.handle);
+    std::fclose(g_dat.handle);
     g_dat.handle = nullptr;
-    DeleteCriticalSection(&g_file_lock);
 }
 
 // sub_46ed10: 按名读条目。
@@ -415,7 +434,7 @@ static void* dat_read_unlocked(const char* name, size_t* out_size)
 {
     const DatEntry* found = nullptr;
     for (uint32_t i = 0; i < g_dat.count; ++i) {
-        if (_stricmp(g_dat.entries[i].name, name) == 0) {
+        if (same_name(g_dat.entries[i].name, name)) {
             found = &g_dat.entries[i];
             break;
         }
@@ -424,7 +443,7 @@ static void* dat_read_unlocked(const char* name, size_t* out_size)
         return nullptr;
 
     auto* zdata = static_cast<uint8_t*>(malloc(found->zsize));
-    file_seek(g_dat.handle, found->offset, FILE_BEGIN);
+    file_seek(g_dat.handle, found->offset, SEEK_SET);
     if (!file_read_all(g_dat.handle, zdata, found->zsize)) {
         free(zdata);
         return nullptr;
@@ -450,7 +469,7 @@ static void* dat_read_unlocked(const char* name, size_t* out_size)
 bool dat_exists(const char* name)
 {
     for (uint32_t i = 0; i < g_dat.count; ++i) {
-        if (_stricmp(g_dat.entries[i].name, name) == 0)
+        if (same_name(g_dat.entries[i].name, name))
             return true;
     }
     return false;
@@ -462,10 +481,8 @@ int dat_count()
 }
 
 void* dat_read(const char* name, size_t* out_size) {
-    EnterCriticalSection(&g_file_lock);
-    void* result = dat_read_unlocked(name, out_size);
-    LeaveCriticalSection(&g_file_lock);
-    return result;
+    std::lock_guard<std::recursive_mutex> lock(g_file_lock);
+    return dat_read_unlocked(name, out_size);
 }
 
 const DatEntry* dat_entry(int index)
@@ -491,51 +508,47 @@ static void* file_read_unlocked(const char* path, size_t* out_size, bool externa
             return data;
     }
 
-    HANDLE handle = file_open_read(path);
-    if (handle == INVALID_HANDLE_VALUE)
+    std::FILE* handle = file_open_read(path);
+    if (!handle)
         return nullptr;
     const uint32_t size = file_size(handle);
     auto* data = static_cast<uint8_t*>(malloc(size));
     if (!file_read_all(handle, data, size)) {
         free(data);
-        CloseHandle(handle);
+        std::fclose(handle);
         return nullptr;
     }
-    CloseHandle(handle);
+    std::fclose(handle);
     if (out_size)
         *out_size = size;
     return data;
 }
 
 void* file_read(const char* path, size_t* out_size, bool external) {
-    EnterCriticalSection(&g_file_lock);
-    void* result = file_read_unlocked(path, out_size, external);
-    LeaveCriticalSection(&g_file_lock);
-    return result;
+    std::lock_guard<std::recursive_mutex> lock(g_file_lock);
+    return file_read_unlocked(path, out_size, external);
 }
 
 bool file_exists(const char* path)
 {
-    HANDLE handle = file_open_read(path);
-    if (handle == INVALID_HANDLE_VALUE)
+    std::FILE* handle = file_open_read(path);
+    if (!handle)
         return false;
-    CloseHandle(handle);
+    std::fclose(handle);
     return true;
 }
 
 bool file_write(const char* path, const void* data, size_t size)
 {
-    HANDLE handle = CreateFileA(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-                                FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (handle == INVALID_HANDLE_VALUE)
+    std::FILE* handle = std::fopen(path,"wb");
+    if (!handle)
         return false;
-    DWORD written = 0;
-    const bool ok = WriteFile(handle, data, (DWORD)size, &written, nullptr) != 0 && written == size;
-    CloseHandle(handle);
+    const bool ok = std::fwrite(data,1,size,handle)==size;
+    std::fclose(handle);
     return ok;
 }
 
 bool file_delete(const char* path)
 {
-    return DeleteFileA(path) != 0;
+    return std::remove(path)==0;
 }

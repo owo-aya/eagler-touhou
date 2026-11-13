@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 // th18.dat 归档读取。
 // 原版实现（th18.exe）走 thtk 的 archive_th95 + th14 加密参数表：
@@ -33,13 +34,12 @@ struct DatEntry {
 };
 
 struct DatFile {
-    void* handle;      // Pbg::File：CreateFileA 句柄（sub_46eb80 创建）
+    std::FILE* handle; // Archive stream; the on-disk offsets remain uint32_t.
     DatEntry* entries; // 原版全局 DAT_005217c0，前面带一个计数 dword
     uint32_t count;    // 原版全局 DAT_005217c4
 };
 
 // sub_46eb80: 打开归档，成功返回 true（原版失败直接走错误处理，不返回）。
-void dat_init(); // WinMain initializes 521690 before config/score reads.
 bool dat_open(const char* path);
 // sub_46ec50: 释放归档。
 void dat_close();

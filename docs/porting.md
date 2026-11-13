@@ -6,6 +6,7 @@
 - 本地 worktree：`C:\Users\87804\Documents\playground\th18\worktrees\porting\th18-portable`。
 - 目标：沿用 TH18 已还原的游戏机制，先实现 SDL3／GLES 桌面目标，再编译为 wasm32；Eagler Touhou 启动器接入随后进行。
 - 当前已接通 SDL3 窗口、计时、键盘／手柄采样，仍以 Windows／x86／D3D9／DirectSound 运行；原生还原的未完成项继续保留。
+- DAT 与外部文件的读写已使用 C 文件流及 64 位寻址；递归文件锁保留，解密／压缩与文件格式沿用原实现。已用实际设置菜单写入音量并重启读回、进入一面加载资源。
 
 [项目规则](../AGENTS.md)继续适用。用户已授权按“开发、自己测试、修复、下一项”推进；测试优先走源码和命令行接口，需要人工操作时交给用户，非必要不使用 computer use。
 

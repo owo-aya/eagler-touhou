@@ -302,7 +302,6 @@ int platform_run(HINSTANCE hinst) {
         if(elapsed<clock_offset)clock_offset=elapsed; // 473414..473459.
         return elapsed-clock_offset;
     };
-    dat_init();
 
     char game_dir[520];
     char user_dir[520];
