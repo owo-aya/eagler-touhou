@@ -7,7 +7,6 @@
 #include <cwchar>
 #include <algorithm>
 #include <vector>
-#include <windows.h>
 
 #include "presentation/anm.h"
 #include "presentation/text.h"
@@ -15,11 +14,9 @@
 #include "storage/storage.h"
 #include "core/thread.h"
 #include "platform/gfx.h"
+#include "platform/text_raster.h"
 
 namespace {
-
-void init_sjis_fonts();
-void destroy_sjis_fonts();
 
 // TextManager 里本文件用到的字段偏移（见 text.h 注释与 sub_419xxx 反编译）。
 constexpr uint32_t kQueueOffset = 0xc24;
@@ -135,7 +132,7 @@ int glyph_sprite(uint32_t style, uint8_t c) {
 // 与原版一样按内部绘制分辨率选字模，窗口额外放大不影响选择。
 // 两个字模 VM 内嵌在管理器里（+0x00c 与 +0x618），原版用 sub_477b00(anmRes, vm, 0) 绑定字模。
 TextManager* text_create() {
-    init_sjis_fonts();
+    text_raster_init();
     storage_log("text: begin");
     TextManager* text = static_cast<TextManager*>(std::calloc(1, TEXT_MANAGER_SIZE));
     uint8_t* base = reinterpret_cast<uint8_t*>(text);
@@ -191,7 +188,7 @@ TextManager* text_manager() {
 // sub_419690: 释放文字系统（原版还释放任务、VM、ANM 句柄；端口 ANM 资源按管理器统一管理）。
 void text_destroy(TextManager* text) {
     for (Thread* task : g_text_tasks) thread_remove(task);
-    destroy_sjis_fonts();
+    text_raster_shutdown();
     anm_vm_free(g_loading_vm);
     g_loading_vm = nullptr;
     if (text == g_text_manager) {
@@ -489,43 +486,7 @@ void text_set_alignment(int horizontal, int vertical) {
 }
 
 namespace {
-HFONT g_sjis_fonts[12];
-bool g_meiryo;
 constexpr float kSjisFontSize[12] = {16.5f,16.5f,16.5f,16.5f,20.5f,20.5f,20.5f,20.5f,14,12,32,32};
-
-int CALLBACK found_sjis_font(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM) {
-    g_meiryo = true;
-    return 0;
-}
-
-void init_sjis_fonts() {
-    // 0x4704c0，字体存在性决定原版的字体与源图裁剪位置。
-    constexpr const wchar_t* meiryo = L"\u30e1\u30a4\u30ea\u30aa";
-    constexpr const wchar_t* gothic = L"\uff2d\uff33 \u30b4\u30b7\u30c3\u30af";
-    constexpr const wchar_t* mincho = L"\uff2d\uff33 \u660e\u671d";
-    LOGFONTW query{};
-    std::wcscpy(query.lfFaceName, meiryo);
-    query.lfCharSet = DEFAULT_CHARSET;
-    HDC dc = GetDC(nullptr);
-    g_meiryo = false;
-    EnumFontFamiliesExW(dc, &query, found_sjis_font, 0, 0);
-    ReleaseDC(nullptr, dc);
-    const int heights[12] = {32,32,15,15,40,40,15,15,28,24,64,64};
-    const int meiryo_heights[12] = {48,32,16,15,60,40,16,15,42,36,96,64};
-    for (int i = 0; i < 12; ++i) {
-        const bool serif = i == 1 || i == 3 || i == 5 || i == 7 || i == 11;
-        const bool small_font = i == 2 || i == 3 || i == 6 || i == 7;
-        const bool use_meiryo = g_meiryo && !serif;
-        g_sjis_fonts[i] = CreateFontW(use_meiryo ? meiryo_heights[i] : heights[i], 0, 0, 0,
-                                     serif ? (small_font ? 700 : 600) : (small_font && !g_meiryo ? 700 : 400),
-                                     0, 0, 0, SHIFTJIS_CHARSET, 0, 0, 2,
-                                     use_meiryo ? 1 : 0x11, use_meiryo ? meiryo : serif ? mincho : gothic);
-    }
-}
-
-void destroy_sjis_fonts() {
-    for (HFONT font : g_sjis_fonts) DeleteObject(font);
-}
 
 void draw_sjis_texture(AnmVm* vm, uint32_t color, uint32_t outline_color,
                        int font, int x, int spacing, const char* sjis) {
@@ -533,54 +494,37 @@ void draw_sjis_texture(AnmVm* vm, uint32_t color, uint32_t outline_color,
     constexpr int width = 1024;
     constexpr int height = 129;
     const int work_height = std::max(17, static_cast<int>(kSjisFontSize[font])) * 2 + 12;
-    BITMAPV4HEADER bitmap{};
-    bitmap.bV4Size = sizeof(bitmap);
-    bitmap.bV4Width = width;
-    bitmap.bV4Height = -height;
-    bitmap.bV4Planes = 1;
-    bitmap.bV4BitCount = 16;
-    bitmap.bV4V4Compression = BI_BITFIELDS;
-    bitmap.bV4RedMask = 0x0f00;
-    bitmap.bV4GreenMask = 0x00f0;
-    bitmap.bV4BlueMask = 0x000f;
-    bitmap.bV4AlphaMask = 0xf000;
-    HDC dc = CreateCompatibleDC(nullptr);
-    uint16_t* pixels;
-    HBITMAP dib = CreateDIBSection(dc, reinterpret_cast<BITMAPINFO*>(&bitmap), DIB_RGB_COLORS,
-                                  reinterpret_cast<void**>(&pixels), nullptr, 0);
-    HGDIOBJ old_bitmap = SelectObject(dc, dib);
-    HGDIOBJ old_font = SelectObject(dc, g_sjis_fonts[font]);
-    SetBkMode(dc, TRANSPARENT);
+    TextRaster* raster=text_raster_begin(font,width,height);
+    uint16_t* pixels=text_raster_pixels(raster);
     std::memset(pixels, 0, width * height * 2);
     for (int i = 0; i < width * work_height; ++i) pixels[i] = 0xf000;
     const int bytes = static_cast<int>(std::strlen(sjis));
-    const auto draw = [&](int xx, int yy, const char* str, int count) {
-        std::vector<wchar_t> wide(count);
-        const int length = MultiByteToWideChar(932, 0, str, count, wide.data(), count);
-        TextOutW(dc, xx, yy, wide.data(), length);
+    uint32_t draw_color=color;
+    const auto draw = [&](int xx,int yy,const char* str,int count) {
+        text_raster_draw(raster,xx,yy,draw_color,str,count);
     };
     const bool outline = (vm->flags3 & 0x4000) == 0;
     if (spacing == 0) {
         x += 2;
         if (outline) {
-            SetTextColor(dc, outline_color);
+            draw_color=outline_color;
             const int offsets[8][2] = {{1,1},{-1,1},{1,3},{-1,3},{2,2},{-2,2},{0,0},{0,4}};
             for (const auto& offset : offsets) draw(x + offset[0], offset[1], sjis, bytes);
         }
-        SetTextColor(dc, color);
+        draw_color=color;
         draw(x, 2, sjis, bytes);
     } else {
         for (int i = 0; i < bytes; i += 2, x += spacing) {
             if (outline) {
-                SetTextColor(dc, outline_color);
+                draw_color=outline_color;
                 draw(x + 2, 4, sjis + i, 2); draw(x - 2, 4, sjis + i, 2);
                 draw(x + 2, 0, sjis + i, 2); draw(x - 2, 0, sjis + i, 2);
             }
-            SetTextColor(dc, color);
+            draw_color=color;
             draw(x, 2, sjis + i, 2);
         }
     }
-    GdiFlush();
+    pixels=text_raster_pixels(raster);
     for (int i = 0; i < width * work_height; ++i) {
         pixels[i] ^= 0xf000;
         if ((pixels[i] & 0xf000) != 0 && (pixels[i] & 0xf000) != 0xf000) pixels[i] |= 0xf000;
@@ -612,12 +556,9 @@ void draw_sjis_texture(AnmVm* vm, uint32_t color, uint32_t outline_color,
         if (count > 1) { r /= count; g /= count; b /= count; }
         pixels[i] = static_cast<uint16_t>((r >> 1) << 8 | (g >> 1) << 4 | (b >> 1));
     }
-    const int copy_y = g_meiryo && font != 2 && font != 6 ? 6 : 0;
+    const int copy_y = text_raster_meiryo() && font != 2 && font != 6 ? 6 : 0;
     gfx_write_text_texture(vm->texture,&vm->uv[0][0],pixels+copy_y*width,width);
-    SelectObject(dc, old_font);
-    SelectObject(dc, old_bitmap);
-    DeleteObject(dib);
-    DeleteDC(dc);
+    text_raster_end(raster);
     vm->flags2 |= 1;
 }
 } // namespace

@@ -24,6 +24,7 @@ set(TH18_SOURCES
     src/core/thread.cpp
     src/platform/win32_app.cpp
     src/platform/gfx_common.cpp
+    src/platform/text_native.cpp
     src/platform/texture_pixels.cpp
     src/resources/dat.cpp
     src/resources/anm_file.cpp
