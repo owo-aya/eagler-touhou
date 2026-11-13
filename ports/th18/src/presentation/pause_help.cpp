@@ -54,7 +54,7 @@ void leave_choices(PauseHelp* page) {
         if (vm != nullptr) anm_set_label(vm, 1);
 }
 
-unsigned __stdcall load_resource(void* context) {
+unsigned load_resource(void* context) {
     auto* page = static_cast<PauseHelp*>(context);
     page->resource = anm_get(0x13, "help.anm");
     app_finish_worker();
@@ -62,7 +62,7 @@ unsigned __stdcall load_resource(void* context) {
     return 0;
 }
 
-unsigned __stdcall load_image(void* context) {
+unsigned load_image(void* context) {
     auto* page = static_cast<PauseHelp*>(context);
     page->image_data = file_read(page->image_name, &page->image_size, false);
     page->page_state = 3; // 444ec0 publishes bytes; A logic owns GPU transfer.

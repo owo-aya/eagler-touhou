@@ -4,6 +4,7 @@
 #include <cstring>
 #include <algorithm>
 #include <windows.h>
+#include <chrono>
 
 #include "core/app.h"
 #include "dev/compare.h"
@@ -906,7 +907,7 @@ void stage_replay_input_start() {if(g_input_dispatcher)g_input_dispatcher->flags
 
 // 4437b0 publishes an empty session. Its 4424e0 worker registers A10/B2
 // before constructing or reusing the per-stage managers. Stage IDs are 1..7.
-static unsigned __stdcall stage_loader(void* context) {
+static unsigned stage_loader(void* context) {
     int32_t result=0;
     if (compare_load_enter()) result=stage_session_load(static_cast<StageSession*>(context));
     compare_load_leave();
@@ -927,14 +928,14 @@ int32_t stage_session_load(StageSession* s) {
     bool stopped=false;
     while(anm_copy_pending()) {
         if(app_context()->runtime_flags&0x180u) {stopped=true;break;} // 44254a.
-        Sleep(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     if(stopped)break;
-    if(app_context()->game_flag==0)Sleep(60); // 44255f/442568: ordinary cross-stage loading wait.
+    if(app_context()->game_flag==0)std::this_thread::sleep_for(std::chrono::milliseconds(60)); // 44255f/442568: ordinary cross-stage loading wait.
     const uint32_t stage_index=uint32_t(session().stage);
     stage::g_speed_scale=1.0f;
     g_status.counter_00c=g_status.counter_010=g_status.counter_014=0; // 4425ca/4425d4/4425de.
-    while (card_manager()->resources_ready == 0) Sleep(1); // 4425e8..4425fe, manager +c60.
+    while (card_manager()->resources_ready == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1)); // 4425e8..4425fe, manager +c60.
     const bool new_run=(g_stage_load_flags&2)==0;
     if (new_run) app_context()->run_cleared = false;
 

@@ -3,8 +3,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <windows.h>
-#include <process.h>
 
 #include "core/app.h"
 #include "core/game_session.h"
@@ -115,7 +113,7 @@ void decode_line(const uint8_t* input, char* output) {
 }
 
 // 42be70: return true only when the script itself ends.
-unsigned __stdcall load_picture_resource(void* context) {
+unsigned load_picture_resource(void* context) {
     auto* ending = static_cast<Ending*>(context);
     ending->resources[ending->loading_slot] = anm_get(20 + ending->loading_slot, ending->loading_name);
     ending->loading = false;
@@ -188,12 +186,7 @@ bool execute_message(Ending* ending) {
             ending->loading = true;
             ending->loading_slot = slot;
             ending->loading_name = reinterpret_cast<const char*>(payload + 4);
-            app_join_worker(ending->worker);
-            ending->worker.entry = load_picture_resource;
-            ending->worker.working = 1;
-            ending->worker.done = 0;
-            ending->worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0,
-                load_picture_resource, ending, 0, &ending->worker.id));
+            app_start_worker(ending->worker,load_picture_resource,ending);
             ending->cursor = next;
             // 42cb10 resumes the interpreter after the resource-loader step.
             return false;

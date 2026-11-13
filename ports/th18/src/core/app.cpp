@@ -1,9 +1,9 @@
 #include <cstdlib>
 #include <cstring>
-#include <windows.h>
-#include <process.h>
+#include <mutex>
 
 #include "core/app.h"
+#include "core/x87.h"
 #include "core/game_session.h"
 #include "cards/card_manager.h"
 #include "core/input.h"
@@ -21,34 +21,37 @@
 
 static AppContext g_app;
 static AppWorker g_worker;
-static CRITICAL_SECTION g_worker_lock;
+static std::recursive_mutex g_worker_lock;
 
 void app_join_worker(AppWorker& worker) {
-    if (worker.handle != nullptr) {
+    if (worker.thread.joinable()) {
         worker.done = 1;
         worker.working = 0;
-        while (WaitForSingleObject(worker.handle, 200) == WAIT_TIMEOUT) {
-            worker.done = 1;
-            worker.working = 0;
-            Sleep(1);
-        }
-        CloseHandle(worker.handle);
-        worker.handle = nullptr;
+        // All consumers observe these flags, then wait for the actual thread
+        // exit. No caller reads the old 200 ms polling interval or thread ID.
+        worker.thread.join();
         worker.entry = nullptr;
     }
 }
-void app_start_worker(unsigned (__stdcall* entry)(void*), void* context) {
-    EnterCriticalSection(&g_worker_lock);
-    app_join_worker(g_worker);
-    g_worker.entry = entry;
-    g_worker.working = 1;
-    g_worker.done = 0;
-    g_worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0, entry, context, 0, &g_worker.id));
-    LeaveCriticalSection(&g_worker_lock);
+void app_start_worker(AppWorker& worker,unsigned (*entry)(void*),void* context) {
+    app_join_worker(worker);
+    worker.entry=entry;
+    worker.working=1;
+    worker.done=0;
+    worker.exited=false;
+    worker.thread=std::thread([&worker,entry,context] {
+        x87_set_control(0x027f); // Original _beginthreadex CRT environment.
+        entry(context);
+        worker.exited=true;
+    });
+}
+void app_start_worker(unsigned (*entry)(void*),void* context) {
+    std::lock_guard<std::recursive_mutex> lock(g_worker_lock);
+    app_start_worker(g_worker,entry,context);
 }
 void app_join_worker() { app_join_worker(g_worker); }
 bool app_worker_busy() {
-    if (g_worker.handle != nullptr && WaitForSingleObject(g_worker.handle, 0) == WAIT_OBJECT_0) {
+    if (g_worker.thread.joinable() && g_worker.exited) {
         g_worker.working = 0;
         g_worker.done = 1;
     }
@@ -189,7 +192,6 @@ AppContext* app_context() {
 }
 
 void app_context_init() {
-    InitializeCriticalSection(&g_worker_lock);
     anm_manager();
     g_app = AppContext{};
     // 原版 FUN_00453db0 启动时把当前状态置 0xfffffffe，首帧请求状态 0 触发 case 0 建标题。
@@ -240,7 +242,6 @@ void app_context_shutdown() {
     trophy_shutdown();
     card_manager_shutdown();
     g_app = AppContext{};
-    DeleteCriticalSection(&g_worker_lock);
 }
 
 void app_advance_stage(int32_t next_stage) {

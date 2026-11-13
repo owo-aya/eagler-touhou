@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <atomic>
+#include <thread>
 
 #include "core/thread.h"
 
@@ -86,14 +88,15 @@ void game_data_shutdown();
 
 // 402af0/402b30 worker fields, shared by App and the two title owners.
 struct AppWorker {
-    void* handle = nullptr;
-    unsigned id = 0;
-    volatile long done = 0;
-    volatile long working = 0;
-    unsigned (__stdcall* entry)(void*) = nullptr;
+    std::thread thread;
+    std::atomic<int32_t> done{0};
+    std::atomic<int32_t> working{0};
+    std::atomic<bool> exited{false};
+    unsigned (*entry)(void*) = nullptr;
 };
 void app_join_worker(AppWorker& worker);
-void app_start_worker(unsigned (__stdcall* entry)(void*), void* context);
+void app_start_worker(AppWorker& worker, unsigned (*entry)(void*), void* context);
+void app_start_worker(unsigned (*entry)(void*), void* context);
 void app_join_worker();
 bool app_worker_busy();
 void app_finish_worker(); // 443218/444e8x publish working=0, done=1.

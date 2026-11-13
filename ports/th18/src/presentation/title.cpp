@@ -4,8 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
-#include <windows.h>
-#include <process.h>
+#include <chrono>
 
 #include "core/app.h"
 #include "core/input.h"
@@ -1532,15 +1531,15 @@ ThreadStatus title_menu_render_step(void* ctx)
 
 static AppWorker g_front_worker;
 static volatile bool g_front_ready;
-static unsigned __stdcall front_worker(void*) {
+static unsigned front_worker(void*) {
     anm_get(5, "front.anm"); // 43a870 passes the string at 4b65b4.
     g_front_ready = true;
     return 0;
 }
 void title_wait_foreground() {
-    while (!g_front_ready && !(app_context()->runtime_flags & 0x180)) Sleep(1);
+    while (!g_front_ready && !(app_context()->runtime_flags & 0x180)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
-static unsigned __stdcall title_worker(void* context) {
+static unsigned title_worker(void* context) {
     auto* scene = static_cast<TitleScene*>(context);
     scene->signature_resource = anm_get(1, "sig.anm");
     scene->render_thread->flags |= 2;
@@ -1552,10 +1551,7 @@ static unsigned __stdcall title_worker(void* context) {
     sound_load();
     app_join_worker(g_front_worker);
     g_front_ready = false;
-    g_front_worker.entry = front_worker;
-    g_front_worker.working = 1;
-    g_front_worker.done = 0;
-    g_front_worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0, front_worker, nullptr, 0, &g_front_worker.id));
+    app_start_worker(g_front_worker,front_worker,nullptr);
     card_manager_create();
     stage::effect_manager_load();
     anm_get(27, "trophy.anm");
@@ -1565,7 +1561,7 @@ static unsigned __stdcall title_worker(void* context) {
     scene->worker.done = 1;
     return 0;
 }
-static unsigned __stdcall menu_worker(void* context) {
+static unsigned menu_worker(void* context) {
     if (!compare_load_enter()) {
         compare_load_leave();
         return 0;
@@ -1576,7 +1572,7 @@ static unsigned __stdcall menu_worker(void* context) {
     input_devices_refresh();
     app_context()->extra_ending_view = -1;
     if (menu->scene != nullptr) {
-        while (menu->scene->frames < 180 && !(app_context()->runtime_flags & 0x180)) Sleep(16);
+        while (menu->scene->frames < 180 && !(app_context()->runtime_flags & 0x180)) std::this_thread::sleep_for(std::chrono::milliseconds(16));
         anm_release_resource(1);
     }
     menu->logic_thread->flags |= 2;
@@ -1601,9 +1597,7 @@ TitleScene* title_scene_create()
     thread_set_ctx(scene->render_thread, scene);
     thread_set_priority(scene->render_thread, 0x4a);
     thread_enqueue_render(scene->render_thread);
-    scene->worker.entry = title_worker;
-    scene->worker.working = 1;
-    scene->worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0, title_worker, scene, 0, &scene->worker.id));
+    app_start_worker(scene->worker,title_worker,scene);
     return scene;
 }
 
@@ -1652,9 +1646,7 @@ TitleMenu* title_menu_create()
     thread_set_ctx(menu->render_thread, menu);
     thread_set_priority(menu->render_thread, 0x4b);
     thread_enqueue_render(menu->render_thread);
-    menu->worker.entry = menu_worker;
-    menu->worker.working = 1;
-    menu->worker.handle = reinterpret_cast<void*>(_beginthreadex(nullptr, 0, menu_worker, menu, 0, &menu->worker.id));
+    app_start_worker(menu->worker,menu_worker,menu);
     return menu;
 }
 

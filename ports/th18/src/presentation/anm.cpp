@@ -1,3 +1,5 @@
+#include <mutex>
+#include <chrono>
 #include "anm.h"
 #include "msg.h"
 
@@ -42,7 +44,7 @@ bool anm_vm_update_self(AnmVm* vm);
 namespace {
 
 constexpr int kResourceSlots = 33;
-CRITICAL_SECTION g_anm_lock;
+std::recursive_mutex g_anm_lock;
 bool g_anm_lock_enabled;
 uint8_t g_anm_lock_depth;
 AnmVm* g_independent_head;
@@ -513,7 +515,6 @@ AnmManager* anm_manager()
     if (g_manager != nullptr)
         return g_manager;
 
-    InitializeCriticalSection(&g_anm_lock);
     g_anm_lock_enabled = true;
     g_manager = static_cast<AnmManager*>(calloc(1, sizeof(AnmManager)));
     g_manager->resources = static_cast<AnmResource**>(calloc(kResourceSlots, sizeof(AnmResource*)));
@@ -618,7 +619,7 @@ AnmResource* anm_get(int index, const char* name)
     if (res == nullptr) return nullptr;
     res->upload_state = 1;
     while (!(app_context()->runtime_flags & 0x180)) {
-        Sleep(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (res->upload_state == 0) break;
     }
     return res;
@@ -648,10 +649,10 @@ void anm_pump_resources() {
 }
 
 void anm_lock() {
-    if (g_anm_lock_enabled) { EnterCriticalSection(&g_anm_lock); ++g_anm_lock_depth; }
+    if (g_anm_lock_enabled) { g_anm_lock.lock(); ++g_anm_lock_depth; }
 }
 void anm_unlock() {
-    if (g_anm_lock_enabled) { LeaveCriticalSection(&g_anm_lock); --g_anm_lock_depth; }
+    if (g_anm_lock_enabled) { g_anm_lock.unlock(); --g_anm_lock_depth; }
 }
 void anm_shutdown() {
     while (g_manager->queue_head) anm_vm_free(static_cast<AnmVm*>(g_manager->queue_head));
@@ -661,7 +662,6 @@ void anm_shutdown() {
     std::free(g_manager);
     g_manager = nullptr;
     g_anm_lock_enabled = false;
-    DeleteCriticalSection(&g_anm_lock);
 }
 
 void anm_load_image(AnmResource* res, uint32_t segment_index, const void* data, size_t size)
