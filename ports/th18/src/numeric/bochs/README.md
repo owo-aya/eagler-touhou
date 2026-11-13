@@ -2,10 +2,10 @@
 
 Source: [Bochs](https://github.com/bochs-emu/Bochs), commit `ce43ee8`.
 
-Only FSINCOS and the scalar extended arithmetic used by TH18 are included.
-`fpu/fsincos.cc` is a derivative retaining the FSINCOS path; standalone FSIN,
-FCOS and FPTAN entry points are omitted. `config.h` supplies the types and
-little-endian configuration for TH18's x86/wasm32 targets.
+Only FSIN/FCOS/FSINCOS and scalar extended arithmetic used by TH18 are included.
+`fpu/fsincos.cc` retains the separate FSIN/FCOS and FSINCOS paths; FPTAN is
+omitted. `config.h` supplies the types and little-endian configuration for
+TH18's x86/wasm32 targets.
 
 Original notices remain in each source. SoftFloat 3e uses the BSD terms in
 `softfloat3e/COPYING.txt`; the Bochs headers and wide-integer helpers retain

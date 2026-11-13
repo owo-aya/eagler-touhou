@@ -1,4 +1,4 @@
-// TH18 derivative of Bochs ce43ee8: retain FSINCOS and its arithmetic helpers.
+// TH18 derivative of Bochs ce43ee8: FSIN/FCOS/FSINCOS; FPTAN is omitted.
 /*============================================================================
 This source file is an extension to the SoftFloat IEC/IEEE Floating-point
 Arithmetic Package, Release 2b, written for Bochs (x86 achitecture simulator)
@@ -266,6 +266,120 @@ static floatx80 sincos_finish(float128_t head, float128_t f, float128_t g, softf
     return sc_add_e64(head, fg, status);
 }
 
+// =========================================================================
+// FSIN / FCOS core.  Delivers the single result of a standalone FSIN or FCOS.
+//   n1 = n mod 4 from the reduction ;  rNeg = sign of r ;
+//   n2 = 0 for FSIN, 1 for FCOS  (FCOS is sin shifted by one quadrant) ;
+//   k1 = sign(x)  (0 for FCOS, which reduces |x|).
+//
+// n mod 4 selects the quadrant:  L = n&1 picks sin(r) vs cos(r) ; k2 = (n>>1)&1
+// and the argument sign combine into the overall result sign.
+//   L = 0 :  result = (-1)^(k1^k2^rNeg) * sin(|r|)
+//   L = 1 :  result = (-1)^(k1^k2)      * cos(|r|)
+// See the file header for why this is separate from sc_fsincos().
+// =========================================================================
+static floatx80 sc_fsin_fcos(float128_t rabs, int rNeg, int n1, int n2, int k1, softfloat_status_t &status)
+{
+    int n  = (n1 + n2) & 3;
+    int L  = n & 1;
+    int k2 = (n >> 1) & 1;
+    int s1 = k1 ^ k2;
+    int s2 = rNeg;
+
+    Bit32s rexp = (rabs.v64 >> 48) & 0x7FFF;
+
+    if (rexp >= FLOATX80_EXP_BIAS - 2) {
+        /* |r| >= 1/4 : table-driven.  sin(|r|)/cos(|r|) = sin(c+d)/cos(c+d),
+           combined from the sin(c),cos(c) table and the sin(d),cos(d) polys;
+           the result sign is folded into sigma/gamma, and the head + (f+g)
+           add is the single destination rounding. */
+        float128_t c; int index;
+        sincos_getc(rabs, c, index);
+        float128_t sigma = sc_sin_c(index);
+        float128_t gamma = sc_cos_c(index);
+
+        float128_t d = f128_add_67_chop(rabs, f128_negate(c), &status);   /* d = s' - c */
+        float128_t p, q;
+        sincos_sincosd(d, p, q, status);
+
+        if (L == 0) {
+            int s3 = s1 ^ s2;
+            sigma = f128_setsign(sigma, s3);
+            gamma = f128_setsign(gamma, s3);
+            float128_t f = f128_mul_67_chop(sigma, q, &status);
+            float128_t g = f128_mul_67_chop(gamma, p, &status);
+            return sincos_finish(sigma, f, g, status);
+        }
+        else {
+            sigma = f128_setsign(sigma, s1);
+            gamma = f128_setsign(gamma, s1);
+            p = f128_negate(p);
+            float128_t f = f128_mul_67_chop(sigma, p, &status);
+            float128_t g = f128_mul_67_chop(gamma, q, &status);
+            return sincos_finish(gamma, f, g, status);
+        }
+    }
+
+    /* |r| < 1/4 : direct polynomial.  Split odd/even powers into p and q over
+       t = s*s, s = r*r, then
+           sin(|r|) ~ |r| + |r|*(p + q)        (p,q from A1..A6)
+           cos(|r|) ~ 1   + (p + q)            (p,q from B1..B6)   */
+    float128_t s = f128_mul_e67(rabs, rabs, &status);       /* s = r*r  */
+    float128_t t = f128_mul_e67(s, s, &status);             /* t = s*s  */
+
+    if (L == 0) {
+        /* result = (-1)^(s1^s2) * sin(|r|),  the sign folded into r */
+        float128_t rr = f128_setsign(rabs, s1 ^ s2);
+
+        /* p = s*(A1 + t*(A3 + t*A5)) ; q = t*(A2 + t*(A4 + t*A6)) */
+        float128_t p = f128_mul_67_chop(t, sc_A[4], &status);
+        p = f128_add_64_ne(p, sc_A[2], &status);
+        p = f128_mul_67_chop(t, p, &status);
+        p = f128_add_64_ne(p, sc_A[0], &status);
+        p = f128_mul_67_chop(s, p, &status);
+
+        float128_t q = f128_mul_67_chop(t, sc_A[5], &status);
+        q = f128_add_64_ne(q, sc_A[3], &status);
+        q = f128_mul_67_chop(t, q, &status);
+        q = f128_add_64_ne(q, sc_A[1], &status);
+        q = f128_mul_67_chop(t, q, &status);
+
+        float128_t f = f128_add_64_ne(p, q, &status);
+        float128_t rf = f128_mul_67_chop(rr, f, &status);
+        return sc_add_e64(rr, rf, status);
+    }
+    else {
+        /* result = (-1)^s1 * cos(|r|),  cos being even */
+        /* p = s*(B1 + t*(B3 + t*B5)) ; q = t*(B2 + t*(B4 + t*B6)) */
+        float128_t p = f128_mul_67_chop(t, sc_B[4], &status);
+        p = f128_add_64_ne(p, sc_B[2], &status);
+        p = f128_mul_67_chop(t, p, &status);
+        p = f128_add_64_ne(p, sc_B[0], &status);
+        p = f128_mul_67_chop(s, p, &status);
+
+        float128_t q = f128_mul_67_chop(t, sc_B[5], &status);
+        q = f128_add_64_ne(q, sc_B[3], &status);
+        q = f128_mul_67_chop(t, q, &status);
+        q = f128_add_64_ne(q, sc_B[1], &status);
+        q = f128_mul_67_chop(t, q, &status);
+
+        float128_t f  = f128_add_67_chop(p, q, &status);
+        float128_t one = f128_setsign(f128_one, s1);
+        return sc_add_e64(one, f128_xorsign(f, s1), status);   /* +-(1 + (p+q)) */
+    }
+}
+
+// =========================================================================
+// FSINCOS core : compute  sin(x)  AND  cos(x)  in one call, by the head+tail
+// method (see the file header: this is a DIFFERENT computation from sc_fsin_fcos,
+// and matches only the FSINCOS instruction, not standalone FSIN/FCOS).
+//   n1 = n mod 4 ;  rNeg = sign of r ;  k1 = sign(x).
+//
+// Both sin(r) and cos(r) are formed as a head (the dominant term) plus a tail
+// (the correction), kept separate until the final per-result rounding.  n even
+// vs odd swaps which of {sin,cos}(r) feeds the sin(x) result and which feeds
+// cos(x); the quadrant/argument signs give sgn_sin, sgn_cos.
+// =========================================================================
 static void sc_fsincos(float128_t rabs, int rNeg, int n1, int k1,
                        floatx80 &sinx, floatx80 &cosx, softfloat_status_t &status)
 {
@@ -437,7 +551,25 @@ int fsincos(floatx80 a, floatx80 *sin_a, floatx80 *cos_a, softfloat_status_t &st
 
     /* FSINCOS and standalone FSIN/FCOS use different internal routines on
        real hardware (see the file header) - dispatch accordingly. */
-    sc_fsincos(r, rNeg, n1, aSign, *sin_a, *cos_a, status);
+    if (sin_a && cos_a) {
+        sc_fsincos(r, rNeg, n1, aSign, *sin_a, *cos_a, status);             /* FSINCOS */
+    }
+    else if (sin_a) {
+        *sin_a = sc_fsin_fcos(r, rNeg, n1, /*n2*/ 0, /*k1*/ aSign, status); /* FSIN  */
+    }
+    else {
+        *cos_a = sc_fsin_fcos(r, rNeg, n1, /*n2*/ 1, /*k1*/ 0, status);     /* FCOS  */
+    }
 
     return 0;
+}
+
+int fsin(floatx80 &a, softfloat_status_t &status)
+{
+    return fsincos(a, &a, NULL, status);
+}
+
+int fcos(floatx80 &a, softfloat_status_t &status)
+{
+    return fsincos(a, NULL, &a, status);
 }

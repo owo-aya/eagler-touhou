@@ -1,5 +1,13 @@
-add_library(th18_x87 STATIC x87.cpp)
+add_library(th18_x87 STATIC x87.cpp crt_trig.cpp)
 target_include_directories(th18_x87 PUBLIC ..)
+if(MSVC)
+    target_compile_options(th18_x87 PRIVATE /fp:strict)
+else()
+    target_compile_options(th18_x87 PRIVATE -ffp-contract=off)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(th18_x87 PRIVATE -msse2 -mfpmath=sse)
+    endif()
+endif()
 
 if(EMSCRIPTEN)
     target_sources(th18_x87 PRIVATE
@@ -11,6 +19,10 @@ if(EMSCRIPTEN)
         bochs/softfloat3e/8086-SSE/s_propagateNaNExtF80UI.cc
         bochs/softfloat3e/8086-SSE/s_propagateNaNF128UI.cc
         bochs/softfloat3e/extF80_mul.cc
+        bochs/softfloat3e/extF80_rem.cc
+        bochs/softfloat3e/extF80_to_f64.cc
+        bochs/softfloat3e/s_roundPackToF64.cc
+        bochs/softfloat3e/8086-SSE/s_commonNaNToF64UI.cc
         bochs/softfloat3e/extF80_addsub.cc
         bochs/softfloat3e/s_addMagsExtF80.cc
         bochs/softfloat3e/s_subMagsExtF80.cc

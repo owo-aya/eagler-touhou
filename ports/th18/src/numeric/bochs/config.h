@@ -7,6 +7,7 @@
 #define BX_CONST64(value) UINT64_C(value)
 #define BX_HAVE_INT128 0
 #define BX_HAVE___BUILTIN_CLZ 0
+#define SOFTFLOAT_FAST_DIV64TO32
 using Bit16u = uint16_t;
 using Bit16s = int16_t;
 using Bit32u = uint32_t;
