@@ -1,6 +1,5 @@
 #include "cards/card_select.h"
 
-#include <d3d9.h>
 #include <algorithm>
 
 #include "cards/card_info.h"
@@ -37,7 +36,7 @@ struct CardSelect {
     AnmVm* tiles[256];
     CardId ids[256];
     AnmVm* words[7];
-    IDirect3DTexture9* word_texture[7];
+    void* word_texture[7];
     AnmVm* category;
 };
 
@@ -84,7 +83,7 @@ void clear_words(CardSelect* selector)
     for (int i = 0; i < 7; ++i) {
         free_vm(selector->words[i]);
         if (selector->word_texture[i] != nullptr) {
-            selector->word_texture[i]->Release();
+            gfx_release_texture(selector->word_texture[i]);
             selector->word_texture[i] = nullptr;
         }
     }
@@ -100,8 +99,7 @@ void describe_card(CardSelect* selector, CardId id, bool description)
             selector->words[i] = create_vm(selector->text, 3 + i, 640.0f,
                                            i == 0 ? (selector->catalog ? 370.0f : 472.0f) :
                                            (selector->catalog ? 558.0f : 660.0f) + (i - 1) * 38.0f, 4);
-            gfx_device()->CreateTexture(1024, height, 1, 0, D3DFMT_A4R4G4B4,
-                                        D3DPOOL_MANAGED, &selector->word_texture[i], nullptr);
+            selector->word_texture[i]=gfx_create_text_texture(1024,height);
             AnmVm* vm = selector->words[i];
             vm->texture = selector->word_texture[i];
             vm->sprite_w = 1024.0f;
@@ -347,7 +345,7 @@ void catalog_owned(CardSelect* selector)
     if(selector->count==0) {
         // 4162b0's empty inventory message is the same dynamic name sprite.
         selector->words[0]=create_vm(selector->text,3,640.0f,430.0f,4);
-        gfx_device()->CreateTexture(1024,80,1,0,D3DFMT_A4R4G4B4,D3DPOOL_MANAGED,&selector->word_texture[0],nullptr);
+        selector->word_texture[0]=gfx_create_text_texture(1024,80);
         auto* word=selector->words[0];word->texture=selector->word_texture[0];
         word->sprite_w=1024;word->sprite_h=80;word->uv[0][0]=word->uv[0][1]=0;
         word->uv[1][0]=word->uv[2][1]=word->uv[3][0]=word->uv[3][1]=1;

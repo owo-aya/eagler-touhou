@@ -38,6 +38,41 @@ static float g_render_scale = 1.0f;
 static uint32_t g_fog_enabled;
 static uint32_t g_depth_write;
 
+void* gfx_create_text_texture(int width, int height) {
+    IDirect3DTexture9* texture=nullptr;
+    g_dev->CreateTexture(width,height,1,0,D3DFMT_A4R4G4B4,D3DPOOL_MANAGED,&texture,nullptr);
+    return texture;
+}
+
+void gfx_release_texture(void* texture) {
+    static_cast<IDirect3DTexture9*>(texture)->Release();
+}
+
+void gfx_write_text_texture(const void* handle, const float* uv,
+                            const uint16_t* pixels, int stride) {
+    auto* texture=static_cast<IDirect3DTexture9*>(const_cast<void*>(handle));
+    D3DSURFACE_DESC desc;
+    texture->GetLevelDesc(0,&desc);
+    const RECT rect{static_cast<LONG>(uv[0]*desc.Width),static_cast<LONG>(uv[1]*desc.Height),
+                    static_cast<LONG>(uv[6]*desc.Width),static_cast<LONG>(uv[7]*desc.Height)};
+    D3DLOCKED_RECT locked;
+    texture->LockRect(0,&locked,&rect,0);
+    for(int y=0;y<rect.bottom-rect.top;++y) {
+        const auto* row=pixels+y*stride;
+        auto* target=static_cast<uint8_t*>(locked.pBits)+y*locked.Pitch;
+        if(desc.Format==D3DFMT_A4R4G4B4) {
+            std::memcpy(target,row,(rect.right-rect.left)*2);
+        } else {
+            auto* destination=reinterpret_cast<uint32_t*>(target);
+            for(int x=0;x<rect.right-rect.left;++x) {
+                const uint16_t p=row[x];
+                destination[x]=(((p>>12)&15)<<24|((p>>8)&15)<<16|((p>>4)&15)<<8|(p&15))*17u;
+            }
+        }
+    }
+    texture->UnlockRect(0);
+}
+
 void gfx_set_fog(bool enabled) {
     const uint32_t value = enabled;
     if (g_fog_enabled == value) return;

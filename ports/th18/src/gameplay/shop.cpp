@@ -1,6 +1,5 @@
 #include "gameplay/shop.h"
 
-#include <d3d9.h>
 #include <algorithm>
 #include <intrin.h>
 #include "dev/compare.h"
@@ -45,7 +44,7 @@ struct Shop {
     AnmVm* preview[56];
     AnmVm* new_mark[56];
     AnmVm* words[7];
-    IDirect3DTexture9* word_texture[7];
+    void* word_texture[7];
     AnmVm* category;
 };
 
@@ -168,7 +167,7 @@ void clear_visuals(Shop* shop)
     for (int i = 0; i < 7; ++i) {
         anm_vm_free(shop->words[i]);
         shop->words[i] = nullptr;
-        if (shop->word_texture[i]) shop->word_texture[i]->Release();
+        if (shop->word_texture[i]) gfx_release_texture(shop->word_texture[i]);
         shop->word_texture[i] = nullptr;
     }
     anm_vm_free(shop->category);
@@ -195,8 +194,7 @@ void describe(Shop* shop)
         if (shop->words[line] == nullptr) {
             create_vm(shop->words[line], shop->text, 3 + line, 448.0f,
                 line == 0 ? 482.0f : 670.0f + (line - 1) * 38.0f, 4);
-            gfx_device()->CreateTexture(1024, height, 1, 0, D3DFMT_A4R4G4B4,
-                D3DPOOL_MANAGED, &shop->word_texture[line], nullptr);
+            shop->word_texture[line]=gfx_create_text_texture(1024,height);
             AnmVm* vm = shop->words[line];
             vm->texture = shop->word_texture[line];
             vm->sprite_w = 1024.0f;

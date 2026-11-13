@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <vector>
 #include <windows.h>
-#include <d3d9.h>
 
 #include "presentation/anm.h"
 #include "presentation/text.h"
@@ -613,29 +612,8 @@ void draw_sjis_texture(AnmVm* vm, uint32_t color, uint32_t outline_color,
         if (count > 1) { r /= count; g /= count; b /= count; }
         pixels[i] = static_cast<uint16_t>((r >> 1) << 8 | (g >> 1) << 4 | (b >> 1));
     }
-    auto* texture = static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture));
-    D3DSURFACE_DESC desc;
-    texture->GetLevelDesc(0, &desc);
-    const RECT rect{static_cast<LONG>(vm->uv[0][0] * desc.Width), static_cast<LONG>(vm->uv[0][1] * desc.Height),
-                    static_cast<LONG>(vm->uv[3][0] * desc.Width), static_cast<LONG>(vm->uv[3][1] * desc.Height)};
     const int copy_y = g_meiryo && font != 2 && font != 6 ? 6 : 0;
-    D3DLOCKED_RECT locked;
-    texture->LockRect(0, &locked, &rect, 0);
-    for (int y = 0; y < rect.bottom - rect.top; ++y) {
-        const uint16_t* row = pixels + (y + copy_y) * width;
-        auto* target = static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch;
-        if (desc.Format == D3DFMT_A4R4G4B4) {
-            std::memcpy(target, row, (rect.right - rect.left) * 2);
-        } else {
-            auto* dst = reinterpret_cast<uint32_t*>(target);
-            for (int xx = 0; xx < rect.right - rect.left; ++xx) {
-                const uint16_t p = row[xx];
-                dst[xx] = (((p >> 12) & 15) << 24 | ((p >> 8) & 15) << 16 |
-                           ((p >> 4) & 15) << 8 | (p & 15)) * 17u;
-            }
-        }
-    }
-    texture->UnlockRect(0);
+    gfx_write_text_texture(vm->texture,&vm->uv[0][0],pixels+copy_y*width,width);
     SelectObject(dc, old_font);
     SelectObject(dc, old_bitmap);
     DeleteObject(dib);

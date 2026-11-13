@@ -1,7 +1,6 @@
 #include "cards/card_menu.h"
 
 #include <algorithm>
-#include <d3d9.h>
 
 #include "cards/card_profile.h"
 #include "core/input.h"
@@ -27,7 +26,7 @@ struct PauseCards {
     AnmVm* tiles[56]{};
     CardId owned[256]{};
     AnmVm* words[7]{};
-    IDirect3DTexture9* word_texture[7]{};
+    void* word_texture[7]{};
     AnmVm* category = nullptr;
 };
 
@@ -84,7 +83,7 @@ void clear_words(PauseCards* page) {
     for (int i = 0; i < 7; ++i) {
         free_vm(page->words[i]);
         if (page->word_texture[i] != nullptr) {
-            page->word_texture[i]->Release();
+            gfx_release_texture(page->word_texture[i]);
             page->word_texture[i] = nullptr;
         }
     }
@@ -95,8 +94,7 @@ void create_words(PauseCards* page, bool description) {
     for (int i = 0; i < (description ? 7 : 1); ++i) {
         const int height = i == 0 ? 80 : 40;
         create_vm(page->words[i], page->text, 3 + i, 0, 0, 4);
-        gfx_device()->CreateTexture(1024, height, 1, 0, D3DFMT_A4R4G4B4,
-                                    D3DPOOL_MANAGED, &page->word_texture[i], nullptr);
+        page->word_texture[i]=gfx_create_text_texture(1024,height);
         AnmVm* vm = page->words[i];
         vm->texture = page->word_texture[i];
         vm->sprite_w = 1024;
