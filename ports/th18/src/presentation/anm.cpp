@@ -12,6 +12,7 @@
 #include "dev/compare.h"
 #include "../platform/gfx.h"
 #include "../core/rng.h"
+#include "../core/x87.h"
 #include "../core/app.h"
 #include "../core/thread.h"
 #include "../projectiles/laser.h"
@@ -216,7 +217,7 @@ float anm_random01()
     compare_visual_rng_float(uint32_t(uintptr_t(_ReturnAddress())));
     // 4027d0/402810 execute WAIT/FNINIT before floating RNG reads.
     // Integer random expressions keep the inherited x87 environment.
-    __asm finit
+    x87_reset();
     return static_cast<float>(anm_random_u32()) * 2.3283064e-10f;
 }
 
