@@ -53,38 +53,38 @@ float angle(float value) {
     while(value<-pi)value+=2*pi;
     return value;
 }
-void texture_state(IDirect3DDevice9* device) {
-    device->SetRenderState(D3DRS_LIGHTING,FALSE);
-    device->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
-    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
-    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
-    device->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+void texture_state() {
+    gfx_set_render_state(D3DRS_LIGHTING,FALSE);
+    gfx_set_render_state(D3DRS_CULLMODE,D3DCULL_NONE);
+    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_MODULATE);
+    gfx_set_texture_stage(D3DTSS_COLORARG1,D3DTA_TEXTURE);
+    gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
 }
 
 ThreadStatus draw_auras(void*) {
     if(auras.empty())return THREAD_CONTINUE;
-    auto* device=gfx_device();gfx_select_camera(3);
-    device->SetRenderState(D3DRS_LIGHTING,FALSE);
-    device->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
-    device->SetRenderState(D3DRS_ZENABLE,FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
-    device->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
-    device->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_ZERO);
-    device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_ONE);
-    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
-    device->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
-    device->SetRenderState(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
-    device->SetRenderState(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
-    device->SetTexture(0,nullptr);
-    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    gfx_select_camera(3);
+    gfx_set_render_state(D3DRS_LIGHTING,FALSE);
+    gfx_set_render_state(D3DRS_CULLMODE,D3DCULL_NONE);
+    gfx_set_render_state(D3DRS_ZENABLE,FALSE);
+    gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
+    gfx_set_render_state(D3DRS_ALPHATESTENABLE,FALSE);
+    gfx_set_render_state(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+    gfx_set_render_state(D3DRS_SRCBLEND,D3DBLEND_ZERO);
+    gfx_set_render_state(D3DRS_DESTBLEND,D3DBLEND_ONE);
+    gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
+    gfx_set_render_state(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
+    gfx_set_render_state(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
+    gfx_set_render_state(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
+    gfx_set_texture(nullptr);
+    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+    gfx_set_vertex_format(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
     // 455610 (B0x0e): preserve scene RGB and replace its alpha with 255
     // before sampling @R. Background sprites leave their own alpha in it;
     // using that alpha again would suppress the distortion's circle mask.
@@ -94,36 +94,36 @@ ThreadStatus draw_auras(void*) {
     };
     const float raster_scale = gfx_render_scale();
     for (auto& vertex : opaque_alpha) { vertex.x *= raster_scale; vertex.y *= raster_scale; }
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,opaque_alpha,sizeof(AuraVertex));
+    gfx_draw_vertices(D3DPT_TRIANGLESTRIP,2,opaque_alpha,sizeof(AuraVertex));
     // 455530 renders layer35 at B0x0f, after the background has been drawn.
     // 455d80 uses text66's @R texture. The pause-copy rectangle excludes
     // its right/bottom texels, but 42f890 can sample those edge texels.
-    IDirect3DTexture9* aura_texture=gfx_sample_scene();
+    const void* aura_texture=gfx_sample_scene();
     gfx_set_depth_write(false); // 455571, before the layer35 copy draw.
     gfx_select_camera(3);
-    texture_state(device);device->SetTexture(0,aura_texture);
+    texture_state();gfx_set_texture(aura_texture);
     AnmVm draw_state{};
     draw_state.flags3=0x2000u; // Aura: blend 0, point filtering, wrap U/V.
     anm_apply_blend(&draw_state);
-    device->SetRenderState(D3DRS_ZENABLE,FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    gfx_set_render_state(D3DRS_ZENABLE,FALSE);
+    gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
     // 42b1f0 overrides text66's copy blend (3) with normal alpha blend (0).
     // The zero-alpha vertices outside the circle must preserve the background.
-    device->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
-    device->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
-    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
-    device->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
-    device->SetRenderState(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
-    device->SetRenderState(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
-    device->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    gfx_set_render_state(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+    gfx_set_render_state(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+    gfx_set_render_state(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+    gfx_set_render_state(D3DRS_ALPHATESTENABLE,TRUE);
+    gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
+    gfx_set_render_state(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
+    gfx_set_render_state(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
+    gfx_set_render_state(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
+    gfx_set_vertex_format(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
     // 42b540 copies adjacent columns into sixteen 34-vertex strips.
     for(const auto& aura:auras)for(int x=0;x<16;++x) {
         AuraVertex strip[34];
         for(int y=0;y<17;++y){strip[y*2]=aura.vertices[x*17+y];strip[y*2+1]=aura.vertices[(x+1)*17+y];}
         for (auto& vertex : strip) { vertex.x *= raster_scale; vertex.y *= raster_scale; }
-        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,32,strip,sizeof(AuraVertex));
+        gfx_draw_vertices(D3DPT_TRIANGLESTRIP,32,strip,sizeof(AuraVertex));
     }
     return THREAD_CONTINUE;
 }
@@ -206,7 +206,7 @@ void extra_lightning_draw(AnmVm* vm) {
                      0,1,lightning.colors[n]};
     }
     anm_prepare_untextured();
-    gfx_device()->DrawPrimitiveUP(D3DPT_LINESTRIP,lightning.time-1,vertices,sizeof(AnmPrimitiveVertex));
+    gfx_draw_vertices(D3DPT_LINESTRIP,lightning.time-1,vertices,sizeof(AnmPrimitiveVertex));
     manager->primitive_current+=lightning.time;
     ++manager->draw_count;
 }
@@ -266,11 +266,10 @@ bool extra_maple_update(AnmVm* vm) {
     return (maple.colors[31]&0xff000000u)==0;
 }
 void extra_maple_draw(AnmVm* vm) {
-    auto* device=gfx_device();
     gfx_set_fog(true);
     gfx_set_depth_write(false);
     anm_flush_batch(); // 407d00 is unconditional, before ZFUNC and 480a50's flags gate.
-    device->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
+    gfx_set_render_state(D3DRS_ZFUNC,D3DCMP_ALWAYS);
     auto& maple=*static_cast<Maple*>(vm->callback_object);RibbonVertex vertices[64];
     for(int n=0;n<32;++n) {
         const Point p=maple.points[n],d=maple.directions[n];

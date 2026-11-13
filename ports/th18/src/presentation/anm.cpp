@@ -36,7 +36,7 @@ bool anm_vm_update_self(AnmVm* vm);
 
 // ANM v8 运行时（原版 AnmManager / AnmVm）的 P1 实现。
 // 已确认的原版地址见 anm.h；未确认/未实现的部分只在函数体里按 opcode 注释说明。
-// 绘制走 platform/gfx.h 的 gfx_device()，本层不保存第二份设备指针。
+// 绘制状态与顶点统一提交到 platform/gfx.h。
 
 namespace {
 
@@ -133,20 +133,18 @@ void flush_sprite_batch() {
     auto& batch=g_sprite_batch;
     const size_t count=batch.vertices.size()-batch.first_vertex;
     if(count==0)return;
-    auto* dev=gfx_device();
     // 47e730 consumes only this batch; 47e6e0 resets the frame's write cursor.
-    dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
-    dev->SetTextureStageState(0,D3DTSS_COLORARG0,0);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAARG0,0);
-    dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-    dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST,UINT(count/3),batch.vertices.data()+batch.first_vertex,sizeof(ScreenVertex));
+    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_MODULATE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+    gfx_set_texture_stage(D3DTSS_COLORARG0,0);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG0,0);
+    gfx_set_vertex_format(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    gfx_draw_vertices(D3DPT_TRIANGLELIST,UINT(count/3),batch.vertices.data()+batch.first_vertex,sizeof(ScreenVertex));
     batch.first_vertex=batch.vertices.size();
 }
 
 void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
     auto& batch=g_sprite_batch;
-    auto* dev=gfx_device();
     const uint32_t blend=(vm->flags2>>5)&15,sampling=vm->flags3&0x200fu;
     // 47dce0/47d910: submit before changing the state of pending vertices.
     if(batch.texture!=vm->texture || batch.blend!=blend || batch.sampling!=sampling || batch.depth!=depth)
@@ -154,22 +152,22 @@ void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
     if(batch.first_vertex==batch.vertices.size()) {
         // 47e182 binds before 47d910 applies VM state. The device retains
         // this texture while its resource owner can release its own reference.
-        dev->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
-        dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
-        dev->SetRenderState(D3DRS_LIGHTING,FALSE);
-        dev->SetRenderState(D3DRS_ZENABLE,depth?TRUE:FALSE);
+        gfx_set_texture(vm->texture);
+        gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
+        gfx_set_render_state(D3DRS_LIGHTING,FALSE);
+        gfx_set_render_state(D3DRS_ZENABLE,depth?TRUE:FALSE);
         // 47e800 inherits Fog/ZWRITE; their App setters flush before a change.
-        dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
+        gfx_set_render_state(D3DRS_CULLMODE,D3DCULL_NONE);
         // Raw passes can replace the separate-alpha state between batches.
-        dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
-        dev->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
-        dev->SetRenderState(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
-        dev->SetRenderState(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
+        gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
+        gfx_set_render_state(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
+        gfx_set_render_state(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
+        gfx_set_render_state(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
         anm_apply_blend(vm);
-        dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
-        dev->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-        dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-        dev->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+        gfx_set_texture_stage(D3DTSS_COLORARG1,D3DTA_TEXTURE);
+        gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+        gfx_set_texture_stage(D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+        gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
     }
     batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;batch.depth=depth;
     // 47e810: a full frame arena rejects the append; flushing does not rewind it.
@@ -389,13 +387,13 @@ struct SpriteVertex {
 
 constexpr uint32_t kFvfSprite = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 
-void set_matrix(IDirect3DDevice9* dev, D3DTRANSFORMSTATETYPE state, const D3DMATRIX& m)
+void set_matrix(D3DTRANSFORMSTATETYPE state, const D3DMATRIX& m)
 {
-    dev->SetTransform(state, &m);
+    gfx_set_transform(state, &m);
 }
 
 // 正交投影：像素坐标 (0,0) 左上，(g_screen_w, g_screen_h) 右下。
-void setup_projection(IDirect3DDevice9* dev)
+void setup_projection()
 {
     D3DMATRIX proj;
     std::memset(&proj, 0, sizeof(proj));
@@ -405,12 +403,12 @@ void setup_projection(IDirect3DDevice9* dev)
     proj._41 = -1.0f;
     proj._42 = 1.0f;
     proj._44 = 1.0f;
-    set_matrix(dev, D3DTS_PROJECTION, proj);
+    set_matrix(D3DTS_PROJECTION, proj);
 
     D3DMATRIX view;
     std::memset(&view, 0, sizeof(view));
     view._11 = view._22 = view._33 = view._44 = 1.0f;
-    set_matrix(dev, D3DTS_VIEW, view);
+    set_matrix(D3DTS_VIEW, view);
 }
 
 
@@ -760,7 +758,7 @@ void anm_begin_batch() {
 void anm_flush_batch() {flush_sprite_batch();}
 void anm_end_batch() {
     flush_sprite_batch();
-    gfx_device()->SetTexture(0,nullptr); // 471bdb/472f31/47308a, before EndScene.
+    gfx_set_texture(nullptr); // 471bdb/472f31/47308a, before EndScene.
     g_sprite_batch.texture=nullptr;
     g_sprite_batch.active=false;
 }
@@ -806,7 +804,7 @@ void anm_apply_texture_transform(AnmVm* vm) {
         matrix._22=vm->uv_scale_v*vm->texture_matrix[5];
         matrix._31=vm->uv[0][0]+vm->uv_offset_u;
         matrix._32=vm->uv[0][1]+vm->uv_offset_v;
-        gfx_device()->SetTransform(D3DTS_TEXTURE0,&matrix);
+        gfx_set_transform(D3DTS_TEXTURE0,&matrix);
     }
 }
 
@@ -844,28 +842,27 @@ void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
     if((vm->flags3&0x300000u) && !vm->parent)world._41+=float(int(640*gfx_render_scale())/2);
     world._42=vm->extra_y+vm->pos_y+offset[1];
     world._43=vm->extra_z+vm->pos_z+offset[2];
-    auto* device=gfx_device();
-    device->SetTransform(D3DTS_WORLD,&world);
+    gfx_set_transform(D3DTS_WORLD,&world);
     anm_apply_blend(vm);
-    device->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture)));
+    gfx_set_texture(vm->texture);
     anm_apply_texture_transform(vm);
-    device->SetFVF(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
-    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
-    device->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+    gfx_set_vertex_format(D3DFVF_XYZ|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_MODULATE);
+    gfx_set_texture_stage(D3DTSS_COLORARG1,D3DTA_TEXTURE);
+    gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
     const auto& camera=gfx_anm_camera();
-    if(camera.background)device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,count-2,vertices,24);
+    if(camera.background)gfx_draw_vertices(D3DPT_TRIANGLESTRIP,count-2,vertices,24);
     else {
         // Screen passes use a virtual orthographic canvas in the port. XYZ keeps
         // the native perspective camera; map its viewport through the compositor.
         D3DVIEWPORT9 previous_viewport;
         D3DMATRIX previous_view,previous_projection;
-        device->GetViewport(&previous_viewport);
-        device->GetTransform(D3DTS_VIEW,&previous_view);
-        device->GetTransform(D3DTS_PROJECTION,&previous_projection);
+        gfx_get_viewport(&previous_viewport);
+        gfx_get_transform(D3DTS_VIEW,&previous_view);
+        gfx_get_transform(D3DTS_PROJECTION,&previous_projection);
         D3DMATRIX projection=camera.projection;
         projection._31+=2*camera.shake_x/camera.viewport.Width;
         projection._32-=2*camera.shake_y/camera.viewport.Height;
@@ -874,74 +871,73 @@ void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
             DWORD(camera.viewport.Y*camera.scene_scale+camera.scene_y),
             DWORD(camera.viewport.Width*camera.scene_scale),
             DWORD(camera.viewport.Height*camera.scene_scale),0,1};
-        device->SetViewport(&viewport);
-        device->SetTransform(D3DTS_VIEW,&camera.view);
-        device->SetTransform(D3DTS_PROJECTION,&projection);
-        device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,count-2,vertices,24);
-        device->SetViewport(&previous_viewport);
-        device->SetTransform(D3DTS_VIEW,&previous_view);
-        device->SetTransform(D3DTS_PROJECTION,&previous_projection);
+        gfx_set_viewport(&viewport);
+        gfx_set_transform(D3DTS_VIEW,&camera.view);
+        gfx_set_transform(D3DTS_PROJECTION,&projection);
+        gfx_draw_vertices(D3DPT_TRIANGLESTRIP,count-2,vertices,24);
+        gfx_set_viewport(&previous_viewport);
+        gfx_set_transform(D3DTS_VIEW,&previous_view);
+        gfx_set_transform(D3DTS_PROJECTION,&previous_projection);
     }
 }
 
 // 47d910: blend, filtering, then U/V addressing; each transition submits first.
 void anm_apply_blend(AnmVm* vm)
 {
-    IDirect3DDevice9* dev = gfx_device();
     const int mode = (vm->flags2 >> 5) & 15;
     if (g_last_blend != mode) {
         flush_sprite_batch(); // 47d932 precedes every blend-mode transition.
         g_last_blend = mode;
-        dev->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
+        gfx_set_render_state(D3DRS_ALPHATESTENABLE,TRUE);
         // sub_47d910先恢复独立alpha；406d00随后可覆盖它用于loading遮罩。
-        dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
-        dev->SetRenderState(D3DRS_SRCBLENDALPHA, D3DBLEND_ONE);
-        dev->SetRenderState(D3DRS_DESTBLENDALPHA, D3DBLEND_ZERO);
-        dev->SetRenderState(D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD);
+        gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
+        gfx_set_render_state(D3DRS_SRCBLENDALPHA, D3DBLEND_ONE);
+        gfx_set_render_state(D3DRS_DESTBLENDALPHA, D3DBLEND_ZERO);
+        gfx_set_render_state(D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD);
         switch ((vm->flags2 >> 5) & 15)
         {
         case 1:
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_ONE);
             break;
         case 2:
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-            dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_REVSUBTRACT);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            gfx_set_render_state(D3DRS_BLENDOP, D3DBLENDOP_REVSUBTRACT);
             break;
         case 0:
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
             break;
         case 3:
-            dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+            gfx_set_render_state(D3DRS_ALPHATESTENABLE, FALSE);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_ONE);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_ZERO);
             break;
         case 4:
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_INVDESTCOLOR);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCCOLOR);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_INVDESTCOLOR);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVSRCCOLOR);
             break;
         case 5:
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ZERO);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_DESTCOLOR);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_ZERO);
             break;
         case 6:
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_INVSRCCOLOR);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_INVSRCCOLOR);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
             break;
         case 7:
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_DESTALPHA);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVDESTALPHA);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_DESTALPHA);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVDESTALPHA);
             break;
         case 8:
         case 9:
-            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
-            dev->SetRenderState(D3DRS_BLENDOP, ((vm->flags2 >> 5) & 15) == 8 ? D3DBLENDOP_MIN : D3DBLENDOP_MAX);
+            gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            gfx_set_render_state(D3DRS_BLENDOP, ((vm->flags2 >> 5) & 15) == 8 ? D3DBLENDOP_MIN : D3DBLENDOP_MAX);
             break;
         }
-        if(mode<=7 && mode!=2)dev->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+        if(mode<=7 && mode!=2)gfx_set_render_state(D3DRS_BLENDOP,D3DBLENDOP_ADD);
     }
     // 47db8a/47dbf1/47dc4b: compare requested-state caches, not device values.
     const int filtering=(vm->flags3>>13)&1;
@@ -949,33 +945,32 @@ void anm_apply_blend(AnmVm* vm)
         flush_sprite_batch();
         g_last_filter=filtering;
         const DWORD filter=filtering?D3DTEXF_POINT:D3DTEXF_LINEAR;
-        dev->SetSamplerState(0,D3DSAMP_MINFILTER,filter);
-        dev->SetSamplerState(0,D3DSAMP_MAGFILTER,filter);
+        gfx_set_sampler_state(D3DSAMP_MINFILTER,filter);
+        gfx_set_sampler_state(D3DSAMP_MAGFILTER,filter);
     }
     const D3DTEXTUREADDRESS address[]={D3DTADDRESS_WRAP,D3DTADDRESS_CLAMP,D3DTADDRESS_MIRROR};
     const uint32_t u=(vm->flags3>>2)&3,v=vm->flags3&3;
     if(g_last_address_u!=u) {
         flush_sprite_batch();
         g_last_address_u=static_cast<uint8_t>(u);
-        if(u<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSU,address[u]);
+        if(u<3)gfx_set_sampler_state(D3DSAMP_ADDRESSU,address[u]);
     }
     if(g_last_address_v!=v) {
         flush_sprite_batch();
         g_last_address_v=static_cast<uint8_t>(v);
-        if(v<3)dev->SetSamplerState(0,D3DSAMP_ADDRESSV,address[v]);
+        if(v<3)gfx_set_sampler_state(D3DSAMP_ADDRESSV,address[v]);
     }
     ++anm_manager()->draw_state_count; // 47dc9f, including unchanged/unknown modes.
 }
 
 void anm_prepare_untextured() {
-    auto* dev=gfx_device();
-    dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
-    dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_DIFFUSE);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
-    dev->SetTextureStageState(0,D3DTSS_COLORARG0,0);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAARG0,0);
-    dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_SELECTARG1);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
+    gfx_set_texture_stage(D3DTSS_COLORARG1,D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG1,D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_COLORARG0,0);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG0,0);
+    gfx_set_vertex_format(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
 }
 
 namespace {
@@ -1348,7 +1343,7 @@ AnmPrimitiveVertex primitive_vertex(float x,float y,uint32_t color) {
 void submit_untextured(D3DPRIMITIVETYPE type,int primitives,int vertices) {
     auto* manager=anm_manager();
     anm_prepare_untextured();
-    gfx_device()->DrawPrimitiveUP(type,primitives,manager->primitive_current,sizeof(AnmPrimitiveVertex));
+    gfx_draw_vertices(type,primitives,manager->primitive_current,sizeof(AnmPrimitiveVertex));
     manager->primitive_current+=vertices;
     ++manager->draw_count;
 }
@@ -1426,7 +1421,7 @@ void draw_primitive_vm(AnmVm* vm,uint32_t type) {
         if(type==0x11) {
             disable_depth_write();
             flush_sprite_batch();
-            gfx_device()->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
+            gfx_set_render_state(D3DRS_ZFUNC,D3DCMP_ALWAYS);
         }
         submit_untextured(type==0x11?D3DPT_TRIANGLEFAN:type==0x12?D3DPT_LINESTRIP:D3DPT_TRIANGLESTRIP,
                           type==0x13?n*2:n,count);
@@ -1505,7 +1500,7 @@ void anm_draw_vm(AnmVm* vm)
     if((render_type==8 || render_type==0xf) && (vm->color>>24)==0 && (vm->color_alt>>24)==0)return;
     const bool batched=g_sprite_batch.active && render_type<=3;
     const bool background_3d = (render_type == 8 || render_type == 0xf) && gfx_anm_camera().background;
-    IDirect3DTexture9* texture = static_cast<IDirect3DTexture9*>(const_cast<void*>(vm->texture));
+    const void* texture = vm->texture;
     // 481210 type15 brackets 480160 with Fog, even if its primary alpha rejects.
     if(render_type==0xf)gfx_set_fog(true);
     if((render_type==8 || render_type==0xf) && (vm->color>>24)==0) {
@@ -1553,24 +1548,23 @@ void anm_draw_vm(AnmVm* vm)
     if (a > 0xff) a = 0xff;
     color = (a << 24) | (r << 16) | (g << 8) | b;
 
-    IDirect3DDevice9* dev = gfx_device();
     if(!batched) {
-        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-        dev->SetRenderState(D3DRS_LIGHTING, FALSE);
-        dev->SetRenderState(D3DRS_ZENABLE, background_3d ? TRUE : FALSE);
-        dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-        dev->SetRenderState(D3DRS_TEXTUREFACTOR, color);
+        gfx_set_render_state(D3DRS_ALPHABLENDENABLE, TRUE);
+        gfx_set_render_state(D3DRS_LIGHTING, FALSE);
+        gfx_set_render_state(D3DRS_ZENABLE, background_3d ? TRUE : FALSE);
+        gfx_set_render_state(D3DRS_CULLMODE, D3DCULL_NONE);
+        gfx_set_render_state(D3DRS_TEXTUREFACTOR, color);
 
         // sub_47d910：混合由 op303 的 flags2 bit5..8 决定；op313 是坐标缩放。
         anm_apply_blend(vm);
 
-        dev->SetTexture(0, texture);
-        dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-        dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-        dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-        dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-        dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-        dev->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+        gfx_set_texture(texture);
+        gfx_set_texture_stage(D3DTSS_COLOROP, D3DTOP_MODULATE);
+        gfx_set_texture_stage(D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        gfx_set_texture_stage(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+        gfx_set_texture_stage(D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+        gfx_set_texture_stage(D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+        gfx_set_texture_stage(D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
     }
 
     // 文字画笔会逐字改位置后立即绘制，因此变换取当前字段，不依赖上次 update 的矩阵。
@@ -1670,7 +1664,7 @@ void anm_draw_vm(AnmVm* vm)
         float* matrix=reinterpret_cast<float*>(&world);
         for(int i=0;i<12;++i)matrix[i]*=scale;
     }
-    if(!batched)set_matrix(dev, D3DTS_WORLD, world);
+    if(!batched)set_matrix(D3DTS_WORLD, world);
 
     const float width = geometry_type==8?256.0f:vm->sprite_w;
     const float height = geometry_type==8?256.0f:vm->sprite_h;
@@ -1705,7 +1699,7 @@ void anm_draw_vm(AnmVm* vm)
     }
 
     if(!batched) {
-        dev->SetFVF(kFvfSprite);
+        gfx_set_vertex_format(kFvfSprite);
     }
     const float raster_scale = gfx_render_scale();
     if (geometry_type == 9 || geometry_type == 0xd || geometry_type == 0xe)
@@ -1772,8 +1766,8 @@ void anm_draw_vm(AnmVm* vm)
             strip[(points - 1) * 2].v = v + vm->uv_offset_v;
             strip[(points - 1) * 2 + 1].v = v + vm->uv_offset_v;
         }
-        dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, points * 2 - 2, strip, sizeof(ScreenVertex));
+        gfx_set_vertex_format(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        gfx_draw_vertices(D3DPT_TRIANGLESTRIP, points * 2 - 2, strip, sizeof(ScreenVertex));
         manager->draw_count++;
         return;
     }
@@ -1782,9 +1776,9 @@ void anm_draw_vm(AnmVm* vm)
         // 世界XY仍使用本层已映射到最终Scene的原点，camera1的离屏裁剪在此等价折入viewport。
         D3DVIEWPORT9 previous_viewport;
         D3DMATRIX previous_view, previous_projection;
-        dev->GetViewport(&previous_viewport);
-        dev->GetTransform(D3DTS_VIEW, &previous_view);
-        dev->GetTransform(D3DTS_PROJECTION, &previous_projection);
+        gfx_get_viewport(&previous_viewport);
+        gfx_get_transform(D3DTS_VIEW, &previous_view);
+        gfx_get_transform(D3DTS_PROJECTION, &previous_projection);
         const int camera = gfx_current_camera();
         // 454b20 centers camera 3 on the offscreen playfield at X=320.
         // transform_scene_position already maps that origin to Scene X=224;
@@ -1812,14 +1806,14 @@ void anm_draw_vm(AnmVm* vm)
         const float raster_scale = gfx_render_scale();
         const D3DVIEWPORT9 raster_viewport{DWORD(viewport.X*raster_scale),DWORD(viewport.Y*raster_scale),
             DWORD(viewport.Width*raster_scale),DWORD(viewport.Height*raster_scale),0,1};
-        dev->SetViewport(&raster_viewport);
-        set_matrix(dev, D3DTS_VIEW, view);
-        set_matrix(dev, D3DTS_PROJECTION, projection);
-        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SpriteVertex));
-        dev->SetViewport(&previous_viewport);
-        set_matrix(dev, D3DTS_VIEW, previous_view);
-        set_matrix(dev, D3DTS_PROJECTION, previous_projection);
-    } else dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SpriteVertex));
+        gfx_set_viewport(&raster_viewport);
+        set_matrix(D3DTS_VIEW, view);
+        set_matrix(D3DTS_PROJECTION, projection);
+        gfx_draw_vertices(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SpriteVertex));
+        gfx_set_viewport(&previous_viewport);
+        set_matrix(D3DTS_VIEW, previous_view);
+        set_matrix(D3DTS_PROJECTION, previous_projection);
+    } else gfx_draw_vertices(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(SpriteVertex));
     manager->draw_count++;
     if(render_type==0xf)gfx_set_fog(false);
 }
@@ -1938,25 +1932,11 @@ void anm_copy_game_region(AnmVm* target)
     const AnmSpriteEntry& sprite = resource->sprites[target->sprite_id];
     const RECT destination{static_cast<LONG>(sprite.x0), static_cast<LONG>(sprite.y0),
         static_cast<LONG>(sprite.x1 - 1), static_cast<LONG>(sprite.y1 - 1)};
-    auto* texture = static_cast<IDirect3DTexture9*>(resource->segment_textures[sprite.segment_index]);
+    void* texture=resource->segment_textures[sprite.segment_index];
     if(texture==nullptr)return; // 4875ab.
-    IDirect3DSurface9* surface;
-    if(texture->GetSurfaceLevel(0,&surface)!=D3D_OK)return; // 4875d3.
     const RECT source{LONG(32*gfx_render_scale()),LONG(16*gfx_render_scale()),
                       LONG(416*gfx_render_scale())-1,LONG(464*gfx_render_scale())-1};
-    const HRESULT copied=gfx_copy_game_surface(surface, destination, source);
-    // 487580: copied pixels become opaque without changing the shared sprite geometry.
-    if(copied==D3D_OK) {
-        D3DLOCKED_RECT locked;
-        surface->LockRect(&locked, &destination, 0);
-        for (LONG y = 0; y < destination.bottom - destination.top; ++y) {
-            auto* row = static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch;
-            for (LONG x = 0; x < destination.right - destination.left; ++x)
-                row[x * 4 + 3] = 255;
-        }
-        surface->UnlockRect();
-    }
-    surface->Release();
+    gfx_copy_scene_texture(texture,destination,source,true);
 }
 
 void anm_queue_game_region(AnmVm* target) {
@@ -1982,20 +1962,15 @@ void anm_process_copy_requests() {
     for(auto& request:anm_manager()->copy_requests) {
         if(request.resource_index<0)continue;
         auto* resource=anm_manager()->resources[request.resource_index];
-        auto* texture=static_cast<IDirect3DTexture9*>(resource->segment_textures[request.segment_index]);
+        void* texture=resource->segment_textures[request.segment_index];
         // 4731fe/473237: empty texture or GetSurfaceLevel failure still clears this slot.
         if(texture) {
             anm_end_batch();
-            IDirect3DSurface9* surface;
-            if(texture->GetSurfaceLevel(0,&surface)==D3D_OK) {
-                const RECT source{request.source_x,request.source_y,
-                    request.source_x+request.source_width,request.source_y+request.source_height};
-                const RECT destination{request.destination_x,request.destination_y,
-                    request.destination_x+request.destination_width,request.destination_y+request.destination_height};
-                if(gfx_copy_game_surface(surface,destination,source)==D3D_OK)
-                    texture->AddDirtyRect(nullptr); // 4732ba..4732d8.
-                surface->Release();
-            }
+            const RECT source{request.source_x,request.source_y,
+                request.source_x+request.source_width,request.source_y+request.source_height};
+            const RECT destination{request.destination_x,request.destination_y,
+                request.destination_x+request.destination_width,request.destination_y+request.destination_height};
+            gfx_copy_scene_texture(texture,destination,source,false);
         }
         request.resource_index=-1;
     }

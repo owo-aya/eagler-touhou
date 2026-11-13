@@ -38,6 +38,30 @@ static float g_render_scale = 1.0f;
 static uint32_t g_fog_enabled;
 static uint32_t g_depth_write;
 
+void gfx_set_render_state(D3DRENDERSTATETYPE state,DWORD value) {g_dev->SetRenderState(state,value);}
+void gfx_get_render_state(D3DRENDERSTATETYPE state,DWORD* value) {g_dev->GetRenderState(state,value);}
+void gfx_set_texture_stage(D3DTEXTURESTAGESTATETYPE state,DWORD value) {g_dev->SetTextureStageState(0,state,value);}
+void gfx_set_sampler_state(D3DSAMPLERSTATETYPE state,DWORD value) {g_dev->SetSamplerState(0,state,value);}
+void gfx_get_sampler_state(D3DSAMPLERSTATETYPE state,DWORD* value) {g_dev->GetSamplerState(0,state,value);}
+void gfx_set_transform(D3DTRANSFORMSTATETYPE state,const D3DMATRIX* value) {g_dev->SetTransform(state,value);}
+void gfx_get_transform(D3DTRANSFORMSTATETYPE state,D3DMATRIX* value) {g_dev->GetTransform(state,value);}
+void gfx_set_viewport(const D3DVIEWPORT9* viewport) {g_dev->SetViewport(viewport);}
+void gfx_get_viewport(D3DVIEWPORT9* viewport) {g_dev->GetViewport(viewport);}
+void gfx_set_vertex_format(DWORD format) {g_dev->SetFVF(format);}
+void gfx_set_texture(const void* texture) {g_dev->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(texture)));}
+void gfx_draw_vertices(D3DPRIMITIVETYPE type,UINT count,const void* vertices,UINT stride) {g_dev->DrawPrimitiveUP(type,count,vertices,stride);}
+void gfx_clear_surface(DWORD flags,D3DCOLOR color,float depth) {g_dev->Clear(0,nullptr,flags,color,depth,0);}
+void* gfx_create_depth_surface(UINT width,UINT height) {
+    IDirect3DSurface9* depth=nullptr;
+    g_dev->CreateDepthStencilSurface(width,height,D3DFMT_D16,D3DMULTISAMPLE_NONE,0,TRUE,&depth,nullptr);
+    return depth;
+}
+void* gfx_get_depth_surface() {
+    IDirect3DSurface9* surface=nullptr;g_dev->GetDepthStencilSurface(&surface);return surface;
+}
+void gfx_set_depth_surface(void* surface) {g_dev->SetDepthStencilSurface(static_cast<IDirect3DSurface9*>(surface));}
+void gfx_release_depth_surface(void* surface) {static_cast<IDirect3DSurface9*>(surface)->Release();}
+
 void* gfx_create_text_texture(int width, int height) {
     IDirect3DTexture9* texture=nullptr;
     g_dev->CreateTexture(width,height,1,0,D3DFMT_A4R4G4B4,D3DPOOL_MANAGED,&texture,nullptr);
@@ -419,12 +443,27 @@ void gfx_present() {
     }
 }
 
-HRESULT gfx_copy_game_surface(IDirect3DSurface9* destination, const RECT& rectangle, const RECT& source) {
+void gfx_copy_scene_texture(void* handle, const RECT& rectangle, const RECT& source, bool opaque) {
     // 487580's immediate copy and 4731b0's queued copy supply distinct RECTs.
-    return g_load_surface(destination, nullptr, &rectangle, g_scene_surface, nullptr, &source, 2, 0);
+    auto* texture=static_cast<IDirect3DTexture9*>(handle);
+    IDirect3DSurface9* surface;
+    if(texture->GetSurfaceLevel(0,&surface)!=D3D_OK)return;
+    const HRESULT copied=g_load_surface(surface,nullptr,&rectangle,g_scene_surface,nullptr,&source,2,0);
+    if(copied==D3D_OK) {
+        if(opaque) {
+            D3DLOCKED_RECT locked;
+            surface->LockRect(&locked,&rectangle,0);
+            for(LONG y=0;y<rectangle.bottom-rectangle.top;++y) {
+                auto* row=static_cast<uint8_t*>(locked.pBits)+y*locked.Pitch;
+                for(LONG x=0;x<rectangle.right-rectangle.left;++x)row[x*4+3]=255;
+            }
+            surface->UnlockRect();
+        } else texture->AddDirtyRect(nullptr);
+    }
+    surface->Release();
 }
 
-IDirect3DTexture9* gfx_sample_scene() {
+const void* gfx_sample_scene() {
     anm_flush_batch(); // 455610: commit the source before changing its RT.
     // 455610/455530 keep @R on the GPU. Copy into a second render target
     // so the distortion never reads back into a MANAGED texture each frame.

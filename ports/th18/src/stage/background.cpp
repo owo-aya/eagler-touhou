@@ -45,7 +45,7 @@ struct Background {
     const uint8_t* script = nullptr;
     StdFace* instances = nullptr;
     AnmResource* anm = nullptr;
-    IDirect3DSurface9* depth = nullptr;
+    void* depth = nullptr;
     std::vector<BackgroundObject> objects;
     BackgroundOverlay overlays[8];
     int cursor = 0;
@@ -509,7 +509,6 @@ void draw_quad(Background&, BackgroundQuad& quad, const StdFace& instance) {
 
 void draw_overlay(BackgroundOverlay& overlay) {
     anm_flush_batch(); // 41e350 -> 4548e0 before the overlay camera.
-    IDirect3DDevice9* device = gfx_device();
     const D3DMATRIX view = identity();
     D3DMATRIX projection{};
     projection._11 = 2.0f / 768.0f; projection._22 = -2.0f / 896.0f;
@@ -518,8 +517,8 @@ void draw_overlay(BackgroundOverlay& overlay) {
     gfx_get_camera_shake(3, shake_x, shake_y);
     projection._41 += 2.0f * shake_x / 384.0f;
     projection._42 -= 2.0f * shake_y / 448.0f;
-    device->SetTransform(D3DTS_VIEW, &view);
-    device->SetTransform(D3DTS_PROJECTION, &projection);
+    gfx_set_transform(D3DTS_VIEW, &view);
+    gfx_set_transform(D3DTS_PROJECTION, &projection);
     gfx_set_fog(false);
     // 41d260 / 41e350 pass the script position unchanged. Only XYZ geometry
     // consumes this projection; 47bef0/481210 screen primitives bypass it.
@@ -531,8 +530,7 @@ void draw_overlay(BackgroundOverlay& overlay) {
 
 void create_depth(Background& bg) {
     const float scale = gfx_render_scale();
-    gfx_device()->CreateDepthStencilSurface(UINT(640*scale), UINT(480*scale), D3DFMT_D16, D3DMULTISAMPLE_NONE,
-                                           0, TRUE, &bg.depth, nullptr);
+    bg.depth=gfx_create_depth_surface(UINT(640*scale),UINT(480*scale));
 }
 
 } // namespace
@@ -652,7 +650,7 @@ static void destroy_background(Background*& background) {
     std::free(background->data);
     std::free(background->raw_data);
     // 显示设备正在重置时，深度面已经释放。
-    if (background->depth != nullptr) background->depth->Release();
+    if (background->depth != nullptr) gfx_release_depth_surface(background->depth);
     if ((stage_load_flags() & 1u) == 0) anm_release_resource(background->resource_index);
     // 41bb50 clears either global reference that still names this STD.
     if (g_background == destroyed) g_background = nullptr;
@@ -735,35 +733,34 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     g_render_background = &bg;
     setup_camera(bg);
     const bool visible = bg.visible && !(bg.incoming && static_cast<int>(bg.transition_time) >= 30);
-    IDirect3DDevice9* device = gfx_device();
     D3DVIEWPORT9 previous_viewport;
     D3DMATRIX previous_view, previous_projection, previous_world;
-    IDirect3DSurface9* previous_depth = nullptr;
+    void* previous_depth;
     DWORD previous_z, previous_zfunc;
-    device->GetViewport(&previous_viewport);
-    device->GetTransform(D3DTS_VIEW, &previous_view);
-    device->GetTransform(D3DTS_PROJECTION, &previous_projection);
-    device->GetTransform(D3DTS_WORLD, &previous_world);
-    device->GetDepthStencilSurface(&previous_depth);
-    device->GetRenderState(D3DRS_ZENABLE, &previous_z);
-    device->GetRenderState(D3DRS_ZFUNC, &previous_zfunc);
+    gfx_get_viewport(&previous_viewport);
+    gfx_get_transform(D3DTS_VIEW, &previous_view);
+    gfx_get_transform(D3DTS_PROJECTION, &previous_projection);
+    gfx_get_transform(D3DTS_WORLD, &previous_world);
+    previous_depth=gfx_get_depth_surface();
+    gfx_get_render_state(D3DRS_ZENABLE, &previous_z);
+    gfx_get_render_state(D3DRS_ZFUNC, &previous_zfunc);
     gfx_select_camera(3);
     if(first_layer == 0)gfx_set_depth_write(true); // 41c313.
     else {gfx_set_fog(false);gfx_set_depth_write(false);} // 41c787 / 41c7b7.
-    device->SetDepthStencilSurface(bg.depth);
+    gfx_set_depth_surface(bg.depth);
     const float scale = gfx_render_scale();
     const D3DVIEWPORT9 viewport{DWORD(32*scale),DWORD(16*scale),DWORD(384*scale),DWORD(448*scale),0,1};
-    device->SetViewport(&viewport);
+    gfx_set_viewport(&viewport);
     const D3DMATRIX world = identity();
     if(first_layer != 0) {
         // 41c7eb/41c81a: these queues belong to the upper STD caller itself.
-        device->SetTransform(D3DTS_VIEW,&bg.view);
-        device->SetTransform(D3DTS_PROJECTION,&bg.projection);
+        gfx_set_transform(D3DTS_VIEW,&bg.view);
+        gfx_set_transform(D3DTS_PROJECTION,&bg.projection);
         g_anm_background_camera=true;
-        device->SetRenderState(D3DRS_ZFUNC,D3DCMP_ALWAYS);
+        gfx_set_render_state(D3DRS_ZFUNC,D3DCMP_ALWAYS);
         anm_draw_layer(33);
         anm_flush_batch();
-        device->SetRenderState(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
+        gfx_set_render_state(D3DRS_ZFUNC,D3DCMP_LESSEQUAL);
         anm_draw_layer(34);
         anm_flush_batch();
         g_anm_background_camera=false;
@@ -772,16 +769,16 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     // 41c461 clears the STD viewport with Background+0x390: the current fog
     // color. Fully fogged geometry must meet the same color outside its bounds.
     if (first_layer == 0)
-        device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, fog_color, 1.0f, 0);
+        gfx_clear_surface(D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,fog_color,1.0f);
     DWORD fog_start, fog_end;
     std::memcpy(&fog_start, bg.fog, 4);
     std::memcpy(&fog_end, bg.fog + 1, 4);
-    device->SetRenderState(D3DRS_FOGCOLOR, fog_color);
-    device->SetRenderState(D3DRS_FOGVERTEXMODE, D3DFOG_LINEAR);
-    device->SetRenderState(D3DRS_FOGTABLEMODE, D3DFOG_NONE);
-    device->SetRenderState(D3DRS_FOGSTART, fog_start);
-    device->SetRenderState(D3DRS_FOGEND, fog_end);
-    device->SetRenderState(D3DRS_RANGEFOGENABLE, FALSE);
+    gfx_set_render_state(D3DRS_FOGCOLOR, fog_color);
+    gfx_set_render_state(D3DRS_FOGVERTEXMODE, D3DFOG_LINEAR);
+    gfx_set_render_state(D3DRS_FOGTABLEMODE, D3DFOG_NONE);
+    gfx_set_render_state(D3DRS_FOGSTART, fog_start);
+    gfx_set_render_state(D3DRS_FOGEND, fog_end);
+    gfx_set_render_state(D3DRS_RANGEFOGENABLE, FALSE);
     if(first_layer==0)bg.visible_instances=bg.rejected_instances=bg.drawn_quads=0;
     if(visible)gfx_set_fog(true); // 41c60a / 41c913, before the layer calls.
     for (int layer = first_layer; visible && layer < last_layer; ++layer) {
@@ -789,21 +786,21 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
             if (overlay.vm != nullptr && overlay.layer == layer) draw_overlay(overlay);
         anm_flush_batch(); // 41cf13: each STD layer enters its 3D state after overlays.
         gfx_set_fog(true); // 41cf18, even when this layer has no objects.
-        device->SetTransform(D3DTS_WORLD, &world);
-        device->SetTransform(D3DTS_VIEW, &bg.view);
-        device->SetTransform(D3DTS_PROJECTION, &bg.projection);
-        device->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
-        device->SetRenderState(D3DRS_ZENABLE, TRUE);
-        device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-        device->SetRenderState(D3DRS_LIGHTING, FALSE);
-        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
-        device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-        device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
-        device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
-        device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-        device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
-        device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
-        device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+        gfx_set_transform(D3DTS_WORLD, &world);
+        gfx_set_transform(D3DTS_VIEW, &bg.view);
+        gfx_set_transform(D3DTS_PROJECTION, &bg.projection);
+        gfx_set_vertex_format(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+        gfx_set_render_state(D3DRS_ZENABLE, TRUE);
+        gfx_set_render_state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        gfx_set_render_state(D3DRS_LIGHTING, FALSE);
+        gfx_set_render_state(D3DRS_CULLMODE, D3DCULL_NONE);
+        gfx_set_render_state(D3DRS_ALPHABLENDENABLE, TRUE);
+        gfx_set_texture_stage(D3DTSS_COLOROP, D3DTOP_MODULATE);
+        gfx_set_texture_stage(D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        gfx_set_texture_stage(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+        gfx_set_texture_stage(D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+        gfx_set_texture_stage(D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+        gfx_set_texture_stage(D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
         for (StdFace* instance = bg.instances; instance->object_id != 0xffff; ++instance) {
             BackgroundObject& object = bg.objects[instance->object_id];
             if (object.layer != layer)continue;
@@ -825,25 +822,25 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     anm_flush_batch();
     gfx_set_depth_write(false); // 41c6a1 / 41c9ca.
     if(first_layer != 0)gfx_set_fog(false); // 41ca15; the first pass retains Fog.
-    device->SetRenderState(D3DRS_ZENABLE, previous_z);
-    device->SetRenderState(D3DRS_ZFUNC, previous_zfunc);
-    device->SetDepthStencilSurface(previous_depth);
-    if (previous_depth != nullptr) previous_depth->Release();
-    device->SetViewport(&previous_viewport);
-    device->SetTransform(D3DTS_VIEW, &previous_view);
-    device->SetTransform(D3DTS_PROJECTION, &previous_projection);
-    device->SetTransform(D3DTS_WORLD, &previous_world);
+    gfx_set_render_state(D3DRS_ZENABLE, previous_z);
+    gfx_set_render_state(D3DRS_ZFUNC, previous_zfunc);
+    gfx_set_depth_surface(previous_depth);
+    if (previous_depth != nullptr) gfx_release_depth_surface(previous_depth);
+    gfx_set_viewport(&previous_viewport);
+    gfx_set_transform(D3DTS_VIEW, &previous_view);
+    gfx_set_transform(D3DTS_PROJECTION, &previous_projection);
+    gfx_set_transform(D3DTS_WORLD, &previous_world);
 }
 
 void stage_background_set_visible(bool visible) { g_background->visible = visible; }
 
 void stage_background_release_depth() {
     if (g_background != nullptr && g_background->depth != nullptr) {
-        g_background->depth->Release();
+        gfx_release_depth_surface(g_background->depth);
         g_background->depth = nullptr;
     }
     if (g_previous != nullptr && g_previous != g_background && g_previous->depth != nullptr) {
-        g_previous->depth->Release();
+        gfx_release_depth_surface(g_previous->depth);
         g_previous->depth = nullptr;
     }
 }
@@ -881,24 +878,23 @@ ThreadStatus draw_fade(void*) {
     const float height = 480*gfx_render_scale()*camera.scene_scale;
     const Vertex vertices[] = {{x,y,0,1,color},{x+width,y,0,1,color},
                                {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
-    IDirect3DDevice9* device = gfx_device();
     anm_flush_batch();
-    device->SetTexture(0, nullptr);
-    device->SetRenderState(D3DRS_ZENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA); // 475689; inherit other factors/test.
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    gfx_set_texture(nullptr);
+    gfx_set_render_state(D3DRS_ZENABLE, FALSE);
+    gfx_set_render_state(D3DRS_ALPHABLENDENABLE, TRUE);
+    gfx_set_texture_stage(D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    gfx_set_render_state(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA); // 475689; inherit other factors/test.
+    gfx_set_vertex_format(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    gfx_draw_vertices(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
     anm_manager()->cached_sprite=nullptr; // 4756cb: the rectangle invalidates Texture0's pointer.
     anm_reset_blend_cache(); // 4756df, after the fade rectangle's direct state override.
-    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
-    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_MODULATE);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+    gfx_set_texture_stage(D3DTSS_COLORARG1,D3DTA_TEXTURE);
     return THREAD_CONTINUE;
 }
 }
@@ -946,39 +942,38 @@ void stage_background_render_anm(int layer) {
     // B0x05/layer0 and B0x09/layer2 use the STD camera left by the background.
     // 4876b0 switches to the screen camera at B0x0a.
     Background& bg = *g_render_background;
-    IDirect3DDevice9* device = gfx_device();
     D3DVIEWPORT9 viewport;
     D3DMATRIX view, projection, world;
-    IDirect3DSurface9* depth = nullptr;
+    void* depth;
     DWORD z, zfunc;
-    device->GetViewport(&viewport);
-    device->GetTransform(D3DTS_VIEW, &view);
-    device->GetTransform(D3DTS_PROJECTION, &projection);
-    device->GetTransform(D3DTS_WORLD, &world);
-    device->GetDepthStencilSurface(&depth);
-    device->GetRenderState(D3DRS_ZENABLE, &z);
-    device->GetRenderState(D3DRS_ZFUNC, &zfunc);
+    gfx_get_viewport(&viewport);
+    gfx_get_transform(D3DTS_VIEW, &view);
+    gfx_get_transform(D3DTS_PROJECTION, &projection);
+    gfx_get_transform(D3DTS_WORLD, &world);
+    depth=gfx_get_depth_surface();
+    gfx_get_render_state(D3DRS_ZENABLE, &z);
+    gfx_get_render_state(D3DRS_ZFUNC, &zfunc);
     const float scale = gfx_render_scale();
     const D3DVIEWPORT9 background_viewport{DWORD(32*scale),DWORD(16*scale),DWORD(384*scale),DWORD(448*scale),0,1};
     setup_camera(bg);
-    device->SetDepthStencilSurface(bg.depth);
-    device->SetViewport(&background_viewport);
-    device->SetTransform(D3DTS_VIEW, &bg.view);
-    device->SetTransform(D3DTS_PROJECTION, &bg.projection);
-    device->SetRenderState(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+    gfx_set_depth_surface(bg.depth);
+    gfx_set_viewport(&background_viewport);
+    gfx_set_transform(D3DTS_VIEW, &bg.view);
+    gfx_set_transform(D3DTS_PROJECTION, &bg.projection);
+    gfx_set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
     // 487670/487690 inherit Fog and ZWRITE from the preceding STD pass.
     g_anm_background_camera=true;
     anm_draw_layer(layer);
     anm_flush_batch(); // Keep the inherited viewport/depth/fog until submission.
     g_anm_background_camera=false;
-    device->SetRenderState(D3DRS_ZENABLE, z);
-    device->SetRenderState(D3DRS_ZFUNC, zfunc);
-    device->SetDepthStencilSurface(depth);
-    if (depth != nullptr) depth->Release();
-    device->SetViewport(&viewport);
-    device->SetTransform(D3DTS_VIEW, &view);
-    device->SetTransform(D3DTS_PROJECTION, &projection);
-    device->SetTransform(D3DTS_WORLD, &world);
+    gfx_set_render_state(D3DRS_ZENABLE, z);
+    gfx_set_render_state(D3DRS_ZFUNC, zfunc);
+    gfx_set_depth_surface(depth);
+    if (depth != nullptr) gfx_release_depth_surface(depth);
+    gfx_set_viewport(&viewport);
+    gfx_set_transform(D3DTS_VIEW, &view);
+    gfx_set_transform(D3DTS_PROJECTION, &projection);
+    gfx_set_transform(D3DTS_WORLD, &world);
 }
 
 bool stage_background_has_render_camera() { return g_render_background != nullptr; }

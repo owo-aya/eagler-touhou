@@ -18,15 +18,33 @@ bool gfx_raster_wait();
 bool gfx_present_interval_one();
 void gfx_wait_vblank();
 IDirect3DDevice9* gfx_device();
+// The fixed-function states used by TH18 are submitted only through this layer.
+void gfx_set_render_state(D3DRENDERSTATETYPE state, DWORD value);
+void gfx_get_render_state(D3DRENDERSTATETYPE state, DWORD* value);
+void gfx_set_texture_stage(D3DTEXTURESTAGESTATETYPE state, DWORD value);
+void gfx_set_sampler_state(D3DSAMPLERSTATETYPE state, DWORD value);
+void gfx_get_sampler_state(D3DSAMPLERSTATETYPE state, DWORD* value);
+void gfx_set_transform(D3DTRANSFORMSTATETYPE state, const D3DMATRIX* value);
+void gfx_get_transform(D3DTRANSFORMSTATETYPE state, D3DMATRIX* value);
+void gfx_set_viewport(const D3DVIEWPORT9* viewport);
+void gfx_get_viewport(D3DVIEWPORT9* viewport);
+void gfx_set_vertex_format(DWORD format);
+void gfx_set_texture(const void* texture);
+void gfx_draw_vertices(D3DPRIMITIVETYPE type, UINT count, const void* vertices, UINT stride);
+void gfx_clear_surface(DWORD flags, D3DCOLOR color, float depth);
+void* gfx_create_depth_surface(UINT width, UINT height);
+void* gfx_get_depth_surface();
+void gfx_set_depth_surface(void* surface);
+void gfx_release_depth_surface(void* surface);
 // App +b28/+b2c: compare software fields, submit, then write field and device.
 void gfx_set_fog(bool enabled);
 void gfx_set_depth_write(bool enabled);
 // Native scene pixels per 640-space unit (1, 1.5 or 2); independent of window upscaling.
 float gfx_render_scale();
 // 487580/458480：把上一完整场景的游戏区复制到暂停底图精灵的texture区域。
-HRESULT gfx_copy_game_surface(IDirect3DSurface9* destination, const RECT& rectangle, const RECT& source);
+void gfx_copy_scene_texture(void* texture, const RECT& rectangle, const RECT& source, bool opaque);
 // Boss distortion samples the current full scene (@R), including edge texels.
-IDirect3DTexture9* gfx_sample_scene(); // GPU texture, owned/reset by gfx; caller restores draw state
+const void* gfx_sample_scene(); // GPU texture, owned/reset by gfx; caller restores draw state
 HRESULT gfx_read_scene(uint32_t* pixels, uint32_t& width, uint32_t& height);
 // Dynamic card/shop text uses 4-bit ARGB; upload into the VM's atlas rectangle.
 void* gfx_create_text_texture(int width, int height);
