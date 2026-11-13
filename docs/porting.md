@@ -1,0 +1,52 @@
+# TH18 移植开发
+
+## 工作区与范围
+
+- 分支：`codex/portable`；起点：本地 `main` 的 `b345935`。
+- 本地 worktree：`C:\Users\87804\Documents\playground\th18\worktrees\porting\th18-portable`。
+- 目标：沿用 TH18 已还原的游戏机制，先实现 SDL3／GLES 桌面目标，再编译为 wasm32；Eagler Touhou 启动器接入随后进行。
+- 当前只建立工作区与文档。源码仍为 Windows／x86／D3D9／DirectSound 实现，原生还原尚有未完成项；建立移植分支不改变这些状态。
+
+[项目规则](../AGENTS.md)继续适用。源码核对与构建由主代理完成，游戏运行与验收由用户负责。
+
+## 内容放在哪里
+
+| 内容 | 位置与维护方式 |
+| --- | --- |
+| 游戏逻辑与平台实现 | 在本 worktree 的 `ports/th18/src/` 修改；共用游戏逻辑保留一份，按实际调用拆出需要迁移的平台代码 |
+| 构建与启动入口 | `ports/th18/CMakeLists.txt`、`ports/th18/portable/`；现有 `portable/build.cmd` 仍构建 Windows 原生版，目录名不表示 SDL 移植已完成 |
+| 移植文档 | 本文作为入口，记录实现决定、源码入口和当前待办；具体格式笔记在需要时再增加 |
+| 构建产物与用户文件 | 本 worktree 自己的 `ports/th18/build/`，沿用 Git 忽略规则 |
+| 工具、原版素材与字体 | worktree 不复制其他目录的未跟踪或忽略文件；使用时明确指定已有路径，按需设置本地依赖位置 |
+
+本文和新增源码提交在移植分支上。worktree 共享 Git 提交与分支，但拥有独立的检出文件、暂存区和构建目录；编辑不会自动同步到 `main`。文档随分支合并进入主线，因此文档仅记录对项目实现有用的内容。
+
+## 实现顺序
+
+1. **编译与数值边界。** 从现有 CMake 目标增加实际需要的可移植构建。处理 MSVC 调用约定、x87 运算和平台类型；先以 x86 桌面及 wasm32 为目标。当前代码有 32 位指针槽和按偏移访问的对象，原生 64 位需另行迁移这些布局。
+2. **窗口、资源与输入。** 将 `platform/win32_app.cpp`、`platform/input.cpp` 和 `resources/dat.cpp` 中的系统调用接到可移植实现。保留 `core/input.cpp` 的按键语义、游戏任务调度顺序和资源解析逻辑。
+3. **绘制与文字。** 迁移 `platform/gfx.*` 及 ANM、背景、商店等直接调用 D3D9 的位置；实现本作实际使用的混合、深度、雾、采样与离屏效果。替换 GDI 字形生成，保留文字排版与定位。
+4. **音频、加载与存储。** 替换 DirectSound、Windows 工作线程及文件枚举；保留声音请求消费时点、循环点、暂停恢复、加载交接及原版存档／录像格式。
+5. **Wasm 运行入口。** 复用完成的平台代码，处理浏览器帧调度、音频和文件持久化。随后在上游集成分支接入共用启动器。
+
+迁移后的计算和调用顺序以原版为准；Windows 还原版作为实现对照。x87 的中间精度、三角函数和写回舍入需按对应原版函数处理，不能仅把汇编替换成普通浮点表达式。
+
+## 与还原版同步
+
+- `main` 的后续机制修复通过 Git 合并进入本分支；已有未提交工作留在所属 worktree。
+- 每项改动完成源码核对与所需构建后单独提交，明确构建结果和用户实测状态。
+- 平台实现成熟后合回主线，目标是同一套游戏逻辑支持 Windows 原生与可移植构建。
+- 上游集成时 fork Eagler Touhou，将 `ports/th18/` 按其目录和来源历史要求接入。远程推送及发布按用户指示进行。
+
+## 参考实现
+
+| 问题 | 已查阅的参考源码 |
+| --- | --- |
+| 桌面与 Web 共用应用、SDL 回调 | [TH12 Application.cpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th12/portable/sdl/Application.cpp)、[CMakeLists.txt](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th12/CMakeLists.txt) |
+| GLES 状态、顶点提交与场景复制 | [TH10 Renderer.cpp](https://github.com/Ritosa2333/th10/blob/portable/portable/sdl/Renderer.cpp) |
+| x87 数值兼容与普通浮点路径 | [TH10 ExactFloat.hpp](https://github.com/Ritosa2333/th10/blob/portable/portable/numeric/ExactFloat.hpp)、[ScalarMath.hpp](https://github.com/Ritosa2333/th10/blob/portable/portable/numeric/ScalarMath.hpp)；适用性按 TH18 运算语义确定 |
+| CP932、FreeType 字形与排版 | [TH12 TextRaster.cpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th12/portable/sdl/TextRaster.cpp) |
+| SDL 音频流、混音与音乐循环点 | [TH12 Audio.cpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th12/portable/sdl/Audio.cpp) |
+| 文件操作与录像目录 | [TH17 FileStore.cpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th17/web/cpp/sdl/FileStore.cpp) |
+
+参考项目提供平台实现方法；本作机制和完成标准仍由原版及项目规则确定。
