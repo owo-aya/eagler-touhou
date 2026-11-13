@@ -1,7 +1,7 @@
 #include "core/thread.h"
 
 #include <cstdlib>
-#include <windows.h>
+#include <mutex>
 
 // 线程管理器（原版 DAT_004cf294，malloc 0x58）。两个升序链表：
 //   A 队列（+0x14/+0x18）：主循环每帧执行，游戏逻辑线程。
@@ -14,10 +14,10 @@ struct ThreadManager {
 };
 
 static ThreadManager g_tm;
-static CRITICAL_SECTION g_lock;
+static std::recursive_mutex g_lock;
 static uint8_t g_lock_depth;
-static void lock_tasks() { EnterCriticalSection(&g_lock); ++g_lock_depth; }
-static void unlock_tasks() { LeaveCriticalSection(&g_lock); --g_lock_depth; }
+static void lock_tasks() { g_lock.lock(); ++g_lock_depth; }
+static void unlock_tasks() { g_lock.unlock(); --g_lock_depth; }
 
 static void link_sorted(Thread** head, Thread* t) {
     Thread* prev = nullptr;
@@ -211,7 +211,6 @@ void thread_remove(Thread* t) {
 }
 
 void thread_manager_init() {
-    InitializeCriticalSection(&g_lock);
     g_lock_depth = 0;
     g_tm.logic_head = nullptr;
     g_tm.render_head = nullptr;
@@ -226,5 +225,4 @@ void thread_manager_set_special(int32_t on) {
 void thread_manager_shutdown() {
     while (g_tm.logic_head) thread_remove(g_tm.logic_head);
     while (g_tm.render_head) thread_remove(g_tm.render_head);
-    DeleteCriticalSection(&g_lock);
 }
