@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
 #include <d3d9.h>
 #include <windows.h>
 
@@ -32,6 +33,10 @@ void* gfx_create_text_texture(int width, int height);
 void gfx_release_texture(void* texture);
 void gfx_write_text_texture(const void* texture, const float* uv,
                             const uint16_t* pixels, int stride);
+struct AnmSegment;
+int32_t gfx_upload_anm_segment(const AnmSegment& segment, void*& texture);
+void gfx_load_texture_image(void* texture, const void* data, std::size_t size);
+void gfx_texture_size(const void* texture, uint32_t& width, uint32_t& height);
 HWND gfx_hwnd();
 // 当前1280虚拟画布的原相机pass；clipped对应camera2的+124裁剪viewport。
 void gfx_select_camera(int camera, bool clipped = false);

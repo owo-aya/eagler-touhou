@@ -24,6 +24,7 @@ set(TH18_SOURCES
     src/core/thread.cpp
     src/platform/win32_app.cpp
     src/platform/gfx.cpp
+    src/platform/texture.cpp
     src/resources/dat.cpp
     src/resources/anm_file.cpp
     src/projectiles/laser.cpp
