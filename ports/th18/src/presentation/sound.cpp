@@ -353,6 +353,7 @@ void bgm_thread() {
         if (g_bgm.playing) {
             // 48a730：一次通知填一块；write cursor 前一块属于声卡，不能覆盖。
             if (audio_refill_available(g_bgm.buffer,g_bgm.refill_offset,g_bgm.block_size,g_bgm.buffer_size)) {
+#ifndef TH18_SDL
                 uint32_t status;
                 status=audio_status(g_bgm.buffer);
                 if ((status & AudioBufferLost) != 0) {
@@ -371,7 +372,9 @@ void bgm_thread() {
                     audio_lock_buffer(g_bgm.buffer,0, g_bgm.buffer_size, &pcm, &bytes);
                     fill_pcm(pcm, bytes);
                     audio_unlock_buffer(g_bgm.buffer,pcm, bytes);
-                } else {
+                } else
+#endif
+                {
                     void* pcm;
                     uint32_t bytes;
                     audio_lock_buffer(g_bgm.buffer,g_bgm.refill_offset, g_bgm.block_size, &pcm, &bytes);
@@ -712,7 +715,7 @@ void sound_stop_se(int id) {
 }
 
 void sound_update() {
-    if(!g_audio_ready)return; // 476d4a: the actual consumer requires DirectSound.
+    if(!g_audio_ready)return; // 476d4a: the consumer requires an initialized audio device.
     process_bgm_requests();
     // sub_453460：先消费 kind 5，再在同一逻辑帧递减，SE 开关不影响 BGM。
     if (g_bgm.fading) {

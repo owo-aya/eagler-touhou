@@ -260,6 +260,16 @@ void publish(ComparePhase phase) {
         channel->capture=0;
         initialized=true;
     }
+    if(channel->audio_request) {
+#ifdef TH18_SDL
+        channel->audio=audio_output_state();
+        channel->audio_result=S_OK;
+#else
+        channel->audio_result=E_NOTIMPL;
+#endif
+        channel->audio_request=0;
+        initialized=true;
+    }
     // Initialization acknowledges another snapshot at the same boundary,
     // before render or the first working frame can consume the new seed.
     } while (initialized && !quitting);

@@ -63,6 +63,8 @@ python toolchains\re\analyze_basics.py
 
 已验证的真实调用（游戏目录 `[th18] 东方虹龙洞 (汉化版+日文版)`）：
 
+本机 `thdat.exe` 曾继承 Low 完整性标签，能列目录却无法向 Medium 构建目录提取文件，并且输出 `Permission denied` 后仍返回 0。2026-11-13 已将该 EXE 标签修正为 Medium；检查提取结果时同时看工具输出与实际文件。
+
 ```powershell
 # 列出 th18.dat 全部内容（ANM/ECL/STD/MSG/SHT/TXT）
 thdat.exe -l 18 th18.dat

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include "../../ports/th18/src/platform/audio.h"
 
 // Raw 32-bit values, including IEEE float bits; no process-local pointers.
 #define TH18_COMPARE_FIELDS(X) \
@@ -164,4 +165,6 @@ struct CompareChannel {
     uint32_t gamepad_mode, gamepad_buttons;
     int32_t gamepad_x, gamepad_y;
     uint32_t image[1280 * 960];
+    uint32_t audio_request,audio_result;
+    AudioOutputState audio;
 };

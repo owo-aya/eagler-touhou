@@ -14,7 +14,7 @@
 // frame handshake; no desktop keyboard injection or state/trajectory files.
 int wmain(int argc,wchar_t** argv) {
     if(argc<4) {
-        std::puts("control18 EXE GAME_DIR USER_DIR\nCommands: p, n FRAMES, u HEX_ACTIONS, pad HEX_XINPUT_BUTTONS, axis X Y, image PATH.bmp, q");
+        std::puts("control18 EXE GAME_DIR USER_DIR\nCommands: p, n FRAMES, u HEX_ACTIONS, pad HEX_XINPUT_BUTTONS, axis X Y, image PATH.bmp, sound, q");
         return 1;
     }
     wchar_t name[128];const DWORD pid=GetCurrentProcessId();
@@ -79,6 +79,13 @@ int wmain(int argc,wchar_t** argv) {
                     std::fwrite(channel->image,size,1,output);std::fclose(output);}
                 else std::perror("image");
             }
+        } else if(action=="sound") {
+            channel->audio_request=1;SetEvent(resume);if(!wait())return 1;
+            const auto& state=channel->audio;
+            std::printf("audio=%08x mixed=%llu submitted=%llu signal=%llu voices=%u music=%u cursor=%u/%u notifications=%llu writes=%llu peak=%.6f\n",
+                channel->audio_result,state.mixed_frames,state.submitted_frames,state.signal_frames,
+                state.voices,state.music_playing,state.music_cursor,state.music_bytes,
+                state.notifications,state.music_writes,state.peak);
         } else if(action=="p")show();
         std::fflush(stdout);
     }
