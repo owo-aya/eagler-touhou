@@ -10,6 +10,7 @@
 
 #include "core/input.h"
 #include "core/rng.h"
+#include "core/x87.h"
 #include "core/app.h"
 #include "core/game_session.h"
 #include "core/thread.h"
@@ -386,15 +387,7 @@ int32_t player_sakuya_option_update(void* option) {
     const float radius=*reinterpret_cast<const float*>(raw+0xac);
     float polar_position[2];
     // 45e300: multiply the extended-precision components before storing float.
-    __asm {
-        fld angle
-        fsincos
-        fmul radius
-        lea eax, polar_position
-        fstp dword ptr [eax]
-        fmul radius
-        fstp dword ptr [eax+4]
-    }
+    x87_polar(angle,radius,polar_position);
     *reinterpret_cast<int32_t*>(raw+0x54)=g_player->x_sub-static_cast<int32_t>(polar_position[0]*-128.0f);
     *reinterpret_cast<int32_t*>(raw+0x58)=g_player->y_sub-static_cast<int32_t>(polar_position[1]*-128.0f);
     return 0;
@@ -952,22 +945,8 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
         // 4606a0/460706 -> 4615c0: multiply before the float store.
         const float spark_angle=a.motion.angle,spark_length=a.half_width,spark_speed=64.0f;
         float spark_position[2],spark_velocity[2];
-        __asm {
-            fld spark_angle
-            fsincos
-            fmul spark_length
-            lea eax,spark_position
-            fstp dword ptr [eax]
-            fmul spark_length
-            fstp dword ptr [eax+4]
-            fld spark_angle
-            fsincos
-            fmul spark_speed
-            lea eax,spark_velocity
-            fstp dword ptr [eax]
-            fmul spark_speed
-            fstp dword ptr [eax+4]
-        }
+        x87_polar(spark_angle,spark_length,spark_position);
+        x87_polar(spark_angle,spark_speed,spark_velocity);
         spark->extra_x = a.motion.x+spark_position[0];
         spark->extra_y = a.motion.y+spark_position[1];
         spark->extra_z = 0;
@@ -1319,15 +1298,7 @@ static float motion_angle(float angle) {
 
 // 404dd0/4615c0: multiply each extended-precision trig result before storing float.
 static void motion_polar(float angle,float radius,float* destination) {
-    __asm {
-        fld angle
-        fsincos
-        fmul radius
-        mov eax,destination
-        fstp dword ptr [eax]
-        fmul radius
-        fstp dword ptr [eax+4]
-    }
+    x87_polar(angle,radius,destination);
 }
 
 void player_motion_init(Motion* m) {
