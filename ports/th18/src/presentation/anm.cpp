@@ -342,16 +342,7 @@ float float_argument(AnmVm* vm, const uint8_t* payload, uint16_t mask, int index
 // 47d470/47d890 keep both trig results in x87 until multiplying the radius.
 void polar_position(float angle,float radius,float* x,float* y)
 {
-    __asm {
-        fld angle
-        fsincos
-        fmul radius
-        mov eax,x
-        fstp dword ptr [eax]
-        fmul radius
-        mov eax,y
-        fstp dword ptr [eax]
-    }
+    x87_polar(angle,radius,x,y);
 }
 
 struct WorldStripVertex {float x,y,z;uint32_t color;float u,v;};

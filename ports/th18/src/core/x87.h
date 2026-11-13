@@ -2,7 +2,10 @@
 #include <cstdint>
 
 // 429bc0/452c90: FSINCOS, multiply each extended result, then store float XY.
-void x87_polar(float angle, float radius, float* destination);
+void x87_polar(float angle, float radius, float* x, float* y);
+inline void x87_polar(float angle, float radius, float* destination) {
+    x87_polar(angle, radius, destination, destination + 1);
+}
 // ANM geometry stores both FSINCOS results directly, without an FMUL.
 void x87_sincos(float angle, float* cosine, float* sine);
 

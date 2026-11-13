@@ -53,7 +53,7 @@ void x87_sincos(float angle, float* cosine, float* sine) {
     }
 }
 
-void x87_polar(float angle, float radius, float* destination) {
+void x87_polar(float angle, float radius, float* x, float* y) {
     const auto input = f32_to_extF80(std::bit_cast<uint32_t>(angle), &status);
     floatx80 sine, cosine;
     const int out_of_range = fsincos(input, &sine, &cosine, status);
@@ -63,13 +63,13 @@ void x87_polar(float angle, float radius, float* destination) {
         cosine = input;
     }
     const auto scale = std::bit_cast<uint32_t>(radius);
-    destination[0] = std::bit_cast<float>(extF80_to_f32(multiply_memory_float(cosine, scale), &status));
+    *x = std::bit_cast<float>(extF80_to_f32(multiply_memory_float(cosine, scale), &status));
     if (out_of_range != 0) {
         // An empty ST0 produces indefinite regardless of the memory operand.
         softfloat_raiseFlags(&status, softfloat_flag_invalid);
-        destination[1] = std::bit_cast<float>(0xffc00000U);
+        *y = std::bit_cast<float>(0xffc00000U);
     } else {
-        destination[1] = std::bit_cast<float>(extF80_to_f32(multiply_memory_float(sine, scale), &status));
+        *y = std::bit_cast<float>(extF80_to_f32(multiply_memory_float(sine, scale), &status));
     }
 }
 #else
@@ -89,20 +89,21 @@ void x87_sincos(float angle, float* cosine, float* sine) {
 #endif
 }
 
-void x87_polar(float angle, float radius, float* destination) {
+void x87_polar(float angle, float radius, float* x, float* y) {
 #if defined(_MSC_VER)
     __asm {
         fld angle
         fsincos
         fmul radius
-        mov eax, destination
+        mov eax, x
         fstp dword ptr [eax]
         fmul radius
-        fstp dword ptr [eax+4]
+        mov eax, y
+        fstp dword ptr [eax]
     }
 #else
     __asm__ volatile("flds %2; fsincos; fmuls %3; fstps %0; fmuls %3; fstps %1"
-        : "=m"(destination[0]), "=m"(destination[1])
+        : "=m"(*x), "=m"(*y)
         : "m"(angle), "m"(radius) : "st", "st(1)");
 #endif
 }
