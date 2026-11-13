@@ -8,6 +8,7 @@
 
 #include "core/game_session.h"
 #include "core/input.h"
+#include "core/x87.h"
 #include "platform/gfx.h"
 #include "projectiles/laser.h"
 #include "presentation/anm.h"
@@ -300,6 +301,7 @@ void msg_load(const void* file_data, AnmResource* logo)
 
 void msg_start(int entry)
 {
+    x87_reset(); // 43e390/43e391, including negative music/completion entries.
     // Negative 0043e360 entries are stage/boss music and stage completion.
     if (entry == -1 || entry == -3) {
         const int boss = entry == -1 ? 1 : 0;

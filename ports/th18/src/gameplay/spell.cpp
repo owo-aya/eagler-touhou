@@ -7,6 +7,7 @@
 
 #include "core/game_session.h"
 #include "core/thread.h"
+#include "core/x87.h"
 #include "gameplay/score_data.h"
 #include "player/bomb.h"
 #include "player/player.h"
@@ -312,6 +313,7 @@ void spell_destroy() {
 }
 
 void spell_start(int id, const char* sjis_name, int time_limit, int background_index) {
+    x87_reset(); // 42a335/42a336, before initializing the spell or its ANMs.
     SpellManager& spell = *g_spell;
     spell.timer_previous = -1;
     spell.timer = 0;

@@ -37,7 +37,6 @@
 namespace laser { void clear_lasers(int32_t arg); }  // 定义在文件末尾（原版 0x00449090）
 #include "core/rng.h"
 #include <cmath>
-#include <xmmintrin.h>
 #include <chrono>
 #include "core/input.h"
 #include "core/app.h"
@@ -789,12 +788,15 @@ ThreadStatus enemy_manager_update(void* ctx) {
 // 42fe80 wraps the complete 42ff80 update, including motion and ECL callbacks.
 int32_t enemy_update_presentation(Enemy& e) {
     auto& flags=*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(&e)+0x6360);
-    if(e.local_slowdown>0) {
+    // 42fe94 COMISS 0,slowdown / JB also enters for an unordered comparison.
+    if(!(e.local_slowdown<=0.0f)) {
         const float saved=g_speed_scale;
-        const __m128 speed=_mm_set_ss(saved);
-        __m128 scaled=_mm_sub_ss(speed,_mm_mul_ss(_mm_set_ss(e.local_slowdown),speed));
-        scaled=_mm_max_ss(_mm_setzero_ps(),scaled);
-        g_speed_scale=_mm_cvtss_f32(_mm_min_ss(_mm_set_ss(1.0f),scaled));
+        // MULSS then SUBSS round separately; MAXSS/MINSS select their second
+        // operand for equality or NaN, retaining the computed signed zero.
+        const volatile float reduction=e.local_slowdown*saved;
+        const volatile float scaled=saved-reduction;
+        const float nonnegative=0.0f>scaled?0.0f:scaled;
+        g_speed_scale=1.0f<nonnegative?1.0f:nonnegative;
         for(auto* vm:e.visual)if(vm)vm->local_slowdown=e.local_slowdown;
         const int32_t result=enemy_update(e);
         g_speed_scale=saved;

@@ -8,11 +8,11 @@
 #include <vector>
 #include <list>
 #include <intrin.h>
-#include <xmmintrin.h>
 
 #include "dev/compare.h"
 #include "../platform/gfx.h"
 #include "../core/rng.h"
+#include "../core/x87.h"
 #include "../core/app.h"
 #include "../core/thread.h"
 #include "../projectiles/laser.h"
@@ -217,7 +217,7 @@ float anm_random01()
     compare_visual_rng_float(uint32_t(uintptr_t(_ReturnAddress())));
     // 4027d0/402810 execute WAIT/FNINIT before floating RNG reads.
     // Integer random expressions keep the inherited x87 environment.
-    __asm finit
+    x87_reset();
     return static_cast<float>(anm_random_u32()) * 2.3283064e-10f;
 }
 
@@ -3963,9 +3963,11 @@ bool anm_vm_update_self(AnmVm* vm)
     const AnmVm* root=vm;
     while(root->root && !(root->flags3&0x40000u))root=root->root;
     if(root->local_slowdown>0) {
-        const __m128 speed=_mm_set_ss(saved);
-        const __m128 scaled=_mm_sub_ss(speed,_mm_mul_ss(_mm_set_ss(root->local_slowdown),speed));
-        stage::g_speed_scale=_mm_cvtss_f32(_mm_max_ss(_mm_setzero_ps(),scaled));
+        // 478625/47862c round MULSS and SUBSS separately. 478633 leaves
+        // unordered results and signed zero unchanged; only negatives become +0.
+        const volatile float reduction=root->local_slowdown*saved;
+        const volatile float scaled=saved-reduction;
+        stage::g_speed_scale=0.0f>scaled?0.0f:scaled;
     }
     const bool ended=update_vm_scaled(vm);
     stage::g_speed_scale=saved;

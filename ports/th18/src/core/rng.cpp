@@ -1,4 +1,5 @@
 #include "core/rng.h"
+#include "core/x87.h"
 #include "dev/compare.h"
 #include <intrin.h>
 
@@ -39,13 +40,13 @@ uint16_t rng_next16() {
     compare_visual_rng(8, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress())), 16);
     const uint32_t value=((uint32_t(g_rng.state)^0x9630u)+0x9aadu)&0xffffu;
     g_rng.state=uint16_t(((value>>14)+value*4)&0xffffu);++g_rng.counter;
-    return uint16_t(value);
+    // 40271a returns the rotated state; 402740 returns unrotated halves instead.
+    return g_rng.state;
 }
 
 float rng_float01() {
     // 4027d4/4027d5: wait for pending x87 work, then reset its full state.
-    __asm { fwait }
-    __asm { fninit }
+    x87_reset();
     return (float)rng_next() * 2.3283064e-10f;  // 2^-32
 }
 
@@ -55,14 +56,12 @@ float rng_float_pm1() {
 
 float rng_float_pm1(Rng& random) {
     // 402814/402815; integer RNG entries leave the FPU state unchanged.
-    __asm { fwait }
-    __asm { fninit }
+    x87_reset();
     return (float)rng_next(random) * 4.6566129e-10f - 1.0f;  // 2^-31 - 1
 }
 
 float rng_float_angle() {
     // 402850: round the unsigned draw to float before division/subtraction.
-    __asm { fwait }
-    __asm { fninit }
+    x87_reset();
     return (float)rng_next() / 683565248.0f - 3.1415927410125732f;
 }

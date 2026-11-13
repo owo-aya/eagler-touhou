@@ -18,6 +18,7 @@
 #include "replay/replay.h"
 #include "core/input.h"
 #include "core/rng.h"
+#include "core/x87.h"
 #include "platform/win32_app.h"
 #include "platform/gfx.h"
 #include "presentation/anm.h"
@@ -922,6 +923,7 @@ StageSession* stage_session_create(uint32_t stage_index,uint32_t flags) {
     return s;
 }
 int32_t stage_session_load(StageSession* s) {
+    x87_reset(); // 44252b/44252c, on the loading worker before resource waits.
     do {
     bool stopped=false;
     while(anm_copy_pending()) {
