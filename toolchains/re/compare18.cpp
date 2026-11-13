@@ -1499,9 +1499,9 @@ int wmain(int argc, wchar_t** argv) {
         return 2;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
-    // Old toolchains/re images inherited that directory's Low label and lowered
-    // themselves even when invoked from a Medium terminal. The build now emits
-    // to build/native; changing terminal or Explorer cannot fix an old image.
+    // Either the launcher or the executable's file label can lower this process.
+    // A worktree's build directory can itself inherit Low; rebuilding there
+    // preserves that label even when the executable is launched from Explorer.
     HANDLE token; OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
     DWORD size = 0; GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
     std::vector<uint8_t> token_data(size);
@@ -1511,8 +1511,9 @@ int wmain(int argc, wchar_t** argv) {
     CloseHandle(token);
     if (integrity < SECURITY_MANDATORY_MEDIUM_RID) {
         std::fprintf(stderr, "compare18: controller process is Low integrity (RID=%lu).\n"
-            "Rebuild with toolchains\\re\\compare18-build.cmd, then use ports\\th18\\portable\\compare.cmd\n"
-            "or ports\\th18\\build\\native\\compare18.exe. The old toolchains\\re image inherits a Low label.\n", integrity);
+            "The launcher or executable has a Low integrity label; original-game inspection requires Medium.\n"
+            "Check this EXE and its build directory with icacls. Rebuilding inside a Low-labelled directory\n"
+            "keeps that label; correct it before launching from a normal desktop terminal.\n", integrity);
         return 2;
     }
     int result;
