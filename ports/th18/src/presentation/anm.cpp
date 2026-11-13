@@ -13,6 +13,7 @@
 #include "../platform/gfx.h"
 #include "../core/rng.h"
 #include "../core/x87.h"
+#include "numeric/crt_trig.h"
 #include "../core/app.h"
 #include "../core/thread.h"
 #include "../projectiles/laser.h"
@@ -2989,7 +2990,7 @@ bool anm_execute_script(AnmVm* vm)
             const float angle = float_argument(vm, payload, mask, 1);
             float* target = const_cast<float*>(reinterpret_cast<const float*>(payload));
             if (mask & 1) target = float_variable(vm, target);
-            *target = instr->type == 124 ? std::sin(angle) : std::cos(angle);
+            *target = instr->type == 124 ? crt_sin(angle) : crt_cos(angle);
             vm->script_cursor += length;
             break;
         }
