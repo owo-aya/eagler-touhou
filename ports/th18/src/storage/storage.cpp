@@ -5,8 +5,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <filesystem>
+#ifdef _WIN32
 #include <windows.h>
-#include <shlobj.h>
+#else
+#include <SDL3/SDL_filesystem.h>
+#endif
 
 #include "cards/card_info.h"
 #include "core/rng.h"
@@ -25,18 +29,18 @@ uint32_t g_score_header[6];
 uint32_t g_previous_header[6];
 bool g_score_loaded;
 
+#ifdef _WIN32
 void original_user_path(char* buf, size_t cap, const char* name) {
-    char appdata[520];
-    GetEnvironmentVariableA("APPDATA", appdata, sizeof(appdata));
-    std::snprintf(buf, cap, "%s\\ShanghaiAlice\\th18\\%s", appdata, name);
+    std::snprintf(buf,cap,"%s/ShanghaiAlice/th18/%s",std::getenv("APPDATA"),name);
 }
+#endif
 
 void config_defaults(ConfigBlob& cfg) {
     std::memset(cfg.data, 0, sizeof(cfg.data));
     const uint16_t mappings[30] = {
         0, 1, 2, 5, 0xffff, 0xffff, 0xffff, 0xffff, 3, 4,
         0, 1, 5, 10, 0xffff, 0xffff, 0xffff, 0xffff, 2, 3,
-        'Z', 'X', VK_SHIFT, VK_ESCAPE, 0xffff, 0xffff, 0xffff, 0xffff, 'C', 'D'
+        'Z', 'X', 0x10, 0x1b, 0xffff, 0xffff, 0xffff, 0xffff, 'C', 'D'
     };
     *reinterpret_cast<uint32_t*>(cfg.data) = kConfigVersion;
     std::memcpy(cfg.data + 4, mappings, sizeof(mappings));
@@ -168,32 +172,39 @@ const char* storage_game_dir() { return g_game_dir; }
 
 void storage_set_user_dir(const char* dir) {
     char base[520];
+#ifdef _WIN32
     GetModuleFileNameA(nullptr, base, sizeof(base));
     *std::strrchr(base, '\\') = '\0';
+#else
+    std::snprintf(base,sizeof(base),"%s",SDL_GetBasePath());
+#endif
     if (dir == nullptr || dir[0] == '\0')
         std::snprintf(g_user_dir, sizeof(g_user_dir), "%s", base);
     else if (dir[1] == ':' || dir[0] == '\\' || dir[0] == '/')
         std::snprintf(g_user_dir, sizeof(g_user_dir), "%s", dir);
     else
-        std::snprintf(g_user_dir, sizeof(g_user_dir), "%s\\%s", base, dir);
-    SHCreateDirectoryExA(nullptr, g_user_dir, nullptr);
+        std::snprintf(g_user_dir, sizeof(g_user_dir), "%s/%s", base, dir);
+    std::error_code error;
+    std::filesystem::create_directories(g_user_dir,error);
     char replay_dir[600];
     storage_user_path(replay_dir, sizeof(replay_dir), "replay");
-    SHCreateDirectoryExA(nullptr, replay_dir, nullptr);
+    std::filesystem::create_directories(replay_dir,error);
 }
 
 const char* storage_user_dir() { return g_user_dir; }
 
 const char* storage_user_path(char* buf, size_t cap, const char* name) {
-    std::snprintf(buf, cap, "%s\\%s", g_user_dir, name);
+    std::snprintf(buf, cap, "%s/%s", g_user_dir, name);
     return buf;
 }
 
 bool storage_config_load(ConfigBlob& out) {
     char path[600];
     storage_user_path(path, sizeof(path), "th18.cfg");
+#ifdef _WIN32
     if (!file_exists(path))
         original_user_path(path, sizeof(path), "th18.cfg");
+#endif
     size_t size;
     void* data = file_read(path, &size, true);
     if (data == nullptr)
@@ -228,10 +239,12 @@ void score_init() {
     char backup_path[600];
     storage_user_path(main_path, sizeof(main_path), "scoreth18.dat");
     storage_user_path(backup_path, sizeof(backup_path), "scoreth18bak.dat");
+#ifdef _WIN32
     if (!file_exists(main_path) && !file_exists(backup_path)) {
         original_user_path(main_path, sizeof(main_path), "scoreth18.dat");
         original_user_path(backup_path, sizeof(backup_path), "scoreth18bak.dat");
     }
+#endif
     score_defaults(g_previous_score, g_previous_header);
     read_score(backup_path, g_previous_score, g_previous_header);
     score_defaults(g_score, g_score_header);

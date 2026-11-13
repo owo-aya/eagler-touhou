@@ -5,7 +5,11 @@
 #include <cstring>
 #include <ctime>
 #include <utility>
+#ifdef TH18_SDL
+#include <SDL3/SDL.h>
+#else
 #include <windows.h>
+#endif
 
 #include "cards/card_manager.h"
 #include "core/app.h"
@@ -243,6 +247,25 @@ std::vector<ReplayEntry> replay_list() {
         if (file_exists(replay_path(path, sizeof(path), filename)))
             add_entry(entries, slot, filename);
     }
+#ifdef TH18_SDL
+    std::vector<std::string> names;
+    SDL_EnumerateDirectory(storage_user_path(path,sizeof(path),"replay"),
+        [](void* context,const char*,const char* filename) {
+            auto& names=*static_cast<std::vector<std::string>*>(context);
+            const size_t length=std::strlen(filename);
+            // FindFirstFile's th18_ud????.rpy: DOS '?' may consume zero
+            // characters at the dot. Keep the original fifty user slots.
+            if(length>=11 && SDL_strncasecmp(filename,"th18_ud",7)==0 &&
+               SDL_strcasecmp(filename+length-4,".rpy")==0) {
+                const std::string suffix(filename+7,length-11);
+                if(suffix.find('.')==std::string::npos && SDL_utf8strlen(suffix.c_str())<=4)
+                    names.emplace_back(filename);
+            }
+            return names.size()==50?SDL_ENUM_SUCCESS:SDL_ENUM_CONTINUE;
+        },&names);
+    int32_t slot=25;
+    for(const auto& filename:names)add_entry(entries,slot++,filename.c_str());
+#else
     WIN32_FIND_DATAA found;
     HANDLE search = FindFirstFileA(replay_path(path, sizeof(path), "th18_ud????.rpy"), &found);
     if (search != INVALID_HANDLE_VALUE) {
@@ -252,6 +275,7 @@ std::vector<ReplayEntry> replay_list() {
         } while (slot < 75 && FindNextFileA(search, &found));
         FindClose(search);
     }
+#endif
     return entries;
 }
 
