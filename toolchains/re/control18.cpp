@@ -83,7 +83,9 @@ int wmain(int argc,wchar_t** argv) {
         std::fflush(stdout);
     }
     channel->quit=1;SetEvent(resume);WaitForSingleObject(process.hProcess,INFINITE);
+    DWORD exit_code;GetExitCodeProcess(process.hProcess,&exit_code);
+    std::printf("EXIT code=%08lx\n",exit_code);
     CloseHandle(process.hThread);CloseHandle(process.hProcess);UnmapViewOfFile(channel);
     CloseHandle(mapping);CloseHandle(ready);CloseHandle(resume);
-    return 0;
+    return static_cast<int>(exit_code);
 }
