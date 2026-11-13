@@ -10,6 +10,7 @@
 #include "core/game_session.h"
 #include "core/input.h"
 #include "core/rng.h"
+#include "core/x87.h"
 #include "core/thread.h"
 #include "platform/gfx.h"
 #include "player/bomb.h"
@@ -222,15 +223,7 @@ bool auto_collect() {
 }
 // 447430: multiply both x87 results by speed before rounding to float.
 void pickup_velocity(float angle,float speed,float* velocity) {
-    __asm {
-        fld angle
-        fsincos
-        fmul speed
-        mov eax,velocity
-        fstp dword ptr [eax]
-        fmul speed
-        fstp dword ptr [eax+4]
-    }
+    x87_polar(angle,speed,velocity);
 }
 ThreadStatus update(void*) {
     if(!stage_session_started() || (stage_session_flags()&0x405)!=0 || shop_active())return THREAD_CONTINUE;

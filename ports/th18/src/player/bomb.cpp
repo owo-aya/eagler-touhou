@@ -11,6 +11,7 @@
 #include "stage/session.h"
 #include "core/thread.h"
 #include "core/rng.h"
+#include "core/x87.h"
 #include "player/player.h"
 #include "projectiles/laser.h"
 #include "presentation/anm.h"
@@ -294,15 +295,7 @@ void update_marisa() {
         for (int i = 0; i < 3; ++i) {
             // 42098e/420a23/420ab9 -> 4210d0: multiply before storing float.
             const float angle = g_angle, distance = distances[i];
-            __asm {
-                fld angle
-                fsincos
-                fmul distance
-                lea eax, pos
-                fstp dword ptr [eax]
-                fmul distance
-                fstp dword ptr [eax+4]
-            }
+            x87_polar(angle,distance,pos);
             pos[0] += g_pos[0];
             pos[1] += g_pos[1];
             pos[2] += g_pos[2];
