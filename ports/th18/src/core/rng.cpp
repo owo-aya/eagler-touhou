@@ -40,7 +40,8 @@ uint16_t rng_next16() {
     compare_visual_rng(8, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(_ReturnAddress())), 16);
     const uint32_t value=((uint32_t(g_rng.state)^0x9630u)+0x9aadu)&0xffffu;
     g_rng.state=uint16_t(((value>>14)+value*4)&0xffffu);++g_rng.counter;
-    return uint16_t(value);
+    // 40271a returns the rotated state; 402740 returns unrotated halves instead.
+    return g_rng.state;
 }
 
 float rng_float01() {
