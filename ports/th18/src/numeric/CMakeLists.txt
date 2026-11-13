@@ -11,6 +11,11 @@ if(EMSCRIPTEN)
         bochs/softfloat3e/8086-SSE/s_propagateNaNExtF80UI.cc
         bochs/softfloat3e/8086-SSE/s_propagateNaNF128UI.cc
         bochs/softfloat3e/extF80_mul.cc
+        bochs/softfloat3e/extF80_addsub.cc
+        bochs/softfloat3e/s_addMagsExtF80.cc
+        bochs/softfloat3e/s_subMagsExtF80.cc
+        bochs/softfloat3e/s_normRoundPackToExtF80.cc
+        bochs/softfloat3e/s_shortShiftRightJam64Extra.cc
         bochs/softfloat3e/extF80_to_f128.cc
         bochs/softfloat3e/extF80_to_f32.cc
         bochs/softfloat3e/f128_addsub.cc

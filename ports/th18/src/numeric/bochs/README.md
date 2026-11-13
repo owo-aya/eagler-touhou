@@ -2,7 +2,7 @@
 
 Source: [Bochs](https://github.com/bochs-emu/Bochs), commit `ce43ee8`.
 
-Only the FSINCOS implementation and its SoftFloat dependencies are included.
+Only FSINCOS and the scalar extended arithmetic used by TH18 are included.
 `fpu/fsincos.cc` is a derivative retaining the FSINCOS path; standalone FSIN,
 FCOS and FPTAN entry points are omitted. `config.h` supplies the types and
 little-endian configuration for TH18's x86/wasm32 targets.

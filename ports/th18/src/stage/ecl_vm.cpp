@@ -215,12 +215,7 @@ static float bullet_resolve_angle(const EnemyBullet& b,float value,float spread)
         if(value>=3999990) {
             // 425be5..425bed keeps the product extended until adding the current angle.
             const float base=b.angle;float angle;
-            __asm {
-                fld draw
-                fmul spread
-                fadd base
-                fstp angle
-            }
+            x87_multiply_add(draw,spread,base,&angle);
             return angle;
         }
         const float random=draw*spread;

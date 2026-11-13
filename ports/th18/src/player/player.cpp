@@ -1069,11 +1069,7 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                         float angle_jitter;
                         // 45f9e8/460f48: multiply ST0 before the float store,
                         // then add the rounded offset to Attack+64 with ADDSS.
-                        __asm {
-                            fld random
-                            fmul spread
-                            fstp dword ptr [angle_jitter]
-                        }
+                        x87_multiply(random,spread,&angle_jitter);
                         float angle=a.motion.angle+angle_jitter;
                         for(int turn=0;turn<(a.handler_d==1?2:1);++turn) {
                             int wraps=0;
