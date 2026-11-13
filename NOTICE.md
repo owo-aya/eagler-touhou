@@ -9,3 +9,5 @@
 移植版的 x87 软件运算使用 Bochs 的 FSINCOS 实现及所需 SoftFloat 子集。来源、适用文件与许可证文本见 [数值依赖说明](ports/th18/src/numeric/bochs/README.md)；这些文件保留原作者声明和各自许可。
 
 SDL 图形目标使用 stb_image 解码图片，来源及许可见 [图片解码依赖说明](ports/th18/src/platform/stb/README.md)。
+
+SDL 字体目标使用 [FreeType](https://freetype.org/)，适用 [FreeType License](ports/th18/portable/licenses/FreeType.txt)。本软件的部分实现基于 FreeType 团队的工作；本地 Windows 字体由使用者提供，不包含在仓库中。

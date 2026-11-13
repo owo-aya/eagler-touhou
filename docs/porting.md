@@ -5,14 +5,14 @@
 - 分支：`codex/portable`；起点：本地 `main` 的 `b345935`。
 - 本地 worktree：`C:\Users\87804\Documents\playground\th18\worktrees\porting\th18-portable`。
 - 目标：沿用 TH18 已还原的游戏机制，先实现 SDL3／GLES 桌面目标，再编译为 wasm32；Eagler Touhou 启动器接入随后进行。
-- 当前 SDL 目标已接通窗口、计时、键盘／手柄采样、OpenGL 3.3 渲染和 SDL 音频输出；仍依赖 Windows／x86、D3DX 的 CPU 矩阵运算和 GDI 文字。原生目标继续使用 D3D9／DirectSound；原生还原的未完成项继续保留。
+- 当前 SDL 目标已接通窗口、计时、键盘／手柄采样、OpenGL 3.3 渲染、SDL 音频和 FreeType 字形；仍依赖 Windows／x86 和 D3DX 的 CPU 矩阵运算。原生目标继续使用 D3D9／DirectSound／GDI；原生还原的未完成项继续保留。
 - DAT 与外部文件的读写已使用 C 文件流及 64 位寻址；递归文件锁保留，解密／压缩与文件格式沿用原实现。已用实际设置菜单写入音量并重启读回、进入一面加载资源。
 
 [项目规则](../AGENTS.md)继续适用。用户已授权按“开发、自己测试、修复、下一项”推进；测试优先走源码和命令行接口，需要人工操作时交给用户，非必要不使用 computer use。
 
 ## SDL 构建与开发操作
 
-官方 SDL3 3.4.2 VC 开发包放在主项目 `toolchains/sdl/SDL3-3.4.2/`。`ports/th18/portable/build-sdl.cmd` 从 Git common-dir 定位该依赖，构建到本工作树 `ports/th18/build/sdl/`；`run-sdl.cmd` 使用主项目的原版素材和本工作树独立用户目录。原生入口继续使用 `build.cmd`／`run.cmd`。
+官方 SDL3 3.4.2 VC 开发包放在主项目 `toolchains/sdl/SDL3-3.4.2/`，FreeType 2.15.0 源码放在 `toolchains/freetype/freetype-2.15.0/`。`ports/th18/portable/build-sdl.cmd` 从 Git common-dir 定位依赖，构建到本工作树 `ports/th18/build/sdl/`；`run-sdl.cmd` 使用主项目的原版素材和本工作树独立用户目录，并通过 `prepare-fonts.ps1` 导入本机字体及字体平滑设置。使用控制器直接启动前也执行一次此脚本。字体放在忽略的 `toolchains/game18/fonts/`，不随源码分发。原生入口继续使用 `build.cmd`／`run.cmd`。
 
 `toolchains/re/control18-build.cmd` 构建 `ports/th18/build/control/control18.exe`，复用现有 TH18 帧边界 IPC，启动参数为 `EXE GAME_DIR USER_DIR`，均可使用绝对路径。游戏初始化到标题可输入状态后暂停，控制命令如下：
 
@@ -40,6 +40,8 @@ SDL 与原生目标均已构建。SDL 虚拟手柄已走通标题、选人、进
 `AppWorker` 与 ANM 递归锁已使用标准线程设施，加载线程入口保留原 CRT 控制字 `0x027f`；标题、关卡、结尾和帮助页仍按原时点交给主线程上传纹理。SDL 用户录像枚举保留原文件名匹配和 50 个用户槽，原始 `ReimuN.rpy` 已经由实际菜单载入播放。存档目录使用可移植目录创建，Windows 原版存档导入仍仅在 Windows 上执行。
 
 `presentation/sound.cpp` 共用原声音队列、分阶段请求、音量曲线、暂停／恢复与循环点；设备操作分别由 `platform/audio_native.cpp` 和 `audio_sdl.cpp` 实现。72 个实际 WAV 涵盖 8／16 位、单／双声道、22050／44100 Hz，SDL 以 44100 Hz 双声道浮点混音，音乐保留八个半秒缓冲块。流式与预载两条路径均已实际输出非零 PCM，观察到通知续写、暂停时音乐游标冻结及恢复后继续推进；后续继续核对整局场景和听感。
+
+`platform/text_freetype.cpp` 按实际使用的字形缓存 FreeType 光栅结果，CP932 表由 `portable/gen_cp932.py` 生成；排版、描边、ARGB4444 后处理仍由 `presentation/text.cpp` 共用。字体高度按 Windows ascent/descent 换算，固定宽字体先舍入半角宽度，合成粗体横向增加一像素。本机未安装明朝／Meiryo，原 GDI 实际选中 MS Gothic。卡牌详情已显示且固定输入的 5000 帧状态对照通过；字缘抗锯齿仍与 GDI 不同，当前 gamma 混合不能视为 ClearType 的精确实现。
 
 ## 内容放在哪里
 
@@ -78,6 +80,8 @@ SDL 与原生目标均已构建。SDL 虚拟手柄已走通标题、选人、进
 | GLES 状态、顶点提交与场景复制 | [TH10 Renderer.cpp](https://github.com/Ritosa2333/th10/blob/portable/portable/sdl/Renderer.cpp) |
 | x87 数值兼容与普通浮点路径 | [TH10 ExactFloat.hpp](https://github.com/Ritosa2333/th10/blob/portable/portable/numeric/ExactFloat.hpp)、[ScalarMath.hpp](https://github.com/Ritosa2333/th10/blob/portable/portable/numeric/ScalarMath.hpp)；适用性按 TH18 运算语义确定 |
 | CP932、FreeType 字形与排版 | [TH12 TextRaster.cpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th12/portable/sdl/TextRaster.cpp) |
+| 按需字形和游戏独立的 ARGB4444 合成 | [共享 RuntimeFontRaster.hpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/common/include/eagler/text/RuntimeFontRaster.hpp)、[TH17 FontDevice.hpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th17/web/cpp/sdl/FontDevice.hpp)；该路径使用 SDL_ttf 灰度字形，不是 Windows ClearType 的逐像素实现 |
+| 移除 DirectX 类型依赖 | [TH10 GraphicsState.hpp](https://github.com/Ritosa2333/th10/blob/portable/portable/sdl/GraphicsState.hpp)；采用游戏自有的状态／矩阵／顶点类型，TH18 保留现有直接函数调用，不引入其虚接口 |
 | SDL 音频流、混音与音乐循环点 | [TH12 Audio.cpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th12/portable/sdl/Audio.cpp) |
 | 文件操作与录像目录 | [TH17 FileStore.cpp](https://github.com/Ritosa2333/eagler-touhou/blob/main/ports/th17/web/cpp/sdl/FileStore.cpp) |
 
