@@ -3,7 +3,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#ifdef TH18_SDL
+#include <SDL3/SDL_timer.h>
+#else
 #include <windows.h>
+#endif
 #include <chrono>
 
 #include "core/app.h"
@@ -370,15 +374,19 @@ static Thread* g_clear_fade_logic;
 static Thread* g_clear_fade_render;
 static float g_clear_fade_time;
 static uint32_t g_clear_fade_alpha;
-static LARGE_INTEGER g_play_time_frequency;
-static LARGE_INTEGER g_play_time_origin;
+static int64_t g_play_time_frequency;
+static int64_t g_play_time_origin;
 static double g_play_time_started; // Original GameStatus +0x120 (004ccde0).
 
 static double play_time_seconds() {
+#ifdef TH18_SDL
+    const int64_t counter=static_cast<int64_t>(SDL_GetPerformanceCounter());
+#else
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    return double(now.QuadPart - g_play_time_origin.QuadPart) /
-        double(g_play_time_frequency.QuadPart);
+    const int64_t counter=now.QuadPart;
+#endif
+    return double(counter-g_play_time_origin)/double(g_play_time_frequency);
 }
 
 // 443dc0: only the live session's explicit settlement sites count time.
@@ -890,8 +898,16 @@ static ThreadStatus battle_input_dispatch(void*) {
     return THREAD_CONTINUE;
 }
 void stage_dispatchers_init() {
-    QueryPerformanceFrequency(&g_play_time_frequency);
-    QueryPerformanceCounter(&g_play_time_origin);
+#ifdef TH18_SDL
+    g_play_time_frequency=static_cast<int64_t>(SDL_GetPerformanceFrequency());
+    g_play_time_origin=static_cast<int64_t>(SDL_GetPerformanceCounter());
+#else
+    LARGE_INTEGER frequency,origin;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&origin);
+    g_play_time_frequency=frequency.QuadPart;
+    g_play_time_origin=origin.QuadPart;
+#endif
 }
 void stage_dispatchers_shutdown() {stage_replay_input_destroy();}
 
