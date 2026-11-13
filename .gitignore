@@ -2,6 +2,9 @@
 /[[]th18]*/
 /origtest/
 
+# Local linked worktrees stay inside this project, outside the main source tree.
+/worktrees/
+
 # Build products and Python caches.
 build/
 *.obj

@@ -2,6 +2,23 @@
 
 TH18 重建项目的本地工具链与社区参考索引。路径均相对项目根 `C:\Users\87804\Documents\playground\th18`；基础工具、本地参考源码和已解压发行工具分别记录使用状态。
 
+## 本地工作目录
+
+2026-11-13 已将原来散放在 `playground` 下的 28 个 `th18-*` Git 工作树迁入主项目。目录原名、分支、源码、构建产物和运行用户文件均保留；各分支的集成状态仍以交接记录为准。
+
+| 项目内位置 | 用途 | 工作树目录名 |
+| --- | --- | --- |
+| `worktrees/collaboration/` | 协作主工作树 | `th18-async-loading` |
+| `worktrees/porting/` | 平台移植工作树 | `th18-portable`（已在项目内创建） |
+| `worktrees/rendering/` | ANM、背景、HUD与渲染观察 | `th18-anm-geometry`、`th18-billboard-project`、`th18-fog-depth`、`th18-gui-2000`、`th18-native-roi`、`th18-render-entry`、`th18-std-visibility` |
+| `worktrees/combat/` | 自机攻击、敌弹、激光与命中 | `th18-anm-result-bullet`、`th18-line-velocity`、`th18-marisa-laser-center`、`th18-reimul-4602`、`th18-sakuyal-hit`、`th18-sakuyal-hp` |
+| `worktrees/cards/` | 卡牌状态与卡牌子机 | `th18-card-value`、`th18-card12-shot`、`th18-reimue-damage` |
+| `worktrees/score_items/` | 分数、奖励道具与成绩保存 | `th18-cancel-money`、`th18-ecl-score638`、`th18-ranking-save`、`th18-reimul-pickup-z`、`th18-reimul-score`、`th18-sakuya-score-ceiling`、`th18-spell-award`、`th18-stage-score-order` |
+| `worktrees/runtime/` | 加载、帧调度与设备输入 | `th18-anm-result-loading`、`th18-frame-wait`、`th18-keyboard-input` |
+| `toolchains/legacy/acl-out/` | 原 `th18-acl-out` 的权限排查输出 | 原文件保留 |
+
+工作树用 `git worktree move` 迁移，Git 登记已随目录更新；27 个已有的 CMake 构建目录已在新路径重新生成配置，未重编译程序。主工作区和 `ports/th18/portable/run.cmd` 的位置保持原入口。旧聊天中的 `playground/th18-xxx` 路径应改用上表路径；新工作树也放入对应分类，不在项目外留下同名跳转目录。
+
 ## 已配置的基础工具
 
 ### Ghidra 12.2 PUBLIC — `toolchains/ghidra_12.2_PUBLIC/`
