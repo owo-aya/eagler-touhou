@@ -1,5 +1,6 @@
 #include <d3d9.h>
 #include <cmath>
+#include <cstring>
 
 #include "platform/gfx.h"
 #include "presentation/anm.h"
@@ -81,6 +82,28 @@ static void release_scene_surface() {
     g_scene_surface = nullptr;
     g_scene_texture = nullptr;
     g_backbuffer = nullptr;
+}
+
+HRESULT gfx_read_scene(uint32_t* pixels, uint32_t& width, uint32_t& height) {
+    D3DSURFACE_DESC description{};
+    g_scene_surface->GetDesc(&description);
+    width=description.Width;height=description.Height;
+    IDirect3DSurface9* surface=nullptr;
+    HRESULT result=g_dev->CreateOffscreenPlainSurface(width,height,description.Format,
+        D3DPOOL_SYSTEMMEM,&surface,nullptr);
+    if(FAILED(result))return result;
+    result=g_dev->GetRenderTargetData(g_scene_surface,surface);
+    if(SUCCEEDED(result)) {
+        D3DLOCKED_RECT locked{};
+        result=surface->LockRect(&locked,nullptr,D3DLOCK_READONLY);
+        if(SUCCEEDED(result)) {
+            for(uint32_t y=0;y<height;++y)
+                std::memcpy(pixels+y*width,static_cast<const uint8_t*>(locked.pBits)+y*locked.Pitch,width*4);
+            surface->UnlockRect();
+        }
+    }
+    surface->Release();
+    return result;
 }
 
 static void initialize_anm_device_state() {

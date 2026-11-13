@@ -11,6 +11,7 @@
 
 #include "core/input.h"
 #include "platform/input.h"
+#include "platform/gfx.h"
 #include "storage/storage.h"
 
 namespace {
@@ -110,7 +111,9 @@ uint32_t xinput_buttons(const XINPUT_GAMEPAD& pad) {
 }
 }
 
-int input_devices_init(HINSTANCE instance, HWND window) {
+int input_devices_init() {
+    const HINSTANCE instance = GetModuleHandleW(nullptr);
+    const HWND window = gfx_hwnd();
     g_input_window = window;
     HRESULT result = DirectInput8Create(instance,DIRECTINPUT_VERSION,IID_IDirectInput8W,
                                         reinterpret_cast<void**>(&g_direct_input),nullptr);

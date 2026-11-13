@@ -21,6 +21,7 @@
 #include "presentation/title.h"
 #include "presentation/msg.h"
 #include "presentation/sound.h"
+#include "platform/gfx.h"
 #include "replay/replay.h"
 
 namespace {
@@ -254,6 +255,11 @@ void publish(ComparePhase phase) {
     input = channel->input;
     initialized = channel->initialize != 0;
     if (initialized) rng_reset(uint16_t(channel->seed));
+    if(channel->capture) {
+        channel->capture_result=gfx_read_scene(channel->image,channel->image_width,channel->image_height);
+        channel->capture=0;
+        initialized=true;
+    }
     // Initialization acknowledges another snapshot at the same boundary,
     // before render or the first working frame can consume the new seed.
     } while (initialized && !quitting);
@@ -290,6 +296,9 @@ bool compare_enabled() { return enabled; }
 // publish(MenuReady) returns after seed synchronization and the final resume.
 bool compare_unpaced() { return enabled && started; }
 uint32_t compare_input() { return input; }
+bool compare_device_input() { return enabled && channel->gamepad_mode; }
+uint32_t compare_gamepad_buttons() { return channel->gamepad_buttons; }
+int32_t compare_gamepad_axis(unsigned axis) { return axis==0?channel->gamepad_x:channel->gamepad_y; }
 bool compare_wait_frame() { return !quitting; }
 void compare_end_frame() {
     if (!enabled) return;

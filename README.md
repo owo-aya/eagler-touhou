@@ -4,7 +4,7 @@
 
 **当前阶段：Windows 原生版还原中。** 工程已有游戏流程、资源读取、渲染、音频、自机、敌机、弹幕、卡牌、商店、录像与存档等实现，仍在逐项核对原版并修复差异。编译通过不代表整局行为已达到 1:1；游戏实测由维护者进行。Web Runtime 与统一 Launcher 接入尚未完成。
 
-本工作区位于移植开发分支 `codex/portable`，从本地 `main` 的 `b345935` 建立。当前可构建目标仍为下述 Windows 原生版；SDL3／GLES 与 Wasm 实现尚未开始。目录用途、开发顺序和参考源码见[移植说明](docs/porting.md)。
+本工作区位于移植开发分支 `codex/portable`，从本地 `main` 的 `b345935` 建立。已增加 SDL3 窗口、计时与输入目标，当前仍使用 D3D9／DirectSound；GLES 与 Wasm 待实现。SDL 构建、命令行操作和参考源码见[移植说明](docs/porting.md)。
 
 ## 构建
 

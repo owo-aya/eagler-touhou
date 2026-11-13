@@ -159,4 +159,9 @@ struct Snapshot {
 struct CompareChannel {
     uint32_t input, seed, initialize, quit;
     Snapshot current;
+    // Explicit controller request: read the last presented scene without advancing logic.
+    uint32_t capture, capture_result, image_width, image_height;
+    uint32_t gamepad_mode, gamepad_buttons;
+    int32_t gamepad_x, gamepad_y;
+    uint32_t image[1280 * 960];
 };

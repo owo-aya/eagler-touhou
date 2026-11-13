@@ -5,9 +5,29 @@
 - 分支：`codex/portable`；起点：本地 `main` 的 `b345935`。
 - 本地 worktree：`C:\Users\87804\Documents\playground\th18\worktrees\porting\th18-portable`。
 - 目标：沿用 TH18 已还原的游戏机制，先实现 SDL3／GLES 桌面目标，再编译为 wasm32；Eagler Touhou 启动器接入随后进行。
-- 当前只建立工作区与文档。源码仍为 Windows／x86／D3D9／DirectSound 实现，原生还原尚有未完成项；建立移植分支不改变这些状态。
+- 当前已接通 SDL3 窗口、计时、键盘／手柄采样，仍以 Windows／x86／D3D9／DirectSound 运行；原生还原的未完成项继续保留。
 
-[项目规则](../AGENTS.md)继续适用。源码核对与构建由主代理完成，游戏运行与验收由用户负责。
+[项目规则](../AGENTS.md)继续适用。用户已授权按“开发、自己测试、修复、下一项”推进；测试优先走源码和命令行接口，需要人工操作时交给用户，非必要不使用 computer use。
+
+## SDL 构建与开发操作
+
+官方 SDL3 3.4.2 VC 开发包放在主项目 `toolchains/sdl/SDL3-3.4.2/`。`ports/th18/portable/build-sdl.cmd` 从 Git common-dir 定位该依赖，构建到本工作树 `ports/th18/build/sdl/`；`run-sdl.cmd` 使用主项目的原版素材和本工作树独立用户目录。原生入口继续使用 `build.cmd`／`run.cmd`。
+
+`toolchains/re/control18-build.cmd` 构建 `ports/th18/build/control/control18.exe`，复用现有 TH18 帧边界 IPC，启动参数为 `EXE GAME_DIR USER_DIR`，均可使用绝对路径。游戏初始化到标题可输入状态后暂停，控制命令如下：
+
+| 命令 | 行为 |
+| --- | --- |
+| `p` | 输出当前逻辑帧、菜单、关卡、输入和自机位置 |
+| `n 40` | 推进 40 个逻辑帧，保留真实场景与加载流程 |
+| `u 81` | 直接输入 TH18 动作位，十六进制；此例为射击与向右 |
+| `pad 1008` | SDL 目标通过 SDL 虚拟手柄输入原 XInput 按钮位；此例为 A 与方向右，经过真实 SDL 设备采样及游戏按键映射 |
+| `axis 7849 0` | SDL 虚拟手柄左摇杆 X/Y，范围 -32768～32767，Y 正值向下 |
+| `image PATH.bmp` | 明确请求读回上一绘制帧的场景纹理，原地暂停；图片放本工作树 build 下并按需覆盖 |
+| `q` | 退出控制器拥有的游戏进程 |
+
+输入保持至下一次 `u`／`pad`／`axis` 命令；`u` 切回动作位输入。默认不保存画面或状态。通道新增了按需画面读回及虚拟手柄字段，游戏、`control18` 和旧 `compare18` 均须用本工作树源码重编译。
+
+SDL 与原生目标均已构建。SDL 虚拟手柄已走通标题、选人、进入一面、移动射击、低速、Bomb、暂停恢复及退出；摇杆 X=7848 不触发、7849 触发。直接读回标题、关卡和暂停图像正常；实体键盘／手柄、全部显示模式和普通异步运行的画面仍需继续检查。
 
 ## 内容放在哪里
 

@@ -26,6 +26,7 @@ float gfx_render_scale();
 HRESULT gfx_copy_game_surface(IDirect3DSurface9* destination, const RECT& rectangle, const RECT& source);
 // Boss distortion samples the current full scene (@R), including edge texels.
 IDirect3DTexture9* gfx_sample_scene(); // GPU texture, owned/reset by gfx; caller restores draw state
+HRESULT gfx_read_scene(uint32_t* pixels, uint32_t& width, uint32_t& height);
 HWND gfx_hwnd();
 // 当前1280虚拟画布的原相机pass；clipped对应camera2的+124裁剪viewport。
 void gfx_select_camera(int camera, bool clipped = false);

@@ -26,4 +26,6 @@ __pycache__/
 !/toolchains/re/compare18.cpp
 !/toolchains/re/compare18-build.cmd
 !/toolchains/re/compare_fields.h
+!/toolchains/re/control18.cpp
+!/toolchains/re/control18-build.cmd
 !/toolchains/re/th18_layout.h

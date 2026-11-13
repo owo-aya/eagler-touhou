@@ -7,6 +7,9 @@ bool compare_enabled();
 // Main-loop pacing only: MenuReady publish blocks through seed sync and final resume.
 bool compare_unpaced();
 uint32_t compare_input();
+bool compare_device_input();
+uint32_t compare_gamepad_buttons();
+int32_t compare_gamepad_axis(unsigned axis);
 bool compare_wait_frame();
 void compare_end_frame();
 void compare_checkpoint(uint32_t phase);
