@@ -8,6 +8,9 @@ inline void x87_polar(float angle, float radius, float* destination) {
 }
 // ANM geometry stores both FSINCOS results directly, without an FMUL.
 void x87_sincos(float angle, float* cosine, float* sine);
+// Explicit x87 store boundaries used by shot jitter and random bullet turns.
+void x87_multiply(float value, float scale, float* result);
+void x87_multiply_add(float value, float scale, float addend, float* result);
 
 #if defined(__wasm__)
 // Starts at MSVC's 0x027f; the renderer mirrors D3D device creation with

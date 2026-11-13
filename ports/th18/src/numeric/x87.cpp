@@ -23,6 +23,20 @@ floatx80 multiply_memory_float(floatx80 value, uint32_t memory) {
         return softfloat_propagateNaNExtF80UI(value.signExp, value.signif, 0, 0, &status);
     return extF80_mul(value, f32_to_extF80(memory, &status), &status);
 }
+
+floatx80 add_memory_float(floatx80 value, uint32_t memory) {
+    if ((memory & 0x7fffffffU) > 0x7f800000U) {
+        // FADD m32 uses the same pre-conversion NaN selection as FMUL m32.
+        const floatx80 operand = {
+            0x8000000000000000ULL | (uint64_t(memory & 0x007fffffU) << 40),
+            uint16_t(0x7fffU | ((memory >> 16) & 0x8000U))
+        };
+        return extF80_add(value, operand, &status);
+    }
+    if ((value.signExp & 0x7fffU) == 0x7fffU && (value.signif << 1) != 0)
+        return softfloat_propagateNaNExtF80UI(value.signExp, value.signif, 0, 0, &status);
+    return extF80_add(value, f32_to_extF80(memory, &status), &status);
+}
 }
 
 uint16_t x87_control() { return control_word; }
@@ -38,6 +52,19 @@ void x87_set_control(uint16_t control) {
 void x87_reset() {
     x87_set_control(0x037f);
     status.softfloat_exceptionFlags = 0;
+}
+
+void x87_multiply(float value, float scale, float* result) {
+    const auto input = f32_to_extF80(std::bit_cast<uint32_t>(value), &status);
+    *result = std::bit_cast<float>(extF80_to_f32(
+        multiply_memory_float(input, std::bit_cast<uint32_t>(scale)), &status));
+}
+
+void x87_multiply_add(float value, float scale, float addend, float* result) {
+    const auto input = f32_to_extF80(std::bit_cast<uint32_t>(value), &status);
+    const auto product = multiply_memory_float(input, std::bit_cast<uint32_t>(scale));
+    *result = std::bit_cast<float>(extF80_to_f32(
+        add_memory_float(product, std::bit_cast<uint32_t>(addend)), &status));
 }
 
 void x87_sincos(float angle, float* cosine, float* sine) {
@@ -73,6 +100,35 @@ void x87_polar(float angle, float radius, float* x, float* y) {
     }
 }
 #else
+void x87_multiply(float value, float scale, float* result) {
+#if defined(_MSC_VER)
+    __asm {
+        fld value
+        fmul scale
+        mov eax, result
+        fstp dword ptr [eax]
+    }
+#else
+    __asm__ volatile("flds %1; fmuls %2; fstps %0"
+        : "=m"(*result) : "m"(value), "m"(scale) : "st");
+#endif
+}
+
+void x87_multiply_add(float value, float scale, float addend, float* result) {
+#if defined(_MSC_VER)
+    __asm {
+        fld value
+        fmul scale
+        fadd addend
+        mov eax, result
+        fstp dword ptr [eax]
+    }
+#else
+    __asm__ volatile("flds %1; fmuls %2; fadds %3; fstps %0"
+        : "=m"(*result) : "m"(value), "m"(scale), "m"(addend) : "st");
+#endif
+}
+
 void x87_sincos(float angle, float* cosine, float* sine) {
 #if defined(_MSC_VER)
     __asm {
