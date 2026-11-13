@@ -36,6 +36,7 @@
 
 namespace laser { void clear_lasers(int32_t arg); }  // 定义在文件末尾（原版 0x00449090）
 #include "core/rng.h"
+#include "core/x87.h"
 #include <cmath>
 #include <chrono>
 #include "core/input.h"
@@ -204,15 +205,7 @@ static float bullet_turn_angle(float angle) {
 }
 // 429bc0 writes XY only, rounding after multiplying the x87 trig results.
 static void bullet_polar(float angle,float radius,float* destination) {
-    __asm {
-        fld angle
-        fsincos
-        fmul radius
-        mov eax,destination
-        fstp dword ptr [eax]
-        fmul radius
-        fstp dword ptr [eax+4]
-    }
+    x87_polar(angle,radius,destination);
 }
 // 425b40 is shared by acceleration and stop/turn ET commands.
 static float bullet_resolve_angle(const EnemyBullet& b,float value,float spread) {

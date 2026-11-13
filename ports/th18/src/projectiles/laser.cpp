@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/rng.h"
+#include "core/x87.h"
 #include "platform/gfx.h"
 #include "player/player.h"
 #include "presentation/anm.h"
@@ -118,15 +119,7 @@ void fire_extra(Laser& l,const Extra& x,const Extra& next);
 // 452c90 keeps both trig results in x87 until after the radius multiplication.
 // Shared by Line/Curve motion construction and the axis cancellation callbacks.
 void polar(float angle,float radius,float* destination) {
-    __asm {
-        mov eax,destination
-        fld angle
-        fsincos
-        fmul radius
-        fstp dword ptr [eax]
-        fmul radius
-        fstp dword ptr [eax+4]
-    }
+    x87_polar(angle,radius,destination);
 }
 
 void line_extras(Laser& l) {

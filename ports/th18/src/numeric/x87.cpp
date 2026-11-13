@@ -1,0 +1,80 @@
+#include "core/x87.h"
+
+#if defined(__wasm__)
+#include <bit>
+#include "bochs/fpu/fpu_trans.h"
+
+namespace {
+// MSVC's initial double precision, before device creation or a game FINIT.
+thread_local uint16_t control_word = 0x027f;
+thread_local softfloat_status_t status = {0, 0x3f, 0, false, false, 64, 0};
+
+floatx80 multiply_memory_float(floatx80 value, uint32_t memory) {
+    if ((memory & 0x7fffffffU) > 0x7f800000U) {
+        // FMUL m32 chooses between the original NaNs before quieting them.
+        // FLD-style conversion here would prematurely quiet a signaling operand.
+        const floatx80 operand = {
+            0x8000000000000000ULL | (uint64_t(memory & 0x007fffffU) << 40),
+            uint16_t(0x7fffU | ((memory >> 16) & 0x8000U))
+        };
+        return extF80_mul(value, operand, &status);
+    }
+    if ((value.signExp & 0x7fffU) == 0x7fffU && (value.signif << 1) != 0)
+        return softfloat_propagateNaNExtF80UI(value.signExp, value.signif, 0, 0, &status);
+    return extF80_mul(value, f32_to_extF80(memory, &status), &status);
+}
+}
+
+uint16_t x87_control() { return control_word; }
+
+void x87_set_control(uint16_t control) {
+    control_word = control;
+    const uint8_t precision[] = {32, 80, 64, 80};
+    status.extF80_roundingPrecision = precision[(control >> 8) & 3];
+    status.softfloat_roundingMode = (control >> 10) & 3;
+    status.softfloat_exceptionMasks = control & 0x3f;
+}
+
+void x87_reset() {
+    x87_set_control(0x037f);
+    status.softfloat_exceptionFlags = 0;
+}
+
+void x87_polar(float angle, float radius, float* destination) {
+    const auto input = f32_to_extF80(std::bit_cast<uint32_t>(angle), &status);
+    floatx80 sine, cosine;
+    const int out_of_range = fsincos(input, &sine, &cosine, status);
+    if (out_of_range != 0) {
+        // FSINCOS leaves ST0 unchanged for |angle| >= 2^63. The second
+        // multiply then encounters the empty stack in this two-result caller.
+        cosine = input;
+    }
+    const auto scale = std::bit_cast<uint32_t>(radius);
+    destination[0] = std::bit_cast<float>(extF80_to_f32(multiply_memory_float(cosine, scale), &status));
+    if (out_of_range != 0) {
+        // An empty ST0 produces indefinite regardless of the memory operand.
+        softfloat_raiseFlags(&status, softfloat_flag_invalid);
+        destination[1] = std::bit_cast<float>(0xffc00000U);
+    } else {
+        destination[1] = std::bit_cast<float>(extF80_to_f32(multiply_memory_float(sine, scale), &status));
+    }
+}
+#else
+void x87_polar(float angle, float radius, float* destination) {
+#if defined(_MSC_VER)
+    __asm {
+        fld angle
+        fsincos
+        fmul radius
+        mov eax, destination
+        fstp dword ptr [eax]
+        fmul radius
+        fstp dword ptr [eax+4]
+    }
+#else
+    __asm__ volatile("flds %2; fsincos; fmuls %3; fstps %0; fmuls %3; fstps %1"
+        : "=m"(destination[0]), "=m"(destination[1])
+        : "m"(angle), "m"(radius) : "st", "st(1)");
+#endif
+}
+#endif

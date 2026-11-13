@@ -71,6 +71,8 @@ else()
 endif()
 
 add_executable(th18 WIN32 ${TH18_SOURCES})
+add_subdirectory(src/numeric)
+target_link_libraries(th18 PRIVATE th18_x87)
 target_include_directories(th18 PRIVATE src)
 target_compile_definitions(th18 PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(th18 PRIVATE /utf-8)
