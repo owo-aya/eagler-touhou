@@ -116,8 +116,7 @@ static void apply_display_mode(int mode) {
     }
     SDL_ShowWindow(g_sdl_window);
     SDL_SyncWindow(g_sdl_window);
-    // SDL owns fullscreen; D3D presents into its native window during this
-    // first migration step. The GLES backend will replace this device bridge.
+    // SDL owns fullscreen and the OpenGL drawable's size.
     gfx_set_display_mode(false,backbuffer_width,backbuffer_height);
 #else
     if(g_display_mode>=3 && g_display_mode<=7)GetWindowRect(g_window,&g_window_rect);
@@ -349,7 +348,13 @@ int platform_run(HINSTANCE hinst) {
     const int window_x=*reinterpret_cast<const int32_t*>(storage_config().data+0x54);
     const int window_y=*reinterpret_cast<const int32_t*>(storage_config().data+0x58);
 #ifdef TH18_SDL
-    g_sdl_window=SDL_CreateWindow("TH18 - SDL",640,480,SDL_WINDOW_HIDDEN);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,3);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,0);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE,0);
+    g_sdl_window=SDL_CreateWindow("TH18 - SDL OpenGL",640,480,SDL_WINDOW_HIDDEN|SDL_WINDOW_OPENGL);
     if(!g_sdl_window){storage_log("SDL window: %s",SDL_GetError());SDL_Quit();return 1;}
     SDL_SetWindowPosition(g_sdl_window,
         window_x==INT32_MIN?SDL_WINDOWPOS_CENTERED:window_x,
@@ -569,3 +574,7 @@ int platform_run(HINSTANCE hinst) {
         }
     }
 }
+
+#ifdef TH18_SDL
+SDL_Window* platform_sdl_window() {return g_sdl_window;}
+#endif

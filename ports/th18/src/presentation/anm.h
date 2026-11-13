@@ -57,7 +57,7 @@ struct AnmResource {
     uint32_t sprite_count;       // +0x114
     uint32_t script_count;       // +0x118
     AnmSpriteEntry* sprites;     // +0x11c 原版 0x44 字节/项，共享直接索引表
-    void** segment_textures;     // +0x120 每段一张 IDirect3DTexture9*（本层）
+    void** segment_textures;     // +0x120 每段一个平台纹理句柄
     AnmSegment* segments;        // +0x124 段信息（原版 0x18 字节/段；本层用 AnmSegment）
     volatile int32_t upload_state; // +0x128 0 = 空闲；加载线程与等待线程通过它同步
     AnmScriptEntry* scripts;     // +0x12c 本层已解析的脚本表
@@ -210,7 +210,7 @@ struct AnmVm {
     float    extra_x;            // +0x5f0 调用者位置；游戏坐标不预加画面原点
     float    extra_y;            // +0x5f4
     float    extra_z;            // +0x5f8
-    // +0x5fc 原版未用；本层存当前贴图（IDirect3DTexture9*）。
+    // +0x5fc 原版未用；本层存当前平台纹理句柄。
     const void* texture;         // +0x5fc
     float    combined_rotation[3]; // +0x600 4097d0 返回的根旋转合成结果
 };

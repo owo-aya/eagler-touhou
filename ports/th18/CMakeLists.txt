@@ -24,8 +24,7 @@ set(TH18_SOURCES
     src/core/thread.cpp
     src/platform/win32_app.cpp
     src/platform/gfx_common.cpp
-    src/platform/gfx.cpp
-    src/platform/texture.cpp
+    src/platform/texture_pixels.cpp
     src/resources/dat.cpp
     src/resources/anm_file.cpp
     src/projectiles/laser.cpp
@@ -67,9 +66,9 @@ set(TH18_SOURCES
 
 if(TH18_PLATFORM STREQUAL "sdl")
     find_package(SDL3 CONFIG REQUIRED)
-    list(APPEND TH18_SOURCES src/platform/sdl_input.cpp)
+    list(APPEND TH18_SOURCES src/platform/sdl_input.cpp src/platform/gfx_sdl.cpp)
 else()
-    list(APPEND TH18_SOURCES src/platform/input.cpp)
+    list(APPEND TH18_SOURCES src/platform/input.cpp src/platform/gfx.cpp src/platform/texture.cpp)
 endif()
 
 add_executable(th18 WIN32 ${TH18_SOURCES})
@@ -78,11 +77,11 @@ target_link_libraries(th18 PRIVATE th18_x87)
 target_include_directories(th18 PRIVATE src)
 target_compile_definitions(th18 PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(th18 PRIVATE /utf-8)
-target_link_libraries(th18 PRIVATE d3d9 dsound winmm user32 gdi32 shell32)
+target_link_libraries(th18 PRIVATE dsound winmm user32 gdi32 shell32)
 
 if(TH18_PLATFORM STREQUAL "sdl")
     target_compile_definitions(th18 PRIVATE TH18_SDL)
-    target_link_libraries(th18 PRIVATE SDL3::SDL3)
+    target_link_libraries(th18 PRIVATE SDL3::SDL3 opengl32)
     add_custom_command(TARGET th18 POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:th18>"
@@ -101,6 +100,6 @@ add_custom_command(
 )
 add_custom_target(th18_xinput_import DEPENDS "${TH18_XINPUT_IMPORT_LIB}")
 add_dependencies(th18 th18_xinput_import)
-target_link_libraries(th18 PRIVATE dinput8 dxguid
+target_link_libraries(th18 PRIVATE d3d9 dinput8 dxguid
     "${TH18_XINPUT_IMPORT_LIB}" wbemuuid ole32 oleaut32)
 endif()

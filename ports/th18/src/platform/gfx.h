@@ -17,7 +17,6 @@ void gfx_present();
 bool gfx_raster_wait();
 bool gfx_present_interval_one();
 void gfx_wait_vblank();
-IDirect3DDevice9* gfx_device();
 // The fixed-function states used by TH18 are submitted only through this layer.
 void gfx_set_render_state(D3DRENDERSTATETYPE state, DWORD value);
 void gfx_get_render_state(D3DRENDERSTATETYPE state, DWORD* value);

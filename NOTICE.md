@@ -7,3 +7,5 @@
 本仓库尚未指定源码的开源许可证。公开仓库与本说明不构成对原版内容或第三方代码的重新许可。第三方工具与参考项目的来源见 [docs/toolchains.md](docs/toolchains.md)，各自许可适用范围保持不变。
 
 移植版的 x87 软件运算使用 Bochs 的 FSINCOS 实现及所需 SoftFloat 子集。来源、适用文件与许可证文本见 [数值依赖说明](ports/th18/src/numeric/bochs/README.md)；这些文件保留原作者声明和各自许可。
+
+SDL 图形目标使用 stb_image 解码图片，来源及许可见 [图片解码依赖说明](ports/th18/src/platform/stb/README.md)。

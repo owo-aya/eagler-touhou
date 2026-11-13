@@ -10,3 +10,8 @@ int platform_frame_wait_slot();
 int platform_display_mode();
 float platform_display_scale();
 void platform_set_display_mode(int mode); // 456ec8: apply at the next outer-loop rebuild.
+
+#ifdef TH18_SDL
+struct SDL_Window;
+SDL_Window* platform_sdl_window();
+#endif

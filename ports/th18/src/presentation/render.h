@@ -2,7 +2,7 @@
 #include <cstdint>
 
 // D3D9 绘制层（原版 th18.exe）。
-// 设备来源：移植版统一走 platform/gfx.h 的 gfx_device()，本层不保存第二份设备全局；
+// 移植版通过 platform/gfx.h 提交状态和顶点，本层不保存设备全局；
 // 下面记录原版全局名只为对照反编译。
 //   DAT_004ccdf8 = IDirect3DDevice9*
 //   DAT_004ccdf4 = IDirect3D9*

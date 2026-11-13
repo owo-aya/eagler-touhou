@@ -1,8 +1,12 @@
 #include "platform/gfx.h"
+#include "platform/texture_pixels.h"
 #include "resources/anm_file.h"
 #include "storage/storage.h"
 #include <algorithm>
 #include <cstring>
+
+// Native-only device access for D3DX image upload.
+IDirect3DDevice9* gfx_device();
 
 namespace {
 // Native DAT_004b4944 / DAT_004b4920: ANM formats and byte widths.
@@ -30,63 +34,7 @@ void fill_transparent_rgb(IDirect3DTexture9* texture)
     surface->GetDesc(&description);
     D3DLOCKED_RECT locked;
     surface->LockRect(&locked, nullptr, 0);
-    // 4858e0: only alpha-bearing neighbours contribute, in-place, left/right/up/down.
-    if (description.Format == D3DFMT_A8R8G8B8 || description.Format == D3DFMT_UNKNOWN)
-    for (UINT y = 0; y < description.Height; ++y) {
-        auto* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch);
-        for (UINT x = 0; x < description.Width; ++x) {
-            if (row[x] >> 24) continue;
-            uint32_t red = 0, green = 0, blue = 0, count = 0;
-            const auto accumulate = [&](uint32_t color) {
-                if (color >> 24) {
-                    red += (color >> 16) & 255;
-                    green += (color >> 8) & 255;
-                    blue += color & 255;
-                    ++count;
-                }
-            };
-            if (x != 0) accumulate(row[x - 1]);
-            if (x + 1 < description.Width) accumulate(row[x + 1]);
-            if (y != 0) accumulate(*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(row + x) - locked.Pitch));
-            if (y + 1 < description.Height) accumulate(*reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(row + x) + locked.Pitch));
-            if (count > 1) { red /= count; green /= count; blue /= count; }
-            row[x] = (red << 16) | (green << 8) | blue;
-        }
-    }
-    if (description.Format == D3DFMT_A1R5G5B5 || description.Format == D3DFMT_A4R4G4B4 ||
-        description.Format == D3DFMT_A8R3G3B2) {
-        const uint32_t alpha_mask = description.Format == D3DFMT_A1R5G5B5 ? 0x8000 :
-            description.Format == D3DFMT_A4R4G4B4 ? 0xf000 : 0xff00;
-        const int red_shift = description.Format == D3DFMT_A1R5G5B5 ? 10 :
-            description.Format == D3DFMT_A4R4G4B4 ? 8 : 5;
-        const int green_shift = description.Format == D3DFMT_A1R5G5B5 ? 5 :
-            description.Format == D3DFMT_A4R4G4B4 ? 4 : 2;
-        const uint32_t channel_mask = description.Format == D3DFMT_A1R5G5B5 ? 31 :
-            description.Format == D3DFMT_A4R4G4B4 ? 15 : 7;
-        const uint32_t blue_mask = description.Format == D3DFMT_A8R3G3B2 ? 3 : channel_mask;
-        for (UINT y = 0; y < description.Height; ++y) {
-            auto* row = reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(locked.pBits) + y * locked.Pitch);
-            for (UINT x = 0; x < description.Width; ++x) {
-                if (row[x] & alpha_mask) continue;
-                uint32_t red = 0, green = 0, blue = 0, count = 0;
-                const auto accumulate = [&](uint16_t color) {
-                    if (color & alpha_mask) {
-                        red += (color >> red_shift) & channel_mask;
-                        green += (color >> green_shift) & channel_mask;
-                        blue += color & blue_mask;
-                        ++count;
-                    }
-                };
-                if (x != 0) accumulate(row[x - 1]);
-                if (x + 1 < description.Width) accumulate(row[x + 1]);
-                if (y != 0) accumulate(*reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(row + x) - locked.Pitch));
-                if (y + 1 < description.Height) accumulate(*reinterpret_cast<uint16_t*>(reinterpret_cast<uint8_t*>(row + x) + locked.Pitch));
-                if (count > 1) { red /= count; green /= count; blue /= count; }
-                row[x] = static_cast<uint16_t>((row[x] & alpha_mask) |
-                    (red << red_shift) | (green << green_shift) | blue);
-            }
-        }
-    }
+    gfx_fill_transparent_rgb(locked.pBits,description.Width,description.Height,locked.Pitch,description.Format);
     surface->UnlockRect();
     surface->Release();
 }
