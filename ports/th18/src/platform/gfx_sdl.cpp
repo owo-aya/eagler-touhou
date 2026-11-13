@@ -50,23 +50,23 @@ GL_FUNCTIONS(DECLARE_GL)
 struct Texture {
     GLuint id=0,framebuffer=0;
     int width,height;
-    D3DFORMAT format;
+    GfxPixelFormat format;
     int references=1;
 };
 struct Depth {GLuint id;int references=1;};
 SDL_GLContext context;
-HWND window_handle;
+void* window_handle;
 HMODULE d3dx_math;
 Texture *scene,*sample,*bound_texture;
 Depth* depth_surface;
 GLuint program,vertices,vertex_array;
 float render_scale=1;
 bool reset_pending,interval_one;
-D3DCOLOR clear_color=0xff000000;
-DWORD render_state[256],texture_stage[33],sampler[14],vertex_format;
-D3DMATRIX transforms[257];
-D3DVIEWPORT9 viewport;
-RECT scissor;
+uint32_t clear_color=0xff000000;
+uint32_t render_state[256],texture_stage[33],sampler[14],vertex_format;
+GfxMatrix transforms[257];
+GfxViewport viewport;
+GfxRect scissor;
 enum Uniform {
     World,View,Projection,TextureMatrix,Viewport,Transformed,TextureTransform,
     FogEnabled,FogRange,FogStart,FogEnd,FogColor,HasTexture,Factor,
@@ -134,15 +134,15 @@ GLuint compile_shader(GLenum kind,const char* source) {
     return shader;
 }
 
-Texture* create_texture(int width,int height,D3DFORMAT format,const uint32_t* pixels=nullptr) {
+Texture* create_texture(int width,int height,GfxPixelFormat format,const uint32_t* pixels=nullptr) {
     auto* texture=new Texture{0,0,width,height,format};
     glGenTextures(1,&texture->id);glBindTexture(GL_TEXTURE_2D,texture->id);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
-    const GLint internal_format=format==D3DFMT_A4R4G4B4?GL_RGBA4:
-        format==D3DFMT_R5G6B5?GL_RGB565:GL_RGBA8;
+    const GLint internal_format=format==GfxArgb4444?GL_RGBA4:
+        format==GfxRgb565?GL_RGB565:GL_RGBA8;
     glTexImage2D(GL_TEXTURE_2D,0,internal_format,width,height,0,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
     return texture;
 }
@@ -165,12 +165,12 @@ void reset_state() {
     std::memset(render_state,0,sizeof(render_state));
     std::memset(texture_stage,0,sizeof(texture_stage));
     std::memset(sampler,0,sizeof(sampler));
-    render_state[D3DRS_ZENABLE]=TRUE;render_state[D3DRS_ZWRITEENABLE]=TRUE;
-    render_state[D3DRS_ZFUNC]=D3DCMP_LESSEQUAL;render_state[D3DRS_TEXTUREFACTOR]=0xffffffff;
-    texture_stage[D3DTSS_COLOROP]=D3DTOP_MODULATE;
-    texture_stage[D3DTSS_ALPHAOP]=D3DTOP_SELECTARG1;
-    texture_stage[D3DTSS_COLORARG1]=texture_stage[D3DTSS_ALPHAARG1]=D3DTA_TEXTURE;
-    texture_stage[D3DTSS_COLORARG2]=texture_stage[D3DTSS_ALPHAARG2]=D3DTA_CURRENT;
+    render_state[GfxDepthTest]=true;render_state[GfxDepthWrite]=true;
+    render_state[GfxDepthCompare]=GfxLessEqual;render_state[GfxTextureFactor]=0xffffffff;
+    texture_stage[GfxColorOperation]=GfxModulate;
+    texture_stage[GfxAlphaOperation]=GfxSelectArgument1;
+    texture_stage[GfxColorArgument1]=texture_stage[GfxAlphaArgument1]=GfxTexture;
+    texture_stage[GfxColorArgument2]=texture_stage[GfxAlphaArgument2]=GfxCurrent;
     for(auto& matrix:transforms) {
         matrix={};matrix._11=matrix._22=matrix._33=matrix._44=1;
     }
@@ -179,10 +179,10 @@ void reset_state() {
 
 void create_scene() {
     render_scale=platform_display_scale();
-    scene=create_texture(int(640*render_scale),int(480*render_scale),D3DFMT_A8R8G8B8);
-    sample=create_texture(scene->width,scene->height,D3DFMT_A8R8G8B8);
+    scene=create_texture(int(640*render_scale),int(480*render_scale),GfxArgb8888);
+    sample=create_texture(scene->width,scene->height,GfxArgb8888);
     framebuffer(sample);bind_scene();
-    viewport={0,0,DWORD(scene->width),DWORD(scene->height),0,1};
+    viewport={0,0,uint32_t(scene->width),uint32_t(scene->height),0,1};
     gfx_create_camera_state();
 }
 
@@ -194,28 +194,28 @@ void release_scene() {
 }
 
 void enable(GLenum state,bool value) {if(value)glEnable(state);else glDisable(state);}
-float as_float(DWORD value) {float result;std::memcpy(&result,&value,4);return result;}
-void color_uniform(Uniform field,DWORD color) {
+float as_float(uint32_t value) {float result;std::memcpy(&result,&value,4);return result;}
+void color_uniform(Uniform field,uint32_t color) {
     pUniform4f(uniforms[field],float(color>>16&255)/255,float(color>>8&255)/255,
                float(color&255)/255,float(color>>24)/255);
 }
-GLenum blend_factor(DWORD value) {
+GLenum blend_factor(uint32_t value) {
     const GLenum factors[]={0,GL_ZERO,GL_ONE,GL_SRC_COLOR,GL_ONE_MINUS_SRC_COLOR,
         GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_DST_ALPHA,GL_ONE_MINUS_DST_ALPHA,
         GL_DST_COLOR,GL_ONE_MINUS_DST_COLOR,GL_SRC_ALPHA_SATURATE};
     return factors[value];
 }
-GLenum blend_operation(DWORD value) {
+GLenum blend_operation(uint32_t value) {
     const GLenum operations[]={0,GL_FUNC_ADD,GL_FUNC_SUBTRACT,GL_FUNC_REVERSE_SUBTRACT,GL_MIN,GL_MAX};
     return operations[value];
 }
-GLenum texture_address(DWORD value) {
+GLenum texture_address(uint32_t value) {
     const GLenum modes[]={0,GL_REPEAT,GL_MIRRORED_REPEAT,GL_CLAMP_TO_EDGE};
     return modes[value];
 }
 }
 
-bool gfx_init(HWND hwnd) {
+bool gfx_init(void* hwnd) {
     window_handle=hwnd;
     context=SDL_GL_CreateContext(platform_sdl_window());
     if(!context){storage_log("OpenGL context: %s",SDL_GetError());return false;}
@@ -264,9 +264,9 @@ bool gfx_begin() {
 }
 void gfx_clear() {
     anm_flush_batch();bind_scene();
-    viewport={0,0,DWORD(scene->width),DWORD(scene->height),0,1};
-    render_state[D3DRS_SCISSORTESTENABLE]=FALSE;
-    gfx_clear_surface(D3DCLEAR_TARGET,clear_color,1);
+    viewport={0,0,uint32_t(scene->width),uint32_t(scene->height),0,1};
+    render_state[GfxScissor]=false;
+    gfx_clear_surface(GfxClearColor,clear_color,1);
     gfx_select_camera(2);
 }
 void gfx_end() {
@@ -279,27 +279,27 @@ void gfx_end() {
     pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(scene));
     // Scene row zero represents the top, matching ANM uploads and copy RECTs.
     pBlitFramebuffer(0,0,scene->width,scene->height,x,y+draw_height,x+draw_width,y,GL_COLOR_BUFFER_BIT,GL_NEAREST);
-    viewport={0,0,DWORD(width),DWORD(height),0,1};render_state[D3DRS_SCISSORTESTENABLE]=FALSE;
+    viewport={0,0,uint32_t(width),uint32_t(height),0,1};render_state[GfxScissor]=false;
 }
 void gfx_present() {SDL_GL_SwapWindow(platform_sdl_window());}
 bool gfx_raster_wait() {return false;}
 bool gfx_present_interval_one() {return interval_one;}
 void gfx_wait_vblank() {} // SDL swap interval owns the portable presentation wait.
 float gfx_render_scale() {return render_scale;}
-HWND gfx_hwnd() {return window_handle;}
-void gfx_set_clear_color(D3DCOLOR color) {clear_color=color;}
+void* gfx_native_window() {return window_handle;}
+void gfx_set_clear_color(uint32_t color) {clear_color=color;}
 
-void gfx_set_render_state(D3DRENDERSTATETYPE state,DWORD value) {render_state[state]=value;}
-void gfx_get_render_state(D3DRENDERSTATETYPE state,DWORD* value) {*value=render_state[state];}
-void gfx_set_texture_stage(D3DTEXTURESTAGESTATETYPE state,DWORD value) {texture_stage[state]=value;}
-void gfx_set_sampler_state(D3DSAMPLERSTATETYPE state,DWORD value) {sampler[state]=value;}
-void gfx_get_sampler_state(D3DSAMPLERSTATETYPE state,DWORD* value) {*value=sampler[state];}
-void gfx_set_transform(D3DTRANSFORMSTATETYPE state,const D3DMATRIX* value) {transforms[state]=*value;}
-void gfx_get_transform(D3DTRANSFORMSTATETYPE state,D3DMATRIX* value) {*value=transforms[state];}
-void gfx_set_viewport(const D3DVIEWPORT9* value) {viewport=*value;}
-void gfx_get_viewport(D3DVIEWPORT9* value) {*value=viewport;}
-void gfx_set_scissor(const RECT* value) {scissor=*value;}
-void gfx_set_vertex_format(DWORD value) {vertex_format=value;}
+void gfx_set_render_state(GfxRenderState state,uint32_t value) {render_state[state]=value;}
+void gfx_get_render_state(GfxRenderState state,uint32_t* value) {*value=render_state[state];}
+void gfx_set_texture_stage(GfxTextureStage state,uint32_t value) {texture_stage[state]=value;}
+void gfx_set_sampler_state(GfxSamplerState state,uint32_t value) {sampler[state]=value;}
+void gfx_get_sampler_state(GfxSamplerState state,uint32_t* value) {*value=sampler[state];}
+void gfx_set_transform(GfxTransform state,const GfxMatrix* value) {transforms[state]=*value;}
+void gfx_get_transform(GfxTransform state,GfxMatrix* value) {*value=transforms[state];}
+void gfx_set_viewport(const GfxViewport* value) {viewport=*value;}
+void gfx_get_viewport(GfxViewport* value) {*value=viewport;}
+void gfx_set_scissor(const GfxRect* value) {scissor=*value;}
+void gfx_set_vertex_format(uint32_t value) {vertex_format=value;}
 void gfx_set_texture(const void* handle) {
     auto* texture=static_cast<Texture*>(const_cast<void*>(handle));
     if(texture)++texture->references;
@@ -312,7 +312,7 @@ void gfx_release_texture(void* handle) {
     if(texture->framebuffer)pDeleteFramebuffers(1,&texture->framebuffer);
     glDeleteTextures(1,&texture->id);delete texture;
 }
-void* gfx_create_depth_surface(UINT width,UINT height) {
+void* gfx_create_depth_surface(uint32_t width,uint32_t height) {
     auto* depth=new Depth;
     pGenRenderbuffers(1,&depth->id);pBindRenderbuffer(GL_RENDERBUFFER,depth->id);
     pRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT16,width,height);
@@ -331,88 +331,88 @@ void gfx_release_depth_surface(void* handle) {
     pDeleteRenderbuffers(1,&depth->id);delete depth;
 }
 
-void gfx_clear_surface(DWORD flags,D3DCOLOR color,float depth) {
+void gfx_clear_surface(uint32_t flags,uint32_t color,float depth) {
     bind_scene();glEnable(GL_SCISSOR_TEST);
-    RECT area{LONG(viewport.X),LONG(viewport.Y),LONG(viewport.X+viewport.Width),LONG(viewport.Y+viewport.Height)};
-    if(render_state[D3DRS_SCISSORTESTENABLE]) {
+    GfxRect area{int32_t(viewport.X),int32_t(viewport.Y),int32_t(viewport.X+viewport.Width),int32_t(viewport.Y+viewport.Height)};
+    if(render_state[GfxScissor]) {
         area.left=std::max(area.left,scissor.left);area.top=std::max(area.top,scissor.top);
         area.right=std::min(area.right,scissor.right);area.bottom=std::min(area.bottom,scissor.bottom);
     }
     glScissor(area.left,area.top,area.right-area.left,area.bottom-area.top);
     glDepthMask(GL_TRUE);glClearDepth(depth);
     glClearColor(float(color>>16&255)/255,float(color>>8&255)/255,float(color&255)/255,float(color>>24)/255);
-    glClear((flags&D3DCLEAR_TARGET?GL_COLOR_BUFFER_BIT:0)|(flags&D3DCLEAR_ZBUFFER?GL_DEPTH_BUFFER_BIT:0));
+    glClear((flags&GfxClearColor?GL_COLOR_BUFFER_BIT:0)|(flags&GfxClearDepth?GL_DEPTH_BUFFER_BIT:0));
 }
 
-void gfx_draw_vertices(D3DPRIMITIVETYPE type,UINT count,const void* data,UINT stride) {
+void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_t stride) {
     bind_scene();glViewport(viewport.X,viewport.Y,viewport.Width,viewport.Height);
     glDepthRange(viewport.MinZ,viewport.MaxZ);
-    enable(GL_SCISSOR_TEST,render_state[D3DRS_SCISSORTESTENABLE]!=0);
+    enable(GL_SCISSOR_TEST,render_state[GfxScissor]!=0);
     glScissor(scissor.left,scissor.top,scissor.right-scissor.left,scissor.bottom-scissor.top);
-    enable(GL_DEPTH_TEST,render_state[D3DRS_ZENABLE]!=0);
-    glDepthMask(render_state[D3DRS_ZWRITEENABLE]?GL_TRUE:GL_FALSE);
-    glDepthFunc(GL_NEVER+render_state[D3DRS_ZFUNC]-1);
+    enable(GL_DEPTH_TEST,render_state[GfxDepthTest]!=0);
+    glDepthMask(render_state[GfxDepthWrite]?GL_TRUE:GL_FALSE);
+    glDepthFunc(GL_NEVER+render_state[GfxDepthCompare]-1);
     glDisable(GL_CULL_FACE);
-    enable(GL_BLEND,render_state[D3DRS_ALPHABLENDENABLE]!=0);
-    const bool separate=render_state[D3DRS_SEPARATEALPHABLENDENABLE]!=0;
-    pBlendFuncSeparate(blend_factor(render_state[D3DRS_SRCBLEND]),blend_factor(render_state[D3DRS_DESTBLEND]),
-        blend_factor(render_state[separate?D3DRS_SRCBLENDALPHA:D3DRS_SRCBLEND]),
-        blend_factor(render_state[separate?D3DRS_DESTBLENDALPHA:D3DRS_DESTBLEND]));
-    pBlendEquationSeparate(blend_operation(render_state[D3DRS_BLENDOP]),
-        blend_operation(render_state[separate?D3DRS_BLENDOPALPHA:D3DRS_BLENDOP]));
+    enable(GL_BLEND,render_state[GfxBlend]!=0);
+    const bool separate=render_state[GfxSeparateAlphaBlend]!=0;
+    pBlendFuncSeparate(blend_factor(render_state[GfxSourceBlend]),blend_factor(render_state[GfxDestinationBlend]),
+        blend_factor(render_state[separate?GfxSourceAlphaBlend:GfxSourceBlend]),
+        blend_factor(render_state[separate?GfxDestinationAlphaBlend:GfxDestinationBlend]));
+    pBlendEquationSeparate(blend_operation(render_state[GfxBlendOperation]),
+        blend_operation(render_state[separate?GfxAlphaBlendOperation:GfxBlendOperation]));
     glBindTexture(GL_TEXTURE_2D,bound_texture?bound_texture->id:0);
     if(bound_texture) {
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,sampler[D3DSAMP_MINFILTER]==D3DTEXF_POINT?GL_NEAREST:GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,sampler[D3DSAMP_MAGFILTER]==D3DTEXF_POINT?GL_NEAREST:GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,texture_address(sampler[D3DSAMP_ADDRESSU]));
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,texture_address(sampler[D3DSAMP_ADDRESSV]));
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,sampler[GfxMinFilter]==GfxPoint?GL_NEAREST:GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,sampler[GfxMagFilter]==GfxPoint?GL_NEAREST:GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,texture_address(sampler[GfxAddressU]));
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,texture_address(sampler[GfxAddressV]));
     }
     pUseProgram(program);
-    pUniformMatrix4fv(uniforms[World],1,GL_FALSE,&transforms[D3DTS_WORLD]._11);
-    pUniformMatrix4fv(uniforms[View],1,GL_FALSE,&transforms[D3DTS_VIEW]._11);
-    pUniformMatrix4fv(uniforms[Projection],1,GL_FALSE,&transforms[D3DTS_PROJECTION]._11);
-    pUniformMatrix4fv(uniforms[TextureMatrix],1,GL_FALSE,&transforms[D3DTS_TEXTURE0]._11);
+    pUniformMatrix4fv(uniforms[World],1,GL_FALSE,&transforms[GfxWorld]._11);
+    pUniformMatrix4fv(uniforms[View],1,GL_FALSE,&transforms[GfxView]._11);
+    pUniformMatrix4fv(uniforms[Projection],1,GL_FALSE,&transforms[GfxProjection]._11);
+    pUniformMatrix4fv(uniforms[TextureMatrix],1,GL_FALSE,&transforms[GfxTextureMatrix]._11);
     pUniform4f(uniforms[Viewport],float(viewport.X),float(viewport.Y),float(viewport.Width),float(viewport.Height));
-    const bool screen=(vertex_format&D3DFVF_POSITION_MASK)==D3DFVF_XYZRHW;
+    const bool screen=(vertex_format&GfxPositionMask)==GfxScreenPosition;
     pUniform1i(uniforms[Transformed],screen);
-    pUniform1i(uniforms[TextureTransform],texture_stage[D3DTSS_TEXTURETRANSFORMFLAGS]==D3DTTFF_COUNT2);
-    pUniform1i(uniforms[FogEnabled],render_state[D3DRS_FOGENABLE]!=0);
-    pUniform1i(uniforms[FogRange],render_state[D3DRS_RANGEFOGENABLE]!=0);
-    pUniform1f(uniforms[FogStart],as_float(render_state[D3DRS_FOGSTART]));
-    pUniform1f(uniforms[FogEnd],as_float(render_state[D3DRS_FOGEND]));
-    color_uniform(FogColor,render_state[D3DRS_FOGCOLOR]);color_uniform(Factor,render_state[D3DRS_TEXTUREFACTOR]);
+    pUniform1i(uniforms[TextureTransform],texture_stage[GfxTextureTransform]==GfxTextureCoordinates2);
+    pUniform1i(uniforms[FogEnabled],render_state[GfxFog]!=0);
+    pUniform1i(uniforms[FogRange],render_state[GfxRangeFog]!=0);
+    pUniform1f(uniforms[FogStart],as_float(render_state[GfxFogStart]));
+    pUniform1f(uniforms[FogEnd],as_float(render_state[GfxFogEnd]));
+    color_uniform(FogColor,render_state[GfxFogColor]);color_uniform(Factor,render_state[GfxTextureFactor]);
     pUniform1i(uniforms[HasTexture],bound_texture!=nullptr);
-    pUniform1i(uniforms[ColorOp],texture_stage[D3DTSS_COLOROP]);
-    pUniform1i(uniforms[ColorArg1],texture_stage[D3DTSS_COLORARG1]);
-    pUniform1i(uniforms[ColorArg2],texture_stage[D3DTSS_COLORARG2]);
-    pUniform1i(uniforms[AlphaOp],texture_stage[D3DTSS_ALPHAOP]);
-    pUniform1i(uniforms[AlphaArg1],texture_stage[D3DTSS_ALPHAARG1]);
-    pUniform1i(uniforms[AlphaArg2],texture_stage[D3DTSS_ALPHAARG2]);
-    pUniform1i(uniforms[AlphaTest],render_state[D3DRS_ALPHATESTENABLE]!=0);
-    pUniform1f(uniforms[AlphaRef],float(render_state[D3DRS_ALPHAREF]));
+    pUniform1i(uniforms[ColorOp],texture_stage[GfxColorOperation]);
+    pUniform1i(uniforms[ColorArg1],texture_stage[GfxColorArgument1]);
+    pUniform1i(uniforms[ColorArg2],texture_stage[GfxColorArgument2]);
+    pUniform1i(uniforms[AlphaOp],texture_stage[GfxAlphaOperation]);
+    pUniform1i(uniforms[AlphaArg1],texture_stage[GfxAlphaArgument1]);
+    pUniform1i(uniforms[AlphaArg2],texture_stage[GfxAlphaArgument2]);
+    pUniform1i(uniforms[AlphaTest],render_state[GfxAlphaTest]!=0);
+    pUniform1f(uniforms[AlphaRef],float(render_state[GfxAlphaReference]));
     const GLenum topologies[]={0,GL_POINTS,GL_LINES,GL_LINE_STRIP,GL_TRIANGLES,GL_TRIANGLE_STRIP,GL_TRIANGLE_FAN};
-    const UINT vertex_count=type==D3DPT_TRIANGLELIST?count*3:type==D3DPT_LINESTRIP?count+1:count+2;
+    const uint32_t vertex_count=type==GfxTriangles?count*3:type==GfxLineStrip?count+1:count+2;
     pBindVertexArray(vertex_array);pBindBuffer(GL_ARRAY_BUFFER,vertices);
     pBufferData(GL_ARRAY_BUFFER,vertex_count*stride,data,GL_STREAM_DRAW);
     pEnableVertexAttribArray(0);pVertexAttribPointer(0,screen?4:3,GL_FLOAT,GL_FALSE,stride,nullptr);
     uintptr_t offset=screen?16:12;
-    if(vertex_format&D3DFVF_DIFFUSE) {
+    if(vertex_format&GfxVertexColor) {
         pEnableVertexAttribArray(1);pVertexAttribPointer(1,4,GL_UNSIGNED_BYTE,GL_TRUE,stride,reinterpret_cast<void*>(offset));offset+=4;
     } else {pDisableVertexAttribArray(1);pVertexAttrib4f(1,1,1,1,1);}
-    if(vertex_format&D3DFVF_TEX1) {
+    if(vertex_format&GfxTextureCoordinates) {
         pEnableVertexAttribArray(2);pVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(offset));
     } else {pDisableVertexAttribArray(2);pVertexAttrib4f(2,0,0,0,1);}
     glDrawArrays(topologies[type],0,vertex_count);
 }
 
-HRESULT gfx_read_scene(uint32_t* pixels,uint32_t& width,uint32_t& height) {
+int32_t gfx_read_scene(uint32_t* pixels,uint32_t& width,uint32_t& height) {
     width=scene->width;height=scene->height;
     pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(scene));
     glReadPixels(0,0,width,height,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
-    return S_OK;
+    return 0;
 }
 
-void gfx_copy_scene_texture(void* handle,const RECT& destination,const RECT& source,bool opaque) {
+void gfx_copy_scene_texture(void* handle,const GfxRect& destination,const GfxRect& source,bool opaque) {
     auto* texture=static_cast<Texture*>(handle);
     const int source_width=source.right-source.left,source_height=source.bottom-source.top;
     const int width=destination.right-destination.left,height=destination.bottom-destination.top;
@@ -424,7 +424,7 @@ void gfx_copy_scene_texture(void* handle,const RECT& destination,const RECT& sou
         // blit uses pixel centres and selects different texels when scaling.
         uint32_t pixel=input[size_t(y*source_height/height)*source_width+x*source_width/width];
         if(opaque)pixel|=0xff000000u;
-        if(texture->format==D3DFMT_A4R4G4B4)pixel=((pixel>>4)&0x0f0f0f0f)*17u;
+        if(texture->format==GfxArgb4444)pixel=((pixel>>4)&0x0f0f0f0f)*17u;
         output[size_t(y)*width+x]=pixel;
     }
     glBindTexture(GL_TEXTURE_2D,texture->id);
@@ -437,37 +437,37 @@ const void* gfx_sample_scene() {
     pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(scene));glDisable(GL_SCISSOR_TEST);
     pBlitFramebuffer(0,0,scene->width,scene->height,0,0,sample->width,sample->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
     bind_scene();
-    viewport={0,0,DWORD(scene->width),DWORD(scene->height),0,1};
-    render_state[D3DRS_SCISSORTESTENABLE]=FALSE;render_state[D3DRS_ZENABLE]=FALSE;
-    render_state[D3DRS_CULLMODE]=D3DCULL_NONE;
-    render_state[D3DRS_ALPHABLENDENABLE]=render_state[D3DRS_ALPHATESTENABLE]=TRUE;
-    render_state[D3DRS_SRCBLENDALPHA]=D3DBLEND_SRCALPHA;
-    render_state[D3DRS_DESTBLENDALPHA]=D3DBLEND_ONE;render_state[D3DRS_BLENDOPALPHA]=D3DBLENDOP_ADD;
-    texture_stage[D3DTSS_COLOROP]=texture_stage[D3DTSS_ALPHAOP]=D3DTOP_MODULATE;
-    texture_stage[D3DTSS_COLORARG1]=texture_stage[D3DTSS_ALPHAARG1]=D3DTA_TEXTURE;
-    vertex_format=D3DFVF_XYZRHW|D3DFVF_TEX1;
+    viewport={0,0,uint32_t(scene->width),uint32_t(scene->height),0,1};
+    render_state[GfxScissor]=false;render_state[GfxDepthTest]=false;
+    render_state[GfxCull]=GfxCullNone;
+    render_state[GfxBlend]=render_state[GfxAlphaTest]=true;
+    render_state[GfxSourceAlphaBlend]=GfxSourceAlpha;
+    render_state[GfxDestinationAlphaBlend]=GfxBlendOne;render_state[GfxAlphaBlendOperation]=GfxBlendAdd;
+    texture_stage[GfxColorOperation]=texture_stage[GfxAlphaOperation]=GfxModulate;
+    texture_stage[GfxColorArgument1]=texture_stage[GfxAlphaArgument1]=GfxTexture;
+    vertex_format=GfxScreenPosition|GfxTextureCoordinates;
     anm_reset_blend_cache();anm_flush_batch();gfx_set_texture(nullptr);
     return sample;
 }
 
 namespace {
-struct PixelLayout {D3DFORMAT format;int bytes;};
-const PixelLayout layouts[]={{D3DFMT_UNKNOWN,0},{D3DFMT_A8R8G8B8,4},{D3DFMT_UNKNOWN,0},
-    {D3DFMT_R5G6B5,2},{D3DFMT_UNKNOWN,0},{D3DFMT_A4R4G4B4,2},{D3DFMT_UNKNOWN,0},{D3DFMT_L8,1}};
+struct PixelLayout {GfxPixelFormat format;int bytes;};
+const PixelLayout layouts[]={{GfxUnknownFormat,0},{GfxArgb8888,4},{GfxUnknownFormat,0},
+    {GfxRgb565,2},{GfxUnknownFormat,0},{GfxArgb4444,2},{GfxUnknownFormat,0},{GfxGray8,1}};
 
-uint32_t unpack_pixel(const uint8_t* input,D3DFORMAT format) {
-    if(format==D3DFMT_A8R8G8B8) {uint32_t value;std::memcpy(&value,input,4);return value;}
-    if(format==D3DFMT_L8)return 0xff000000u|uint32_t(*input)*0x010101u;
+uint32_t unpack_pixel(const uint8_t* input,GfxPixelFormat format) {
+    if(format==GfxArgb8888) {uint32_t value;std::memcpy(&value,input,4);return value;}
+    if(format==GfxGray8)return 0xff000000u|uint32_t(*input)*0x010101u;
     uint16_t value;std::memcpy(&value,input,2);
-    if(format==D3DFMT_A4R4G4B4)
+    if(format==GfxArgb4444)
         return ((uint32_t(value>>12)<<24)|((value>>8&15)<<16)|((value>>4&15)<<8)|(value&15))*17u;
     const uint32_t r=value>>11,g=value>>5&63,b=value&31;
     return 0xff000000u|((r<<3|r>>2)<<16)|((g<<2|g>>4)<<8)|(b<<3|b>>2);
 }
-void pack_pixel(uint8_t* output,D3DFORMAT format,uint32_t value) {
-    if(format==D3DFMT_A8R8G8B8) {std::memcpy(output,&value,4);return;}
-    if(format==D3DFMT_L8){*output=uint8_t(value>>16);return;}
-    const uint16_t packed=format==D3DFMT_A4R4G4B4?
+void pack_pixel(uint8_t* output,GfxPixelFormat format,uint32_t value) {
+    if(format==GfxArgb8888) {std::memcpy(output,&value,4);return;}
+    if(format==GfxGray8){*output=uint8_t(value>>16);return;}
+    const uint16_t packed=format==GfxArgb4444?
         uint16_t((value>>16&0xf000)|(value>>12&0xf00)|(value>>8&0xf0)|(value>>4&15)):
         uint16_t((value>>8&0xf800)|(value>>5&0x7e0)|(value>>3&31));
     std::memcpy(output,&packed,2);
@@ -518,7 +518,7 @@ std::vector<std::vector<Weight>> triangle_weights(int source,int destination) {
 }
 
 std::vector<uint8_t> crop_image(const std::vector<uint8_t>& input,int source_width,int source_height,
-                               const RECT& source,int width,int height,PixelLayout layout,bool triangle) {
+                               const GfxRect& source,int width,int height,PixelLayout layout,bool triangle) {
     std::vector<uint8_t> output(size_t(width)*height*layout.bytes);
     const int source_w=source.right-source.left,source_h=source.bottom-source.top;
     if(!triangle) {
@@ -531,19 +531,19 @@ std::vector<uint8_t> crop_image(const std::vector<uint8_t>& input,int source_wid
     }
     auto horizontal=triangle_weights(source_w,width),vertical=triangle_weights(source_h,height);
     std::vector<float> accumulated(size_t(width)*height*4);
-    const int masks[4]={layout.format==D3DFMT_R5G6B5?31:layout.format==D3DFMT_A4R4G4B4?15:255,
-        layout.format==D3DFMT_R5G6B5?63:layout.format==D3DFMT_A4R4G4B4?15:255,
-        layout.format==D3DFMT_R5G6B5?31:layout.format==D3DFMT_A4R4G4B4?15:255,
-        layout.format==D3DFMT_A4R4G4B4?15:255};
+    const int masks[4]={layout.format==GfxRgb565?31:layout.format==GfxArgb4444?15:255,
+        layout.format==GfxRgb565?63:layout.format==GfxArgb4444?15:255,
+        layout.format==GfxRgb565?31:layout.format==GfxArgb4444?15:255,
+        layout.format==GfxArgb4444?15:255};
     for(int sy=0;sy<source_h;++sy)for(int sx=0;sx<source_w;++sx) {
         const uint8_t* input_pixel=input.data()+(size_t(sy+source.top)*source_width+sx+source.left)*layout.bytes;
         uint32_t packed=0;std::memcpy(&packed,input_pixel,layout.bytes);
         float channels[4];
         for(int c=0;c<4;++c) {
-            const int shift=layout.format==D3DFMT_A4R4G4B4?c*4:
-                layout.format==D3DFMT_R5G6B5?(c==0?0:c==1?5:11):c*8;
-            const int level=(layout.format==D3DFMT_R5G6B5||layout.format==D3DFMT_L8)&&c==3?255:
-                layout.format==D3DFMT_L8?packed&255:(packed>>shift)&masks[c];
+            const int shift=layout.format==GfxArgb4444?c*4:
+                layout.format==GfxRgb565?(c==0?0:c==1?5:11):c*8;
+            const int level=(layout.format==GfxRgb565||layout.format==GfxGray8)&&c==3?255:
+                layout.format==GfxGray8?packed&255:(packed>>shift)&masks[c];
             channels[c]=level*(1.0f/masks[c]);
         }
         for(const auto& wy:vertical[sy])for(const auto& wx:horizontal[sx]) {
@@ -577,8 +577,8 @@ int32_t gfx_upload_anm_segment(const AnmSegment& segment,void*& handle) {
         const bool low_res=header.low_res_scale&&render_scale<2;
         if(low_res){width=int(width*render_scale*0.5f);height=int(height*render_scale*0.5f);}
         if(source_width!=header.width||source_height!=header.height||low_res) {
-            const LONG x=int16_t(header.x),y=int16_t(header.y);
-            const RECT source_rect{x,y,std::min<LONG>(source_width,x+header.width),std::min<LONG>(source_height,y+header.height)};
+            const int32_t x=int16_t(header.x),y=int16_t(header.y);
+            const GfxRect source_rect{x,y,std::min<int32_t>(source_width,x+header.width),std::min<int32_t>(source_height,y+header.height)};
             pixels=crop_image(source,source_width,source_height,source_rect,width,height,layout,low_res);
         } else pixels=std::move(source);
         gfx_fill_transparent_rgb(pixels.data(),width,height,width*layout.bytes,layout.format);
@@ -595,9 +595,9 @@ int32_t gfx_upload_anm_segment(const AnmSegment& segment,void*& handle) {
 
 void gfx_load_texture_image(void* handle,const void* data,size_t size) {
     auto* texture=static_cast<Texture*>(handle);
-    const PixelLayout layout{texture->format,texture->format==D3DFMT_A8R8G8B8?4:texture->format==D3DFMT_L8?1:2};
+    const PixelLayout layout{texture->format,texture->format==GfxArgb8888?4:texture->format==GfxGray8?1:2};
     int width,height;auto pixels=decode_image(data,size,layout,width,height);
-    const RECT source{0,0,width,height};
+    const GfxRect source{0,0,width,height};
     pixels=crop_image(pixels,width,height,source,texture->width,texture->height,layout,false);
     gfx_fill_transparent_rgb(pixels.data(),texture->width,texture->height,texture->width*layout.bytes,layout.format);
     auto expanded=expand_pixels(pixels.data(),texture->width,texture->height,layout);
@@ -607,14 +607,14 @@ void gfx_load_texture_image(void* handle,const void* data,size_t size) {
 void gfx_texture_size(const void* handle,uint32_t& width,uint32_t& height) {
     const auto* texture=static_cast<const Texture*>(handle);width=texture->width;height=texture->height;
 }
-void* gfx_create_text_texture(int width,int height) {return create_texture(width,height,D3DFMT_A4R4G4B4);}
+void* gfx_create_text_texture(int width,int height) {return create_texture(width,height,GfxArgb4444);}
 void gfx_write_text_texture(const void* handle,const float* uv,const uint16_t* pixels,int stride) {
     const auto* texture=static_cast<const Texture*>(handle);
     const int x=int(uv[0]*texture->width),y=int(uv[1]*texture->height);
     const int width=int(uv[6]*texture->width)-x,height=int(uv[7]*texture->height)-y;
     std::vector<uint32_t> expanded(size_t(width)*height);
     for(int row=0;row<height;++row)for(int column=0;column<width;++column)
-        expanded[size_t(row)*width+column]=unpack_pixel(reinterpret_cast<const uint8_t*>(pixels+row*stride+column),D3DFMT_A4R4G4B4);
+        expanded[size_t(row)*width+column]=unpack_pixel(reinterpret_cast<const uint8_t*>(pixels+row*stride+column),GfxArgb4444);
     glBindTexture(GL_TEXTURE_2D,texture->id);
     glTexSubImage2D(GL_TEXTURE_2D,0,x,y,width,height,GL_BGRA,GL_UNSIGNED_BYTE,expanded.data());
 }

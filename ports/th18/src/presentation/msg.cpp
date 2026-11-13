@@ -4,7 +4,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <list>
-#include <d3d9.h>
 
 #include "core/game_session.h"
 #include "core/input.h"

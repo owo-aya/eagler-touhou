@@ -54,37 +54,37 @@ float angle(float value) {
     return value;
 }
 void texture_state() {
-    gfx_set_render_state(D3DRS_LIGHTING,FALSE);
-    gfx_set_render_state(D3DRS_CULLMODE,D3DCULL_NONE);
-    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_MODULATE);
-    gfx_set_texture_stage(D3DTSS_COLORARG1,D3DTA_TEXTURE);
-    gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_MODULATE);
-    gfx_set_texture_stage(D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-    gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+    gfx_set_render_state(GfxLighting,false);
+    gfx_set_render_state(GfxCull,GfxCullNone);
+    gfx_set_texture_stage(GfxColorOperation,GfxModulate);
+    gfx_set_texture_stage(GfxColorArgument1,GfxTexture);
+    gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
+    gfx_set_texture_stage(GfxAlphaOperation,GfxModulate);
+    gfx_set_texture_stage(GfxAlphaArgument1,GfxTexture);
+    gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
 }
 
 ThreadStatus draw_auras(void*) {
     if(auras.empty())return THREAD_CONTINUE;
     gfx_select_camera(3);
-    gfx_set_render_state(D3DRS_LIGHTING,FALSE);
-    gfx_set_render_state(D3DRS_CULLMODE,D3DCULL_NONE);
-    gfx_set_render_state(D3DRS_ZENABLE,FALSE);
-    gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
-    gfx_set_render_state(D3DRS_ALPHATESTENABLE,FALSE);
-    gfx_set_render_state(D3DRS_BLENDOP,D3DBLENDOP_ADD);
-    gfx_set_render_state(D3DRS_SRCBLEND,D3DBLEND_ZERO);
-    gfx_set_render_state(D3DRS_DESTBLEND,D3DBLEND_ONE);
-    gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
-    gfx_set_render_state(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
-    gfx_set_render_state(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
-    gfx_set_render_state(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
+    gfx_set_render_state(GfxLighting,false);
+    gfx_set_render_state(GfxCull,GfxCullNone);
+    gfx_set_render_state(GfxDepthTest,false);
+    gfx_set_render_state(GfxBlend,true);
+    gfx_set_render_state(GfxAlphaTest,false);
+    gfx_set_render_state(GfxBlendOperation,GfxBlendAdd);
+    gfx_set_render_state(GfxSourceBlend,GfxBlendZero);
+    gfx_set_render_state(GfxDestinationBlend,GfxBlendOne);
+    gfx_set_render_state(GfxSeparateAlphaBlend,true);
+    gfx_set_render_state(GfxSourceAlphaBlend,GfxBlendOne);
+    gfx_set_render_state(GfxDestinationAlphaBlend,GfxBlendZero);
+    gfx_set_render_state(GfxAlphaBlendOperation,GfxBlendAdd);
     gfx_set_texture(nullptr);
-    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_SELECTARG2);
-    gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_SELECTARG2);
-    gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
-    gfx_set_vertex_format(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    gfx_set_texture_stage(GfxColorOperation,GfxSelectArgument2);
+    gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
+    gfx_set_texture_stage(GfxAlphaOperation,GfxSelectArgument2);
+    gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
+    gfx_set_vertex_format(GfxScreenPosition|GfxVertexColor|GfxTextureCoordinates);
     // 455610 (B0x0e): preserve scene RGB and replace its alpha with 255
     // before sampling @R. Background sprites leave their own alpha in it;
     // using that alpha again would suppress the distortion's circle mask.
@@ -94,7 +94,7 @@ ThreadStatus draw_auras(void*) {
     };
     const float raster_scale = gfx_render_scale();
     for (auto& vertex : opaque_alpha) { vertex.x *= raster_scale; vertex.y *= raster_scale; }
-    gfx_draw_vertices(D3DPT_TRIANGLESTRIP,2,opaque_alpha,sizeof(AuraVertex));
+    gfx_draw_vertices(GfxTriangleStrip,2,opaque_alpha,sizeof(AuraVertex));
     // 455530 renders layer35 at B0x0f, after the background has been drawn.
     // 455d80 uses text66's @R texture. The pause-copy rectangle excludes
     // its right/bottom texels, but 42f890 can sample those edge texels.
@@ -105,25 +105,25 @@ ThreadStatus draw_auras(void*) {
     AnmVm draw_state{};
     draw_state.flags3=0x2000u; // Aura: blend 0, point filtering, wrap U/V.
     anm_apply_blend(&draw_state);
-    gfx_set_render_state(D3DRS_ZENABLE,FALSE);
-    gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
+    gfx_set_render_state(GfxDepthTest,false);
+    gfx_set_render_state(GfxBlend,true);
     // 42b1f0 overrides text66's copy blend (3) with normal alpha blend (0).
     // The zero-alpha vertices outside the circle must preserve the background.
-    gfx_set_render_state(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
-    gfx_set_render_state(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
-    gfx_set_render_state(D3DRS_BLENDOP,D3DBLENDOP_ADD);
-    gfx_set_render_state(D3DRS_ALPHATESTENABLE,TRUE);
-    gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
-    gfx_set_render_state(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
-    gfx_set_render_state(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
-    gfx_set_render_state(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
-    gfx_set_vertex_format(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    gfx_set_render_state(GfxSourceBlend,GfxSourceAlpha);
+    gfx_set_render_state(GfxDestinationBlend,GfxInverseSourceAlpha);
+    gfx_set_render_state(GfxBlendOperation,GfxBlendAdd);
+    gfx_set_render_state(GfxAlphaTest,true);
+    gfx_set_render_state(GfxSeparateAlphaBlend,true);
+    gfx_set_render_state(GfxSourceAlphaBlend,GfxBlendOne);
+    gfx_set_render_state(GfxDestinationAlphaBlend,GfxBlendZero);
+    gfx_set_render_state(GfxAlphaBlendOperation,GfxBlendAdd);
+    gfx_set_vertex_format(GfxScreenPosition|GfxVertexColor|GfxTextureCoordinates);
     // 42b540 copies adjacent columns into sixteen 34-vertex strips.
     for(const auto& aura:auras)for(int x=0;x<16;++x) {
         AuraVertex strip[34];
         for(int y=0;y<17;++y){strip[y*2]=aura.vertices[x*17+y];strip[y*2+1]=aura.vertices[(x+1)*17+y];}
         for (auto& vertex : strip) { vertex.x *= raster_scale; vertex.y *= raster_scale; }
-        gfx_draw_vertices(D3DPT_TRIANGLESTRIP,32,strip,sizeof(AuraVertex));
+        gfx_draw_vertices(GfxTriangleStrip,32,strip,sizeof(AuraVertex));
     }
     return THREAD_CONTINUE;
 }
@@ -206,7 +206,7 @@ void extra_lightning_draw(AnmVm* vm) {
                      0,1,lightning.colors[n]};
     }
     anm_prepare_untextured();
-    gfx_draw_vertices(D3DPT_LINESTRIP,lightning.time-1,vertices,sizeof(AnmPrimitiveVertex));
+    gfx_draw_vertices(GfxLineStrip,lightning.time-1,vertices,sizeof(AnmPrimitiveVertex));
     manager->primitive_current+=lightning.time;
     ++manager->draw_count;
 }
@@ -269,7 +269,7 @@ void extra_maple_draw(AnmVm* vm) {
     gfx_set_fog(true);
     gfx_set_depth_write(false);
     anm_flush_batch(); // 407d00 is unconditional, before ZFUNC and 480a50's flags gate.
-    gfx_set_render_state(D3DRS_ZFUNC,D3DCMP_ALWAYS);
+    gfx_set_render_state(GfxDepthCompare,GfxAlways);
     auto& maple=*static_cast<Maple*>(vm->callback_object);RibbonVertex vertices[64];
     for(int n=0;n<32;++n) {
         const Point p=maple.points[n],d=maple.directions[n];

@@ -25,7 +25,7 @@
 // BGM 编号是 thbgm.fmt 记录下标（th18_01..th18_17 + th128_08，共 18 条，
 // 见 resources/bgm_file.h）。SE 编号为原版 0..83，映射表在 sound.cpp。
 
-// CSound::Init（sub_476410）。窗口句柄取 platform/gfx.h 的 gfx_hwnd()。
+// CSound::Init（sub_476410），设备由对应平台的音频实现创建。
 // 原版八块 DirectSound 通知缓冲；填充线程随曲目建立，停止时先等待退出。
 void sound_init();
 // CSound cleanup after draining kind4; retains original request/worker lifetime.

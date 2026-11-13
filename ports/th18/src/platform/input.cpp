@@ -113,7 +113,7 @@ uint32_t xinput_buttons(const XINPUT_GAMEPAD& pad) {
 
 int input_devices_init() {
     const HINSTANCE instance = GetModuleHandleW(nullptr);
-    const HWND window = gfx_hwnd();
+    const HWND window = static_cast<HWND>(gfx_native_window());
     g_input_window = window;
     HRESULT result = DirectInput8Create(instance,DIRECTINPUT_VERSION,IID_IDirectInput8W,
                                         reinterpret_cast<void**>(&g_direct_input),nullptr);

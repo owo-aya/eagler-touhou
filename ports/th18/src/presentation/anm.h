@@ -148,7 +148,7 @@ struct AnmVm {
     float    uv_velocity_u;      // +0x3cc op425，sub_47bce0每帧积分
     float    uv_velocity_v;      // +0x3d0 op426
     float    matrix_src[16];     // +0x3d4 变换源（16 float）
-    float    matrix_world[16];   // +0x414 传给 D3DTS_WORLD 的世界矩阵
+    float    matrix_world[16];   // +0x414 传给 GfxWorld 的世界矩阵
     float    texture_matrix[16]; // +0x454 477b00's Texture0 source matrix
     int32_t  label;              // +0x494 等待的 label（sub_488be0 写入，解释器命中 op5 后清零）
     // +0x498 原版未用；本层存当前脚本表项（op 300 设置，绘制时取段号/贴图）。

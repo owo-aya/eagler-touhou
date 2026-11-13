@@ -1,3 +1,4 @@
+#include <windows.h>
 #include "platform/audio.h"
 #include "platform/gfx.h"
 #include "resources/bgm_file.h"
@@ -14,7 +15,7 @@ IDirectSoundBuffer* native(AudioBuffer* buffer) {return reinterpret_cast<IDirect
 
 bool audio_init() {
     if(FAILED(DirectSoundCreate8(nullptr,&device,nullptr)))return false;
-    device->SetCooperativeLevel(gfx_hwnd(),DSSCL_PRIORITY);
+    device->SetCooperativeLevel(static_cast<HWND>(gfx_native_window()),DSSCL_PRIORITY);
     DSBUFFERDESC description{};
     description.dwSize=sizeof(description);description.dwFlags=DSBCAPS_PRIMARYBUFFER;
     device->CreateSoundBuffer(&description,&primary,nullptr);

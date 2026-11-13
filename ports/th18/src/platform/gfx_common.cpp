@@ -19,7 +19,7 @@ void gfx_set_fog(bool enabled) {
     if (g_fog_enabled == value) return;
     anm_flush_batch();
     g_fog_enabled = value;
-    gfx_set_render_state(D3DRS_FOGENABLE, value);
+    gfx_set_render_state(GfxFog, value);
 }
 
 void gfx_set_depth_write(bool enabled) {
@@ -27,31 +27,31 @@ void gfx_set_depth_write(bool enabled) {
     if (g_depth_write == value) return;
     anm_flush_batch();
     g_depth_write = value;
-    gfx_set_render_state(D3DRS_ZWRITEENABLE, value);
+    gfx_set_render_state(GfxDepthWrite, value);
 }
 
 void gfx_initialize_anm_state() {
     // 4740d0's shared blend/alpha/sampler state, on CreateDevice and Reset.
     // 4740d0 writes only the device: the two App cache fields are retained.
-    gfx_set_render_state(D3DRS_FOGENABLE,TRUE);
-    gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
-    gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
-    gfx_set_render_state(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
-    gfx_set_render_state(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
-    gfx_set_render_state(D3DRS_BLENDOP,D3DBLENDOP_ADD);
-    gfx_set_render_state(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
-    gfx_set_render_state(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
-    gfx_set_render_state(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
-    gfx_set_render_state(D3DRS_ALPHATESTENABLE,TRUE);
-    gfx_set_render_state(D3DRS_ALPHAREF,1); // 4741ee
-    gfx_set_render_state(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL); // 474200
-    gfx_set_sampler_state(D3DSAMP_MIPFILTER,D3DTEXF_NONE);
-    gfx_set_sampler_state(D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
-    gfx_set_sampler_state(D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
-    gfx_set_sampler_state(D3DSAMP_ADDRESSW,D3DTADDRESS_CLAMP);
-    gfx_set_sampler_state(D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
-    gfx_set_sampler_state(D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
-    gfx_set_texture_stage(D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_COUNT2); // 47433d.
+    gfx_set_render_state(GfxFog,true);
+    gfx_set_render_state(GfxBlend,true);
+    gfx_set_render_state(GfxSeparateAlphaBlend,true);
+    gfx_set_render_state(GfxSourceBlend,GfxSourceAlpha);
+    gfx_set_render_state(GfxDestinationBlend,GfxInverseSourceAlpha);
+    gfx_set_render_state(GfxBlendOperation,GfxBlendAdd);
+    gfx_set_render_state(GfxSourceAlphaBlend,GfxBlendOne);
+    gfx_set_render_state(GfxDestinationAlphaBlend,GfxBlendZero);
+    gfx_set_render_state(GfxAlphaBlendOperation,GfxBlendAdd);
+    gfx_set_render_state(GfxAlphaTest,true);
+    gfx_set_render_state(GfxAlphaReference,1); // 4741ee
+    gfx_set_render_state(GfxAlphaCompare,GfxGreaterEqual); // 474200
+    gfx_set_sampler_state(GfxMipFilter,GfxNoFilter);
+    gfx_set_sampler_state(GfxMinFilter,GfxLinear);
+    gfx_set_sampler_state(GfxMagFilter,GfxLinear);
+    gfx_set_sampler_state(GfxAddressW,GfxClamp);
+    gfx_set_sampler_state(GfxAddressU,GfxRepeat);
+    gfx_set_sampler_state(GfxAddressV,GfxRepeat);
+    gfx_set_texture_stage(GfxTextureTransform,GfxTextureCoordinates2); // 47433d.
     anm_reset_blend_cache(); // 4743d8; U/V cache bytes are not reset here.
 }
 
@@ -59,29 +59,29 @@ void gfx_select_camera(int camera, bool clipped) {
     anm_flush_batch(); // 4548e0, including reselection of the same camera.
     g_camera = camera;
     // Keep the 1280x960 virtual canvas; the viewport selects native raster pixels.
-    const D3DVIEWPORT9 viewport{0, 0, DWORD(640 * gfx_render_scale()), DWORD(480 * gfx_render_scale()), 0, 1};
+    const GfxViewport viewport{0, 0, uint32_t(640 * gfx_render_scale()), uint32_t(480 * gfx_render_scale()), 0, 1};
     gfx_set_viewport(&viewport);
-    D3DMATRIX view{};
+    GfxMatrix view{};
     view._11 = view._22 = view._33 = view._44 = 1;
     view._41 = 2.0f * g_camera_shake[camera][0];
     view._42 = 2.0f * g_camera_shake[camera][1];
-    D3DMATRIX projection{};
+    GfxMatrix projection{};
     projection._11 = 2.0f / 1280;
     projection._22 = -2.0f / 960;
     projection._33 = 1;
     projection._41 = -1;
     projection._42 = 1;
     projection._44 = 1;
-    gfx_set_transform(D3DTS_VIEW, &view);
-    gfx_set_transform(D3DTS_PROJECTION, &projection);
+    gfx_set_transform(GfxView, &view);
+    gfx_set_transform(GfxProjection, &projection);
     const bool game_clip = clipped || (stage::g_stage != nullptr && camera != 2);
-    const RECT clip = game_clip ?
-        RECT{LONG(32 * gfx_render_scale()), LONG(16 * gfx_render_scale()),
-             LONG(416 * gfx_render_scale()), LONG(464 * gfx_render_scale())} :
-        RECT{0, 0, LONG(640 * gfx_render_scale()), LONG(480 * gfx_render_scale())};
+    const GfxRect clip = game_clip ?
+        GfxRect{int32_t(32 * gfx_render_scale()), int32_t(16 * gfx_render_scale()),
+             int32_t(416 * gfx_render_scale()), int32_t(464 * gfx_render_scale())} :
+        GfxRect{0, 0, int32_t(640 * gfx_render_scale()), int32_t(480 * gfx_render_scale())};
     gfx_set_scissor(&clip);
-    gfx_set_render_state(D3DRS_SCISSORTESTENABLE, game_clip ? TRUE : FALSE);
-    gfx_set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+    gfx_set_render_state(GfxScissor, game_clip ? true : false);
+    gfx_set_render_state(GfxDepthCompare, GfxAlways);
 }
 
 int gfx_current_camera() { return g_camera; }
@@ -90,12 +90,12 @@ static void update_anm_camera(int index) {
     GfxAnmCamera camera{};
     const float scale = gfx_render_scale();
     if (index == 2)
-        camera.viewport = {0,0,DWORD(640*scale),DWORD(480*scale),0,1};
+        camera.viewport = {0,0,uint32_t(640*scale),uint32_t(480*scale),0,1};
     else if (index == 3)
-        camera.viewport = {DWORD((640*scale-408)*0.5f),DWORD((480*scale-472)*0.5f),408,472,0,1};
+        camera.viewport = {uint32_t((640*scale-408)*0.5f),uint32_t((480*scale-472)*0.5f),408,472,0,1};
     else
-        camera.viewport = {DWORD((index == 1 ? 128 : 32)*scale),DWORD(16*scale),
-                           DWORD(384*scale),DWORD(448*scale),0,1};
+        camera.viewport = {uint32_t((index == 1 ? 128 : 32)*scale),uint32_t(16*scale),
+                           uint32_t(384*scale),uint32_t(448*scale),0,1};
     camera.main_viewport = camera.viewport;
     camera.scene_scale=1;
     camera.scene_x=index==1?-96*scale:0;

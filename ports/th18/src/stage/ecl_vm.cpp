@@ -1,4 +1,6 @@
 #include <cstddef>
+#include <chrono>
+#include <thread>
 #include <intrin.h>
 #include "dev/compare.h"
 #include <algorithm>
@@ -659,7 +661,7 @@ bool effect_manager_ready() {
 }
 
 void effect_manager_wait() {
-    while (g_effect_resources_ready == 0) Sleep(1);
+    while (g_effect_resources_ready == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 EnemyManager* create_enemy_manager(const char* ecl_name) {

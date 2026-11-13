@@ -23,10 +23,10 @@
 //   +0x10 像素数据
 
 enum class PixelFormat : uint16_t {
-    BGRA8888 = 1, // D3DFMT_A8R8G8B8 (0x15)
-    RGB565 = 3,   // D3DFMT_R5G6B5   (0x17)
-    ARGB4444 = 5, // D3DFMT_A4R4G4B4 (0x1a)
-    GRAY8 = 7,    // D3DFMT_L8       (0x32)
+    BGRA8888 = 1, // GfxArgb8888 (0x15)
+    RGB565 = 3,   // GfxRgb565   (0x17)
+    ARGB4444 = 5, // GfxArgb4444 (0x1a)
+    GRAY8 = 7,    // GfxGray8       (0x32)
 };
 
 // anm_header11_t：TH11 以后所有版本共用的段头。TH18 用前 0x2c 字节，sizeof = 0x40

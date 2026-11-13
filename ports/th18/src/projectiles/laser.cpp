@@ -561,16 +561,16 @@ void draw_curve(Laser& l) {
     if((l.body->flags2&3)==3 && (l.body->color>>24)!=0) {
     anm_flush_batch(); // 480fa6: custom curve strips follow pending ANM quads.
     gfx_set_texture(l.body->texture);
-    gfx_set_render_state(D3DRS_ZENABLE,FALSE);gfx_set_render_state(D3DRS_LIGHTING,FALSE);gfx_set_render_state(D3DRS_CULLMODE,D3DCULL_NONE);
-    gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
+    gfx_set_render_state(GfxDepthTest,false);gfx_set_render_state(GfxLighting,false);gfx_set_render_state(GfxCull,GfxCullNone);
+    gfx_set_render_state(GfxBlend,true);
     // 48100c..48105a: strip FVF/arguments precede the shared VM state contract.
-    gfx_set_vertex_format(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-    gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+    gfx_set_vertex_format(GfxScreenPosition|GfxVertexColor|GfxTextureCoordinates);
+    gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
+    gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
     anm_apply_blend(l.body);
-    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_MODULATE);gfx_set_texture_stage(D3DTSS_COLORARG1,D3DTA_TEXTURE);gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_MODULATE);gfx_set_texture_stage(D3DTSS_ALPHAARG1,D3DTA_TEXTURE);gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
-    gfx_draw_vertices(D3DPT_TRIANGLESTRIP,UINT(vertices.size()-2),vertices.data(),sizeof(CurveVertex));
+    gfx_set_texture_stage(GfxColorOperation,GfxModulate);gfx_set_texture_stage(GfxColorArgument1,GfxTexture);gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
+    gfx_set_texture_stage(GfxAlphaOperation,GfxModulate);gfx_set_texture_stage(GfxAlphaArgument1,GfxTexture);gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
+    gfx_draw_vertices(GfxTriangleStrip,uint32_t(vertices.size()-2),vertices.data(),sizeof(CurveVertex));
     }
     if(int(l.age)<=int(l.nodes.size())) {
         const auto& tail=l.nodes.back();position_vm(l.tip,tail.x,tail.y,tail.z);anm_draw_vm(l.tip);

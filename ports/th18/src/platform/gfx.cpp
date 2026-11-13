@@ -28,21 +28,37 @@ static bool g_reset_pending = false;
 static bool g_raster_wait;
 static D3DCOLOR g_clear_color = 0xff000000; // DAT_004cd948
 static float g_render_scale = 1.0f;
-void gfx_set_render_state(D3DRENDERSTATETYPE state,DWORD value) {g_dev->SetRenderState(state,value);}
-void gfx_get_render_state(D3DRENDERSTATETYPE state,DWORD* value) {g_dev->GetRenderState(state,value);}
-void gfx_set_texture_stage(D3DTEXTURESTAGESTATETYPE state,DWORD value) {g_dev->SetTextureStageState(0,state,value);}
-void gfx_set_sampler_state(D3DSAMPLERSTATETYPE state,DWORD value) {g_dev->SetSamplerState(0,state,value);}
-void gfx_get_sampler_state(D3DSAMPLERSTATETYPE state,DWORD* value) {g_dev->GetSamplerState(0,state,value);}
-void gfx_set_transform(D3DTRANSFORMSTATETYPE state,const D3DMATRIX* value) {g_dev->SetTransform(state,value);}
-void gfx_get_transform(D3DTRANSFORMSTATETYPE state,D3DMATRIX* value) {g_dev->GetTransform(state,value);}
-void gfx_set_viewport(const D3DVIEWPORT9* viewport) {g_dev->SetViewport(viewport);}
-void gfx_get_viewport(D3DVIEWPORT9* viewport) {g_dev->GetViewport(viewport);}
-void gfx_set_scissor(const RECT* rectangle) {g_dev->SetScissorRect(rectangle);}
-void gfx_set_vertex_format(DWORD format) {g_dev->SetFVF(format);}
+void gfx_set_render_state(GfxRenderState state,uint32_t value) {g_dev->SetRenderState(D3DRENDERSTATETYPE(state),value);}
+void gfx_get_render_state(GfxRenderState state,uint32_t* value) {
+    DWORD result;g_dev->GetRenderState(D3DRENDERSTATETYPE(state),&result);*value=result;
+}
+void gfx_set_texture_stage(GfxTextureStage state,uint32_t value) {g_dev->SetTextureStageState(0,D3DTEXTURESTAGESTATETYPE(state),value);}
+void gfx_set_sampler_state(GfxSamplerState state,uint32_t value) {g_dev->SetSamplerState(0,D3DSAMPLERSTATETYPE(state),value);}
+void gfx_get_sampler_state(GfxSamplerState state,uint32_t* value) {
+    DWORD result;g_dev->GetSamplerState(0,D3DSAMPLERSTATETYPE(state),&result);*value=result;
+}
+void gfx_set_transform(GfxTransform state,const GfxMatrix* value) {
+    D3DMATRIX matrix;std::memcpy(&matrix,value,sizeof(matrix));g_dev->SetTransform(D3DTRANSFORMSTATETYPE(state),&matrix);
+}
+void gfx_get_transform(GfxTransform state,GfxMatrix* value) {
+    D3DMATRIX matrix;g_dev->GetTransform(D3DTRANSFORMSTATETYPE(state),&matrix);std::memcpy(value,&matrix,sizeof(matrix));
+}
+void gfx_set_viewport(const GfxViewport* value) {
+    const D3DVIEWPORT9 viewport{value->X,value->Y,value->Width,value->Height,value->MinZ,value->MaxZ};
+    g_dev->SetViewport(&viewport);
+}
+void gfx_get_viewport(GfxViewport* value) {
+    D3DVIEWPORT9 viewport;g_dev->GetViewport(&viewport);
+    *value={viewport.X,viewport.Y,viewport.Width,viewport.Height,viewport.MinZ,viewport.MaxZ};
+}
+void gfx_set_scissor(const GfxRect* value) {
+    const RECT rectangle{value->left,value->top,value->right,value->bottom};g_dev->SetScissorRect(&rectangle);
+}
+void gfx_set_vertex_format(uint32_t format) {g_dev->SetFVF(format);}
 void gfx_set_texture(const void* texture) {g_dev->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(texture)));}
-void gfx_draw_vertices(D3DPRIMITIVETYPE type,UINT count,const void* vertices,UINT stride) {g_dev->DrawPrimitiveUP(type,count,vertices,stride);}
-void gfx_clear_surface(DWORD flags,D3DCOLOR color,float depth) {g_dev->Clear(0,nullptr,flags,color,depth,0);}
-void* gfx_create_depth_surface(UINT width,UINT height) {
+void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* vertices,uint32_t stride) {g_dev->DrawPrimitiveUP(D3DPRIMITIVETYPE(type),count,vertices,stride);}
+void gfx_clear_surface(uint32_t flags,uint32_t color,float depth) {g_dev->Clear(0,nullptr,flags,color,depth,0);}
+void* gfx_create_depth_surface(uint32_t width,uint32_t height) {
     IDirect3DSurface9* depth=nullptr;
     g_dev->CreateDepthStencilSurface(width,height,D3DFMT_D16,D3DMULTISAMPLE_NONE,0,TRUE,&depth,nullptr);
     return depth;
@@ -117,7 +133,7 @@ static void release_scene_surface() {
     g_backbuffer = nullptr;
 }
 
-HRESULT gfx_read_scene(uint32_t* pixels, uint32_t& width, uint32_t& height) {
+int32_t gfx_read_scene(uint32_t* pixels, uint32_t& width, uint32_t& height) {
     D3DSURFACE_DESC description{};
     g_scene_surface->GetDesc(&description);
     width=description.Width;height=description.Height;
@@ -139,7 +155,8 @@ HRESULT gfx_read_scene(uint32_t* pixels, uint32_t& width, uint32_t& height) {
     return result;
 }
 
-bool gfx_init(HWND hwnd) {
+bool gfx_init(void* native_window) {
+    const HWND hwnd=static_cast<HWND>(native_window);
     g_hwnd = hwnd;
     g_d3d = Direct3DCreate9(D3D_SDK_VERSION);
     if (!g_d3d) {
@@ -242,7 +259,7 @@ bool gfx_begin() {
     return true;
 }
 
-void gfx_set_clear_color(D3DCOLOR color) { g_clear_color = color; }
+void gfx_set_clear_color(uint32_t color) { g_clear_color = color; }
 
 void gfx_clear() {
     anm_flush_batch();
@@ -286,7 +303,9 @@ void gfx_present() {
     }
 }
 
-void gfx_copy_scene_texture(void* handle, const RECT& rectangle, const RECT& source, bool opaque) {
+void gfx_copy_scene_texture(void* handle, const GfxRect& destination, const GfxRect& input, bool opaque) {
+    const RECT rectangle{destination.left,destination.top,destination.right,destination.bottom};
+    const RECT source{input.left,input.top,input.right,input.bottom};
     // 487580's immediate copy and 4731b0's queued copy supply distinct RECTs.
     auto* texture=static_cast<IDirect3DTexture9*>(handle);
     IDirect3DSurface9* surface;
@@ -373,6 +392,6 @@ IDirect3DDevice9* gfx_device() {
 float gfx_render_scale() { return g_render_scale; }
 
 // 声音模块（DirectSound8 需要 HWND 调 SetCooperativeLevel/SetTimer）用。
-HWND gfx_hwnd() {
+void* gfx_native_window() {
     return g_hwnd;
 }

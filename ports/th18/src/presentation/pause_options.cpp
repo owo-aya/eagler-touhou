@@ -267,7 +267,7 @@ void set_state(PauseOptions& page, int state) {
 ThreadStatus render_black(void*) {
     // 00476060(9,10,0,0,0,0x5b) -> 004759e0 / 00475a70.
     gfx_select_camera(2);
-    D3DVIEWPORT9 viewport;
+    GfxViewport viewport;
     gfx_get_viewport(&viewport);
     const float x = static_cast<float>(viewport.X);
     const float y = static_cast<float>(viewport.Y);
@@ -277,18 +277,18 @@ ThreadStatus render_black(void*) {
     const Vertex vertices[] = {{x,y,0,1,0xff000000},{right,y,0,1,0xff000000},
         {x,bottom,0,1,0xff000000},{right,bottom,0,1,0xff000000}};
     gfx_set_texture(nullptr);
-    gfx_set_render_state(D3DRS_ZENABLE, FALSE);
-    gfx_set_render_state(D3DRS_ALPHATESTENABLE, FALSE);
-    gfx_set_render_state(D3DRS_ALPHABLENDENABLE, TRUE);
-    gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    gfx_set_render_state(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    gfx_set_texture_stage(D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    gfx_set_texture_stage(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    gfx_set_texture_stage(D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
-    gfx_set_texture_stage(D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    gfx_set_vertex_format(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    gfx_draw_vertices(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    gfx_set_render_state(GfxDepthTest, false);
+    gfx_set_render_state(GfxAlphaTest, false);
+    gfx_set_render_state(GfxBlend, true);
+    gfx_set_render_state(GfxSourceBlend, GfxSourceAlpha);
+    gfx_set_render_state(GfxDestinationBlend, GfxInverseSourceAlpha);
+    gfx_set_render_state(GfxBlendOperation, GfxBlendAdd);
+    gfx_set_texture_stage(GfxColorOperation, GfxSelectArgument2);
+    gfx_set_texture_stage(GfxColorArgument2, GfxDiffuse);
+    gfx_set_texture_stage(GfxAlphaOperation, GfxSelectArgument2);
+    gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
+    gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor);
+    gfx_draw_vertices(GfxTriangleStrip, 2, vertices, sizeof(Vertex));
     return THREAD_CONTINUE;
 }
 

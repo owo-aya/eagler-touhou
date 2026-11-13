@@ -1,3 +1,4 @@
+#include <d3d9.h>
 #include "platform/gfx.h"
 #include "platform/texture_pixels.h"
 #include "resources/anm_file.h"
@@ -34,7 +35,7 @@ void fill_transparent_rgb(IDirect3DTexture9* texture)
     surface->GetDesc(&description);
     D3DLOCKED_RECT locked;
     surface->LockRect(&locked, nullptr, 0);
-    gfx_fill_transparent_rgb(locked.pBits,description.Width,description.Height,locked.Pitch,description.Format);
+    gfx_fill_transparent_rgb(locked.pBits,description.Width,description.Height,locked.Pitch,GfxPixelFormat(description.Format));
     surface->UnlockRect();
     surface->Release();
 }

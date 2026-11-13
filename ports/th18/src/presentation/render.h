@@ -12,8 +12,8 @@
 //   +0x05c CreateTexture(w, h, levels, usage, format, pool, &tex, shared)
 //   +0x0a4 BeginScene
 //   +0x0a8 EndScene
-//   +0x0b0 SetTransform(state, matrix)，0x100 = D3DTS_WORLD，0x10 = D3DTS_TEXTURE0
-//   +0x0e4 SetRenderState(state, value)，0x3c = D3DRS_TEXTUREFACTOR
+//   +0x0b0 SetTransform(state, matrix)，0x100 = GfxWorld，0x10 = GfxTextureMatrix
+//   +0x0e4 SetRenderState(state, value)，0x3c = GfxTextureFactor
 //   +0x104 SetTexture(stage, texture)
 //   +0x10c SetTextureStageState(stage, type, value)
 //   +0x114 SetSamplerState(sampler, type, value)
