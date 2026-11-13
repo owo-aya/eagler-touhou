@@ -1220,12 +1220,7 @@ void native_planar_corners(AnmVm* vm,bool rotated,float corners[4][3]) {
     float c=1,s=0;
     if(rotated) {
         const float angle=total_rotation(vm)[2];
-        __asm {
-            fld angle
-            fsincos
-            fstp c
-            fstp s
-        }
+        x87_sincos(angle,&c,&s);
     }
     float position[3];native_sprite_position(vm,position);
     const float z=vm->extra_z+vm->pos_z+reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4)[2];
@@ -1298,12 +1293,7 @@ uint32_t fog_sprite_color(const GfxAnmCamera& camera,uint32_t color,float amount
 bool billboard_sprite(AnmVm* vm,const GfxAnmCamera& camera) {
     const float angle=total_rotation(vm)[2];
     float c,s;
-    __asm {
-        fld angle
-        fsincos
-        fstp c
-        fstp s
-    }
+    x87_sincos(angle,&c,&s);
     const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
     D3DMATRIX world{};
     world._11=world._22=world._33=world._44=1;
@@ -1325,12 +1315,7 @@ bool billboard_sprite(AnmVm* vm,const GfxAnmCamera& camera) {
     const float distance=static_cast<float>(std::sqrt(static_cast<double>(dx*dx+dy*dy+dz*dz)))*0.5f;
     const float width=vm->rot_x*distance*vm->scale_x*vm->scale_extra_x;
     const float height=vm->rot_y*distance*vm->scale_y*vm->scale_extra_y;
-    __asm {
-        fld angle
-        fsincos
-        fstp c
-        fstp s
-    }
+    x87_sincos(angle,&c,&s);
     const int ax=(vm->flags2>>22)&3,ay=(vm->flags2>>24)&3;
     const float left=ax==1?0:ax==2?-width:ax==0?-width*0.5f:s;
     const float right=ax==1?width:ax==2?0:ax==0?width*0.5f:s;
@@ -1560,12 +1545,7 @@ void draw_primitive_quad(const float* position,float width,float height,float an
     if(vertices+4>=manager->primitive_vertices+0x10000)return;
     flush_sprite_batch();
     float c,s;
-    __asm {
-        fld angle
-        fsincos
-        fstp c
-        fstp s
-    }
+    x87_sincos(angle,&c,&s);
     const float left=ax==1?0:ax==2?-width:ax==3?height:-width*0.5f;
     const float right=ax==0?width*0.5f:ax==1?width:ax==2?0:height;
     const float top=ay==1?0:ay==2?-height:ay==3?height:-height*0.5f;
@@ -1652,12 +1632,7 @@ void draw_primitive_vm(AnmVm* vm,uint32_t type) {
     if(vertices+count>=manager->primitive_vertices+0x10000)return;
     flush_sprite_batch();
     float c,s;
-    __asm {
-        fld angle
-        fsincos
-        fstp c
-        fstp s
-    }
+    x87_sincos(angle,&c,&s);
     // The native default anchor branch (two-bit value 3) uses the other argument.
     const float left=ax==1?0:ax==2?-width:ax==3?(type==0x1a?angle:height):-width*0.5f;
     const float right=ax==0?width*0.5f:ax==1?width:ax==2?0:left;

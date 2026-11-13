@@ -40,6 +40,19 @@ void x87_reset() {
     status.softfloat_exceptionFlags = 0;
 }
 
+void x87_sincos(float angle, float* cosine, float* sine) {
+    const auto input = f32_to_extF80(std::bit_cast<uint32_t>(angle), &status);
+    floatx80 sin_value, cos_value;
+    if (fsincos(input, &sin_value, &cos_value, status) != 0) {
+        *cosine = std::bit_cast<float>(extF80_to_f32(input, &status));
+        softfloat_raiseFlags(&status, softfloat_flag_invalid);
+        *sine = std::bit_cast<float>(0xffc00000U);
+    } else {
+        *cosine = std::bit_cast<float>(extF80_to_f32(cos_value, &status));
+        *sine = std::bit_cast<float>(extF80_to_f32(sin_value, &status));
+    }
+}
+
 void x87_polar(float angle, float radius, float* destination) {
     const auto input = f32_to_extF80(std::bit_cast<uint32_t>(angle), &status);
     floatx80 sine, cosine;
@@ -60,6 +73,22 @@ void x87_polar(float angle, float radius, float* destination) {
     }
 }
 #else
+void x87_sincos(float angle, float* cosine, float* sine) {
+#if defined(_MSC_VER)
+    __asm {
+        fld angle
+        fsincos
+        mov eax, cosine
+        fstp dword ptr [eax]
+        mov eax, sine
+        fstp dword ptr [eax]
+    }
+#else
+    __asm__ volatile("flds %2; fsincos; fstps %0; fstps %1"
+        : "=m"(*cosine), "=m"(*sine) : "m"(angle) : "st", "st(1)");
+#endif
+}
+
 void x87_polar(float angle, float radius, float* destination) {
 #if defined(_MSC_VER)
     __asm {

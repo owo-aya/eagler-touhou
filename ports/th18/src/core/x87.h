@@ -3,6 +3,8 @@
 
 // 429bc0/452c90: FSINCOS, multiply each extended result, then store float XY.
 void x87_polar(float angle, float radius, float* destination);
+// ANM geometry stores both FSINCOS results directly, without an FMUL.
+void x87_sincos(float angle, float* cosine, float* sine);
 
 #if defined(__wasm__)
 // Starts at MSVC's 0x027f; the renderer mirrors D3D device creation with
