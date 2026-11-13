@@ -560,17 +560,17 @@ void draw_curve(Laser& l) {
     // 480f70: custom strip vertices retain white color, but obey VM visibility/sampling.
     if((l.body->flags2&3)==3 && (l.body->color>>24)!=0) {
     anm_flush_batch(); // 480fa6: custom curve strips follow pending ANM quads.
-    auto* dev=gfx_device();dev->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(l.body->texture)));
-    dev->SetRenderState(D3DRS_ZENABLE,FALSE);dev->SetRenderState(D3DRS_LIGHTING,FALSE);dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
-    dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
+    gfx_set_texture(l.body->texture);
+    gfx_set_render_state(D3DRS_ZENABLE,FALSE);gfx_set_render_state(D3DRS_LIGHTING,FALSE);gfx_set_render_state(D3DRS_CULLMODE,D3DCULL_NONE);
+    gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
     // 48100c..48105a: strip FVF/arguments precede the shared VM state contract.
-    dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
-    dev->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+    gfx_set_vertex_format(D3DFVF_XYZRHW|D3DFVF_DIFFUSE|D3DFVF_TEX1);
+    gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
     anm_apply_blend(l.body);
-    dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);dev->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);dev->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
-    dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,UINT(vertices.size()-2),vertices.data(),sizeof(CurveVertex));
+    gfx_set_texture_stage(D3DTSS_COLOROP,D3DTOP_MODULATE);gfx_set_texture_stage(D3DTSS_COLORARG1,D3DTA_TEXTURE);gfx_set_texture_stage(D3DTSS_COLORARG2,D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP,D3DTOP_MODULATE);gfx_set_texture_stage(D3DTSS_ALPHAARG1,D3DTA_TEXTURE);gfx_set_texture_stage(D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
+    gfx_draw_vertices(D3DPT_TRIANGLESTRIP,UINT(vertices.size()-2),vertices.data(),sizeof(CurveVertex));
     }
     if(int(l.age)<=int(l.nodes.size())) {
         const auto& tail=l.nodes.back();position_vm(l.tip,tail.x,tail.y,tail.z);anm_draw_vm(l.tip);

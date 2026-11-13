@@ -290,26 +290,25 @@ ThreadStatus update_fade(void* context) {
 ThreadStatus draw_fade(void* context) {
     const auto* fade = static_cast<const EndingFade*>(context);
     gfx_select_camera(2);
-    IDirect3DDevice9* device = gfx_device();
     struct Vertex { float x, y, z, rhw; uint32_t color; };
     const uint32_t color = fade->alpha << 24;
     const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
     const Vertex vertices[] = {{0,0,0,1,color}, {width,0,0,1,color},
                               {0,height,0,1,color}, {width,height,0,1,color}};
-    device->SetTexture(0, nullptr);
-    device->SetRenderState(D3DRS_ZENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    gfx_set_texture(nullptr);
+    gfx_set_render_state(D3DRS_ZENABLE, FALSE);
+    gfx_set_render_state(D3DRS_ALPHATESTENABLE, FALSE);
+    gfx_set_render_state(D3DRS_ALPHABLENDENABLE, TRUE);
+    gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    gfx_set_render_state(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    gfx_set_texture_stage(D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    gfx_set_vertex_format(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    gfx_draw_vertices(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
     anm_manager()->cached_sprite=nullptr; // 4754e0, shared by the native fade callbacks.
     return THREAD_CONTINUE;
 }

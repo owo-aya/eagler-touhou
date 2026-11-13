@@ -60,7 +60,7 @@ AnmVm** const g_scene_slots[] = {
     &g_right[0], &g_right[1], &g_right[2], &g_right[3],
     &g_words[0], &g_words[1], &g_words[2], &g_words[3], &g_name, &g_bubble
 };
-IDirect3DTexture9* g_word_textures[4];
+void* g_word_textures[4];
 std::list<AnmVm*> g_retiring;
 std::list<AnmVm*> g_effects;
 bool g_active;
@@ -152,8 +152,8 @@ AnmResource* character_resource(int original_index)
 
 void destroy_scene()
 {
-    for (IDirect3DTexture9*& texture : g_word_textures) {
-        if (texture) texture->Release();
+    for (void*& texture : g_word_textures) {
+        if (texture) gfx_release_texture(texture);
         texture = nullptr;
     }
     for (AnmVm** slot : g_scene_slots) anm_vm_free(*slot);
@@ -329,9 +329,7 @@ void msg_start(int entry)
         if ((i & 1) != 0)
             anm_interrupt(g_words[i], 7);
         // text.anm's four dialogue sprites are 1024x40 writable surfaces.
-        IDirect3DTexture9* texture;
-        gfx_device()->CreateTexture(1024, 40, 1, 0, D3DFMT_A4R4G4B4,
-                                    D3DPOOL_MANAGED, &texture, nullptr);
+        void* texture=gfx_create_text_texture(1024,40);
         g_words[i]->texture = texture;
         g_word_textures[i] = texture;
         g_words[i]->uv[0][0]=g_words[i]->uv[0][1]=0;

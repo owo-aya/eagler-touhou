@@ -99,30 +99,29 @@ ThreadStatus update_transition(void* context) {
 
 ThreadStatus draw_transition(void* context) {
     auto* transition = static_cast<LoadingTransition*>(context);
-    IDirect3DDevice9* device = gfx_device();
     gfx_select_camera(2);
     // 406d00 clears destination alpha while preserving the existing RGB, then
     // the four sliding panels write the mask used by effect194's blend 7.
     struct Vertex { float x, y, z, rhw; uint32_t color; };
     const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
     const Vertex vertices[4] = {{0,0,0,1,0},{width,0,0,1,0},{0,height,0,1,0},{width,height,0,1,0}};
-    device->SetTexture(0, nullptr);
-    device->SetRenderState(D3DRS_ZENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLENDALPHA, D3DBLEND_ONE);
-    device->SetRenderState(D3DRS_DESTBLENDALPHA, D3DBLEND_ZERO);
-    device->SetRenderState(D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    gfx_set_texture(nullptr);
+    gfx_set_render_state(D3DRS_ZENABLE, FALSE);
+    gfx_set_render_state(D3DRS_ALPHATESTENABLE, FALSE);
+    gfx_set_render_state(D3DRS_ALPHABLENDENABLE, TRUE);
+    gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    gfx_set_render_state(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE, TRUE);
+    gfx_set_render_state(D3DRS_SRCBLENDALPHA, D3DBLEND_ONE);
+    gfx_set_render_state(D3DRS_DESTBLENDALPHA, D3DBLEND_ZERO);
+    gfx_set_render_state(D3DRS_BLENDOPALPHA, D3DBLENDOP_ADD);
+    gfx_set_texture_stage(D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    gfx_set_vertex_format(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    gfx_draw_vertices(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
     for (AnmVm* vm : transition->panels) anm_draw_vm(vm);
     // 47d910's mode7 switch restores ONE/ZERO for the pattern's output alpha.
     anm_apply_blend(transition->pattern);

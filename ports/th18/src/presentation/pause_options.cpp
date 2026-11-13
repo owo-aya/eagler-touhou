@@ -267,9 +267,8 @@ void set_state(PauseOptions& page, int state) {
 ThreadStatus render_black(void*) {
     // 00476060(9,10,0,0,0,0x5b) -> 004759e0 / 00475a70.
     gfx_select_camera(2);
-    IDirect3DDevice9* device = gfx_device();
     D3DVIEWPORT9 viewport;
-    device->GetViewport(&viewport);
+    gfx_get_viewport(&viewport);
     const float x = static_cast<float>(viewport.X);
     const float y = static_cast<float>(viewport.Y);
     const float right = x + viewport.Width;
@@ -277,19 +276,19 @@ ThreadStatus render_black(void*) {
     struct Vertex { float x, y, z, rhw; uint32_t color; };
     const Vertex vertices[] = {{x,y,0,1,0xff000000},{right,y,0,1,0xff000000},
         {x,bottom,0,1,0xff000000},{right,bottom,0,1,0xff000000}};
-    device->SetTexture(0, nullptr);
-    device->SetRenderState(D3DRS_ZENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    gfx_set_texture(nullptr);
+    gfx_set_render_state(D3DRS_ZENABLE, FALSE);
+    gfx_set_render_state(D3DRS_ALPHATESTENABLE, FALSE);
+    gfx_set_render_state(D3DRS_ALPHABLENDENABLE, TRUE);
+    gfx_set_render_state(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    gfx_set_render_state(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    gfx_set_render_state(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    gfx_set_texture_stage(D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    gfx_set_texture_stage(D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
+    gfx_set_texture_stage(D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    gfx_set_vertex_format(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    gfx_draw_vertices(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
     return THREAD_CONTINUE;
 }
 

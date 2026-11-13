@@ -4,7 +4,7 @@
 #include <d3d9.h>
 #include <windows.h>
 
-// D3D9 设备与绘制帧边界。
+// 平台绘制状态与帧边界。
 bool gfx_init(HWND hwnd);
 void gfx_set_display_mode(bool fullscreen, int width, int height);
 void gfx_shutdown();
@@ -28,6 +28,7 @@ void gfx_set_transform(D3DTRANSFORMSTATETYPE state, const D3DMATRIX* value);
 void gfx_get_transform(D3DTRANSFORMSTATETYPE state, D3DMATRIX* value);
 void gfx_set_viewport(const D3DVIEWPORT9* viewport);
 void gfx_get_viewport(D3DVIEWPORT9* viewport);
+void gfx_set_scissor(const RECT* rectangle);
 void gfx_set_vertex_format(DWORD format);
 void gfx_set_texture(const void* texture);
 void gfx_draw_vertices(D3DPRIMITIVETYPE type, UINT count, const void* vertices, UINT stride);
@@ -80,3 +81,9 @@ void gfx_prepare_game_surfaces();
 // 原相机 +0xfc/+0x100，以640x480画布像素为单位。
 void gfx_set_camera_shake(int camera, float x, float y);
 void gfx_get_camera_shake(int camera, float& x, float& y);
+
+// Shared original camera preparation and ANM device-state ordering.
+void gfx_create_camera_state();
+void gfx_release_camera_state();
+void gfx_initialize_anm_state();
+void gfx_begin_anm_frame();

@@ -1,0 +1,173 @@
+#include "platform/gfx.h"
+#include "presentation/anm.h"
+#include "stage/stage.h"
+#include "stage/background.h"
+#include <cmath>
+
+static int g_camera = 2;
+static float g_camera_shake[4][2];
+static GfxAnmCamera g_anm_cameras[4];
+static bool g_game_surfaces_requested;
+static bool g_game_surfaces_prepared;
+static void update_anm_camera(int index);
+// 004cd918/004cd91c start at zero and survive device Reset.
+static uint32_t g_fog_enabled;
+static uint32_t g_depth_write;
+
+void gfx_set_fog(bool enabled) {
+    const uint32_t value = enabled;
+    if (g_fog_enabled == value) return;
+    anm_flush_batch();
+    g_fog_enabled = value;
+    gfx_set_render_state(D3DRS_FOGENABLE, value);
+}
+
+void gfx_set_depth_write(bool enabled) {
+    const uint32_t value = enabled;
+    if (g_depth_write == value) return;
+    anm_flush_batch();
+    g_depth_write = value;
+    gfx_set_render_state(D3DRS_ZWRITEENABLE, value);
+}
+
+void gfx_initialize_anm_state() {
+    // 4740d0's shared blend/alpha/sampler state, on CreateDevice and Reset.
+    // 4740d0 writes only the device: the two App cache fields are retained.
+    gfx_set_render_state(D3DRS_FOGENABLE,TRUE);
+    gfx_set_render_state(D3DRS_ALPHABLENDENABLE,TRUE);
+    gfx_set_render_state(D3DRS_SEPARATEALPHABLENDENABLE,TRUE);
+    gfx_set_render_state(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
+    gfx_set_render_state(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
+    gfx_set_render_state(D3DRS_BLENDOP,D3DBLENDOP_ADD);
+    gfx_set_render_state(D3DRS_SRCBLENDALPHA,D3DBLEND_ONE);
+    gfx_set_render_state(D3DRS_DESTBLENDALPHA,D3DBLEND_ZERO);
+    gfx_set_render_state(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
+    gfx_set_render_state(D3DRS_ALPHATESTENABLE,TRUE);
+    gfx_set_render_state(D3DRS_ALPHAREF,1); // 4741ee
+    gfx_set_render_state(D3DRS_ALPHAFUNC,D3DCMP_GREATEREQUAL); // 474200
+    gfx_set_sampler_state(D3DSAMP_MIPFILTER,D3DTEXF_NONE);
+    gfx_set_sampler_state(D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+    gfx_set_sampler_state(D3DSAMP_MAGFILTER,D3DTEXF_LINEAR);
+    gfx_set_sampler_state(D3DSAMP_ADDRESSW,D3DTADDRESS_CLAMP);
+    gfx_set_sampler_state(D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP);
+    gfx_set_sampler_state(D3DSAMP_ADDRESSV,D3DTADDRESS_WRAP);
+    gfx_set_texture_stage(D3DTSS_TEXTURETRANSFORMFLAGS,D3DTTFF_COUNT2); // 47433d.
+    anm_reset_blend_cache(); // 4743d8; U/V cache bytes are not reset here.
+}
+
+void gfx_select_camera(int camera, bool clipped) {
+    anm_flush_batch(); // 4548e0, including reselection of the same camera.
+    g_camera = camera;
+    // Keep the 1280x960 virtual canvas; the viewport selects native raster pixels.
+    const D3DVIEWPORT9 viewport{0, 0, DWORD(640 * gfx_render_scale()), DWORD(480 * gfx_render_scale()), 0, 1};
+    gfx_set_viewport(&viewport);
+    D3DMATRIX view{};
+    view._11 = view._22 = view._33 = view._44 = 1;
+    view._41 = 2.0f * g_camera_shake[camera][0];
+    view._42 = 2.0f * g_camera_shake[camera][1];
+    D3DMATRIX projection{};
+    projection._11 = 2.0f / 1280;
+    projection._22 = -2.0f / 960;
+    projection._33 = 1;
+    projection._41 = -1;
+    projection._42 = 1;
+    projection._44 = 1;
+    gfx_set_transform(D3DTS_VIEW, &view);
+    gfx_set_transform(D3DTS_PROJECTION, &projection);
+    const bool game_clip = clipped || (stage::g_stage != nullptr && camera != 2);
+    const RECT clip = game_clip ?
+        RECT{LONG(32 * gfx_render_scale()), LONG(16 * gfx_render_scale()),
+             LONG(416 * gfx_render_scale()), LONG(464 * gfx_render_scale())} :
+        RECT{0, 0, LONG(640 * gfx_render_scale()), LONG(480 * gfx_render_scale())};
+    gfx_set_scissor(&clip);
+    gfx_set_render_state(D3DRS_SCISSORTESTENABLE, game_clip ? TRUE : FALSE);
+    gfx_set_render_state(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+}
+
+int gfx_current_camera() { return g_camera; }
+
+static void update_anm_camera(int index) {
+    GfxAnmCamera camera{};
+    const float scale = gfx_render_scale();
+    if (index == 2)
+        camera.viewport = {0,0,DWORD(640*scale),DWORD(480*scale),0,1};
+    else if (index == 3)
+        camera.viewport = {DWORD((640*scale-408)*0.5f),DWORD((480*scale-472)*0.5f),408,472,0,1};
+    else
+        camera.viewport = {DWORD((index == 1 ? 128 : 32)*scale),DWORD(16*scale),
+                           DWORD(384*scale),DWORD(448*scale),0,1};
+    camera.main_viewport = camera.viewport;
+    camera.scene_scale=1;
+    camera.scene_x=index==1?-96*scale:0;
+    if(index==3) {
+        camera.offscreen=true;
+        // text.anm 69..71 scale the centred 408x472 crop; 93..95 select
+        // the final 384x448 playfield, shifted from X=320 to Scene X=224.
+        camera.scene_scale=scale;
+        camera.scene_x=224*scale-320*scale*scale;
+        camera.scene_y=16*scale-(480*scale-448)*0.5f*scale;
+    }
+    const float cotangent = 1.0f/std::tan(0.5235987901687622f*0.5f);
+    camera.view._11 = camera.view._44 = 1;
+    camera.view._22 = camera.view._33 = -1;
+    camera.view._41 = -(camera.viewport.X+camera.viewport.Width*0.5f);
+    camera.view._42 = camera.viewport.Y+camera.viewport.Height*0.5f;
+    camera.view._43 = camera.viewport.Height*0.5f*cotangent;
+    camera.projection._11 = cotangent*camera.viewport.Height/camera.viewport.Width;
+    camera.projection._22 = cotangent;
+    camera.projection._33 = 10000.0f/9999.0f;
+    camera.projection._34 = 1;
+    camera.projection._43 = -camera.projection._33;
+    camera.shake_x = g_camera_shake[index][0]*scale;
+    camera.shake_y = g_camera_shake[index][1]*scale;
+    g_anm_cameras[index]=camera;
+}
+
+const GfxAnmCamera& gfx_anm_camera() {
+    const auto* background=stage_background_anm_camera();
+    return background?*background:g_anm_cameras[g_camera];
+}
+
+const GfxAnmCamera& gfx_screen_anm_camera(int camera) {return g_anm_cameras[camera];}
+void gfx_publish_background_camera(const GfxAnmCamera& camera) {
+    g_anm_cameras[3]=camera;
+    g_anm_cameras[3].background=false;
+}
+
+void gfx_prepare_game_surfaces() {
+    g_game_surfaces_requested=true;
+    // 455ec0: an existing +1ac copies camera0 to camera3; first acquisition
+    // leaves 454b20's fixed offscreen camera intact.
+    if(g_game_surfaces_prepared) {
+        g_anm_cameras[3]=g_anm_cameras[0];
+        g_camera_shake[3][0]=g_camera_shake[0][0];
+        g_camera_shake[3][1]=g_camera_shake[0][1];
+    }
+    g_game_surfaces_prepared=true;
+}
+
+void gfx_set_camera_shake(int camera, float x, float y) {
+    g_camera_shake[camera][0] = x;
+    g_camera_shake[camera][1] = y;
+    g_anm_cameras[camera].shake_x=x*gfx_render_scale();
+    g_anm_cameras[camera].shake_y=y*gfx_render_scale();
+}
+
+void gfx_get_camera_shake(int camera, float& x, float& y) {
+    x = g_camera_shake[camera][0];
+    y = g_camera_shake[camera][1];
+}
+
+void gfx_create_camera_state() {
+    for(int i=0;i<4;++i)update_anm_camera(i);
+    if(g_game_surfaces_requested)gfx_prepare_game_surfaces();
+}
+
+void gfx_release_camera_state() {g_game_surfaces_prepared=false;}
+
+void gfx_begin_anm_frame() {
+    anm_begin_batch();
+    // 471ba0 / 472ef6 / 47304f: invalidate only Fog on each drawn frame.
+    g_fog_enabled=0xff;
+    gfx_set_fog(false);
+}
