@@ -379,14 +379,15 @@ void spawn_item(int32_t kind,const float* position,float angle,float speed,int32
     if(cancel)p.spawn_sound=-1; // 447295 follows unlinking, just as in the original.
 }
 void pickups_reset() {
-    free_head[0]=free_head[1]=-1;created=onscreen=cancel_density=cancel_value=0;movement_factor=1;
+    free_head[0]=free_head[1]=-1;created=cancel_value=0;movement_factor=1;
     for(int i=0;i<int(items.size());++i) {
-        anm_vm_free(items[i].card);
+        if(items[i].card)anm_manage_vm(items[i].card,nullptr);
         items[i]=Pickup{};
         const int pool=i<600?0:1;items[i].next=free_head[pool];free_head[pool]=i;
     }
 }
 void pickups_create() {
+    onscreen=cancel_density=0;
     pickups_reset();
     // 442e53 creates popups before card slot13/slot0 at 442f98/442fb7.
     bullets=anm_get(7,"bullet.anm");cards=anm_get(31,"abcard.anm");ascii=anm_get(2,"ascii.anm");

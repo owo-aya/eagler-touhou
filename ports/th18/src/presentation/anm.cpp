@@ -897,7 +897,17 @@ uint32_t anm_queue_add(AnmVm* vm)
     return vm->handle;
 }
 
-// sub_488cf0：按句柄从队列移除。
+AnmVm* anm_vm_from_handle(uint32_t handle)
+{
+    if (!handle) return nullptr;
+    auto* manager = anm_manager();
+    for (void* head : {manager->queue_head, manager->queue_head2})
+        for (auto* vm = static_cast<AnmVm*>(head); vm; vm = static_cast<AnmVm*>(vm->node_next))
+            if (vm->handle == handle) return vm;
+    return nullptr;
+}
+
+// Unlink a VM immediately when its storage is being released.
 void anm_queue_remove(uint32_t handle)
 {
     AnmManager* manager = anm_manager();

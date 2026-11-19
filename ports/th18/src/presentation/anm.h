@@ -17,7 +17,7 @@
 //   sub_488260  anm_draw_layer(this, n) 按绘制层 n 遍历队列并逐个绘制
 //   sub_481210  anm_draw_vm             按 VM 类型分派到具体绘制函数
 //   sub_488350  anm_queue_add(&handle, vm) 把 VM 插入绘制队列，返回句柄
-//   sub_488cf0  anm_queue_remove(handle)   从队列移除
+//   sub_488cf0  anm_vm_delete             标记动画树，等待所属队列回收
 //   sub_478580  anm_execute_script     ANM 脚本解释器（13KB，见文件末尾说明）
 //   sub_4885d0  anm_free_vm            释放 VM、归还对象池
 //   sub_41b430  anm_vm_copy            VM 结构拷贝（0x60c 字节）
@@ -299,7 +299,8 @@ void anm_load_image(AnmResource* res, uint32_t segment_index, const void* data, 
 
 // sub_488350: 插入绘制队列。
 uint32_t anm_queue_add(AnmVm* vm);
-// sub_488cf0: 从绘制队列移除。
+AnmVm* anm_vm_from_handle(uint32_t handle); // 488b40
+// 释放存储时立即从绘制队列移除。
 void anm_queue_remove(uint32_t handle);
 // sub_488260: 绘制某一层。
 void anm_draw_layer(int layer);

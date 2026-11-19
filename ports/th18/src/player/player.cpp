@@ -2189,10 +2189,10 @@ void player_stage_start() {
         put_i32(p,offset,frame-1);put_i32(p,offset+4,frame);put_f32(p,offset+8,float(frame));
     }
     p->flags_4779c&=~9u;
-    if(g_focus_vm)anm_vm_free(g_focus_vm);
+    anm_vm_retire(g_focus_vm);
     p->focus_handle=0;
-    anm_queue_remove(p->handle_476b4);p->handle_476b4=0;
-    stage::hud_refresh_lives();stage::hud_refresh_bombs();
+    anm_vm_delete(anm_vm_from_handle(p->handle_476b4));p->handle_476b4=0;
+    stage::hud_refresh_lives();
     // 416d50 schedules label 2 without advancing the option animations here.
     p->flags_4779c&=~2u;p->follow_stun=0;
     for(int i=0;i<4;++i)for(AnmVm* vm:{g_option_vm[i],g_option_max_vm[i]})if(vm)anm_set_label(vm,2);

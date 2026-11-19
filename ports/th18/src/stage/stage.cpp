@@ -1031,9 +1031,14 @@ void stage_session_start(StageSession* s) {
     // 444198 / 4443fa: clear the transfer flag before Player/card callbacks
     // and the 462ea0 replay restoration boundary.
     const bool music_transition=(s->flags&0x800u)!=0;
+    anm_mark_resource_vms(30);
+    anm_mark_resource_vms(31);
     s->flags&=~0x800u;
     stage::reset_enemy_bullets(); // 4441ba / 444404, before Player/replay restoration.
     player_stage_start();
+    stage::pickups_reset();
+    stage::retain_enemy_manager();
+    laser::reset_manager(laser::manager);
     // 4441e5..444203 / 44442f..44444d: both entry branches reset these
     // clocks before 462ea0 restores the replay's recorded starting status.
     g_status.counter_00c = g_status.counter_010 = g_status.counter_014 = 0;

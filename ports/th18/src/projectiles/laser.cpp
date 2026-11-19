@@ -894,10 +894,19 @@ Manager* create_manager() {
     thread_set_priority(m->task_render,0x24);thread_set_ctx(m->task_render,m);thread_enqueue_render(m->task_render);
     m->tail=reinterpret_cast<Object*>(&m->root_vtable);return m;
 }
+void reset_manager(Manager* m) {
+    for(Object* n=m->head;n;) {
+        Object* next=n->next;
+        n->prev->next=next;
+        if(next)next->prev=n->prev;
+        free_laser(static_cast<Laser*>(n));
+        n=next;
+    }
+    m->head=nullptr;m->count=0;m->tail=reinterpret_cast<Object*>(&m->root_vtable);
+}
 void destroy_manager(Manager* m) {
     thread_remove(m->task_logic);thread_remove(m->task_render);
-    for(Object* n=m->head;n;){Object* next=n->next;free_laser(static_cast<Laser*>(n));n=next;}
-    m->head=nullptr;m->count=0;m->tail=reinterpret_cast<Object*>(&m->root_vtable);
+    reset_manager(m);
     manager=nullptr;delete m;
 }
 int32_t update(Manager* m) {

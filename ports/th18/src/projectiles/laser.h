@@ -99,6 +99,7 @@ inline Manager* manager = nullptr;  // 原版 DAT_004cf3f4
 // 载入 "bullet.anm"、注册 A 队 0x00448870(prio 0x1c) 与 B 队 0x004488e0(prio 0x24)、
 // 尾指针指向 +0xc 哨兵。
 Manager* create_manager();
+void reset_manager(Manager* mgr); // 442480: clear the list and retain the next laser ID.
 
 // 管理器析构（0x00448650）：停 A/B 队任务、DAT_004cf3f4 清 0、释放。
 void destroy_manager(Manager* mgr);
