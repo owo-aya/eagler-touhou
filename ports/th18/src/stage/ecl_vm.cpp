@@ -3158,7 +3158,7 @@ ThreadStatus laser_update_task(void* ctx) {
     // 457a60: Extra ending playback exits directly on Escape, without Pause.
     if(app_context()->extra_ending_view>=0 && (input_state().pressed&ACTION_MENU_CANCEL)) {
         app_context()->extra_ending_view=-1;
-        app_context()->next_state=4;
+        app_context()->next_state=(app_context()->runtime_flags&0x800u)?2:4;
         return THREAD_CONTINUE;
     }
     if(ingame_menu_active(g_ingame_menu)) {

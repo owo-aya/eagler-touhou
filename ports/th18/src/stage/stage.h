@@ -102,7 +102,7 @@ struct Stage {
     int32_t wave_current;  // +0x19c 每帧按速度缩放推进
     float wave_frac;      // +0x1a0
     int32_t field1a4;     // +0x1a4 flags bit0x100 时清零
-    uint8_t pad1a8[0x1ac - 0x1a8];
+    uint32_t wave_flags;  // +0x1a8 bit0 initializes the wave clock.
     int32_t wave_target;  // +0x1ac 达到后切 flags bit 0x800/0x1000
     int32_t dialog_active; // +0x1b0 MSG scene exists
     void* msg_data;   // +0x1b4 对话 .msg 文件数据（0x0043a730 读入）

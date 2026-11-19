@@ -599,8 +599,11 @@ void enter_clear_result(TitleMenu* menu)
     menu->first_entry = false;
     create_ambient(menu);
     menu->result_heading = create_vm(menu->anm, 0x2b);
+    anm_manage_vm(menu->result_heading, &menu->result_heading);
     menu->result_player = create_vm(menu->anm, 0x3d + session().player);
+    anm_manage_vm(menu->result_player, &menu->result_player);
     menu->result_rank = create_vm(menu->anm, 0x41 + static_cast<int>(session().difficulty));
+    anm_manage_vm(menu->result_rank, &menu->result_rank);
     std::memcpy(menu->name, score_data().state + 0xc, 9);
     menu->name_length = 8;
     while (menu->name_length > 0 && menu->name[menu->name_length - 1] == ' ')
@@ -704,8 +707,11 @@ void update_clear_result(TitleMenu* menu)
     if (menu->substate == 3) {
         if (menu->timer > 5) {
             anm_set_label(menu->result_heading, 1);
+            anm_manage_vm(menu->result_heading, nullptr);
             anm_set_label(menu->result_player, 1);
+            anm_manage_vm(menu->result_player, nullptr);
             anm_set_label(menu->result_rank, 1);
+            anm_manage_vm(menu->result_rank, nullptr);
             if (g_status.continues == 0) {
                 menu->state = 16;
                 set_substate(menu, 0);
@@ -1324,9 +1330,6 @@ ThreadStatus title_menu_logic_step(void* ctx)
     // Main/Rank roots follow their native A22 queue, including label1 exits.
     update_vm(menu->player);
     update_vm(menu->player_heading);
-    update_vm(menu->result_heading);
-    update_vm(menu->result_player);
-    update_vm(menu->result_rank);
     update_vm(menu->practice_heading);
     // Player Data VMs follow their native A22 queue, after TitleInf A8.
     // 464ed0 freezes menu input until the overlaid ending sets flags+1c bit8.
@@ -1361,7 +1364,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             anm_interrupt(menu->title,3);
             create_ambient(menu);
             menu->achievements=achievement_menu_create(true);menu->state=23;
-            bgm_play(0);score_data().state[0x26]=1;menu->music_timer=-1;
+            menu->music_timer=0; // 464ed0 reason 6 arms the ordinary 30-tick music reset.
         } else if (app_context()->run_cleared)
             enter_clear_result(menu);
         else if (app_context()->prev_state == 7 && session().mode == GameMode::Replay) {
@@ -1575,6 +1578,7 @@ static unsigned __stdcall menu_worker(void* context) {
     auto* menu = static_cast<TitleMenu*>(context);
     menu->anm = anm_get(16, "title.anm");
     menu->anm_v = anm_get(17, "title_v.anm");
+    ending_set_fade_stop(false); // 464bfc: allow the shared screen fade to continue.
     input_devices_refresh();
     app_context()->extra_ending_view = -1;
     if (menu->scene != nullptr) {
@@ -1637,8 +1641,6 @@ TitleMenu* title_menu_create()
     app_context()->extra_ending_view=-1; // 464b80 resets the Extra viewer global.
     TitleMenu* menu = new TitleMenu{};
     platform_set_frame_wait_slot(0); // 464cd7
-    // 455040 cases 4/10 restore bank 0 through 407da0(1) before the menu.
-    card_manager_restore_deck(0);
     menu->scene = static_cast<TitleScene*>(app_context()->title_obj);
     menu->rank_selection = g_remembered_difficulty;
     // 464ed0 sets +5c4c bit2 only for startup reason 0 (App 1 -> 4).

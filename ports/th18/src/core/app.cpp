@@ -201,10 +201,6 @@ void app_context_init() {
 
 static void destroy_stage_session(AppContext* app) {
     if (app->stage_session != nullptr) {
-        // 432c0 starts ASCII17 before replacing a session or returning to title.
-        if (app->next_state == 0xa || app->next_state == 0xb || app->next_state == 0xc ||
-            app->next_state == 0xe || app->next_state == 4 || app->next_state == 0x10)
-            text_loading_start(480.0f, 392.0f);
         stage_session_destroy(static_cast<StageSession*>(app->stage_session));
         app->stage_session = nullptr;
     }
@@ -300,6 +296,9 @@ static uint32_t app_state_machine(AppContext* app) {
         return 4;
 
     case 4:
+        // 455040 case 4 restores the title deck before destroying the old owner.
+        card_manager_restore_deck(0);
+        app->run_cleared = false;
         if (prev == 1 || prev == 2) {
             app->title_menu = title_menu_create();
             break;
@@ -308,6 +307,8 @@ static uint32_t app_state_machine(AppContext* app) {
             destroy_stage_session(app);
         } else if (prev == 0xf) {
             ending_destroy();
+        } else {
+            break;
         }
         app->title_menu = title_menu_create();
         break;
@@ -375,9 +376,12 @@ static uint32_t app_state_machine(AppContext* app) {
         break;
 
     case 0x10:
-        destroy_stage_session(app);
-        if (prev == 0xf) ending_destroy();
+        card_manager_restore_deck(0);
+        if (prev == 7) destroy_stage_session(app);
+        else if (prev == 0xf) ending_destroy();
+        else if (prev != 2) break;
         app->next_state = 4;
+        app->run_cleared = true; // 455040 case 0x10: title return reason 3.
         app->title_menu = title_menu_create();
         break;
 
