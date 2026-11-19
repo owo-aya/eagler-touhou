@@ -351,20 +351,20 @@ void hud_refresh_bombs() {
 }
 
 void hud_show_extend() {
-    // 4575f0 / 445a80 case 5：405bf0 创建 front53 入第一队列并存入 stage+0xbc。
-    // 释放旧通知，再新建并推进初帧（478580），与原版替代语义一致。
-    anm_vm_free(g_extend);
+    // 4575f0 and the whole-life pickup retire the previous front53 at A22.
+    anm_vm_retire(g_extend);
     AnmResource* front=anm_get(5,"front.anm");
     anm_lock();
-    g_extend=anm_vm_alloc(front);anm_vm_bind_script(g_extend,front,53);
-    g_extend->flags3|=0x1000u;
-    g_extend->rot_z=0;
-    g_extend->extra_x=0;g_extend->extra_y=0;g_extend->extra_z=0;
-    anm_vm_update(g_extend);
-    g_extend->node_flags=0;
-    anm_queue_add(g_extend);
-    anm_manage_vm(g_extend,&g_extend);
+    AnmVm* vm=anm_vm_alloc(front);
+    anm_vm_bind_script(vm,front,53);
+    vm->flags3|=0x1000u;
+    vm->rot_z=0;
+    vm->extra_x=0;vm->extra_y=0;vm->extra_z=0;
+    anm_vm_update_self(vm);
+    vm->node_flags=0;
+    anm_queue_add(vm);
     anm_unlock();
+    anm_manage_vm(vm,&g_extend);
 }
 
 void hud_create(int difficulty, int player) {
