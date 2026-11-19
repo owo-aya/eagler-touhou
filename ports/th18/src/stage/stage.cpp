@@ -26,6 +26,7 @@
 #include "player/player.h"
 #include "player/bomb.h"
 #include "cards/card_manager.h"
+#include "cards/card_menu.h"
 #include "cards/card_profile.h"
 #include "presentation/trophy.h"
 #include "core/game_session.h"
@@ -521,7 +522,10 @@ void stage_session_set_paused(bool paused) {
     // 458680 / 458a30 / 458bd0 settle before opening Pause or either result.
     if (paused) record_play_time();
     if(paused)g_stage_session->flags|=0x10;else g_stage_session->flags&=~0x10u;
-    if(paused && stage::active_shop)shop_set_paused(stage::active_shop,true);
+}
+
+void stage_session_pause_shop() {
+    if(stage::active_shop)shop_set_paused(stage::active_shop,true);
 }
 
 void stage_session_reset_play_time() {
@@ -666,17 +670,19 @@ void stage_finish() {
 // 00418c20 / 00417880: Shop runs before the pause controller and Session.
 static ThreadStatus shop_dispatch(void*) {
     if (!shop_update(stage::active_shop)) return THREAD_CONTINUE;
-    shop_clear_description(stage::active_shop);
+    card_description_clear();
     if (replay_shop_result()) {
         card_manager_shop_exit();
         player_set_shop_active(false);
         player_refresh_power_options();player_refresh_power_options();
         stage::hud_refresh_lives();stage::hud_refresh_bombs();
     }
+    thread_remove(stage::shop_task);
     shop_destroy(stage::active_shop);
     stage::active_shop = nullptr;
     stage::shop_task = nullptr;
-    return THREAD_DONE;
+    // 4176e0 already removed the current task; the dispatcher continues with its saved next task.
+    return THREAD_CONTINUE;
 }
 
 // 00443860: session A0x10, including the 120/180/380-frame clear sequence.

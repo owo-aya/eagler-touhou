@@ -69,13 +69,6 @@ void game_origin(AnmVm* vm) {
     vm->extra_y = 16.0f * factor;
 }
 
-void retire(AnmVm*& slot) {
-    if (slot) {
-        anm_vm_delete(slot);
-        anm_manage_vm(slot, nullptr);
-    }
-}
-
 void display_label(int label) {
     if (g_spell->caption) anm_set_label(g_spell->caption, label);
     if (g_spell->name_vm) anm_set_label(g_spell->name_vm, label);
@@ -209,14 +202,14 @@ ThreadStatus render(void*) {
 
 void capture_display(int bonus) {
     auto& gui = *stage::g_stage;
-    retire(gui.spell_result_heading);
+    anm_vm_retire(gui.spell_result_heading);
     game_origin(create_vm(static_cast<AnmResource*>(gui.front_anm), 0x31, &gui.spell_result_heading));
     int divisor = 10000000;
     int remaining = bonus;
     bool leading_zero = true;
     AnmResource* ascii = anm_get(2, "ascii.anm");
     for (int i = 0; i < 8; ++i) {
-        retire(gui.spell_bonus_digits[i]);
+        anm_vm_retire(gui.spell_bonus_digits[i]);
         AnmVm* digit = create_vm(ascii, 4 + i, &gui.spell_bonus_digits[i]);
         game_origin(digit);
         const int value = remaining / divisor;
@@ -227,7 +220,7 @@ void capture_display(int bonus) {
         divisor /= 10;
     }
     for (int i = 0; i < 2; ++i) {
-        retire(gui.spell_bonus_digits[8+i]);
+        anm_vm_retire(gui.spell_bonus_digits[8+i]);
         if (bonus < (i == 0 ? 1000000 : 1000)) continue;
         AnmVm* comma = create_vm(ascii, 12 + i, &gui.spell_bonus_digits[8+i]);
         game_origin(comma);
@@ -243,7 +236,7 @@ void spell_draw_result_time() {
     if (!gui.spell_result_visible) return;
     if (!g_spell || !gui.spell_result_time) {
         gui.spell_result_visible = 0;
-        if (!g_spell) retire(gui.spell_result_time);
+        if (!g_spell) anm_vm_retire(gui.spell_result_time);
         return;
     }
     text_set_life(0);
@@ -275,9 +268,9 @@ void spell_create() {
 
 void spell_destroy() {
     if (g_spell == nullptr) return;
-    retire(g_spell->caption);
-    retire(g_spell->name_vm);
-    retire(g_spell->counter);
+    anm_vm_retire(g_spell->caption);
+    anm_vm_retire(g_spell->name_vm);
+    anm_vm_retire(g_spell->counter);
     thread_remove(g_spell->logic);
     thread_remove(g_spell->render);
     if (g_spell->background) anm_manage_vm(g_spell->background, nullptr);
@@ -334,15 +327,15 @@ void spell_end() {
     stage_background_set_visible(true);
     display_label(1);
     spell.flags &= ~1u;
-    retire(spell.background);
+    anm_vm_retire(spell.background);
     spell.flags &= ~0x20u;
     stage::hud_spell_end();
-    retire(spell.circle);
+    anm_vm_retire(spell.circle);
     auto& gui = *stage::g_stage;
     auto* front = static_cast<AnmResource*>(gui.front_anm);
     const bool captured = (spell.flags & 2) != 0;
     if (!captured) {
-        retire(gui.spell_result_heading);
+        anm_vm_retire(gui.spell_result_heading);
         game_origin(create_vm(front, 0x32, &gui.spell_result_heading));
     } else {
         // 42a801..42a816: unsigned bonus / 10, wrapping dword add, unsigned cap.
@@ -373,5 +366,5 @@ bool spell_active_after_grace() { return g_spell && (g_spell->flags & 1) && g_sp
 
 void spell_disable_circle() {
     g_spell->flags |= 0x10;
-    retire(g_spell->circle);
+    anm_vm_retire(g_spell->circle);
 }

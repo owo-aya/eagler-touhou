@@ -2378,6 +2378,15 @@ void anm_vm_delete(AnmVm* vm) {
         anm_vm_delete(child);
 }
 
+void anm_vm_retire(AnmVm*& slot)
+{
+    if (AnmVm* vm = slot) {
+        anm_vm_delete(vm);
+        anm_manage_vm(vm, nullptr);
+        slot = nullptr;
+    }
+}
+
 void anm_vm_free(AnmVm* vm)
 {
     if (vm == nullptr)

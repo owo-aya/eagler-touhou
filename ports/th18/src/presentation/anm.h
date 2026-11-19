@@ -388,6 +388,7 @@ AnmVm* anm_vm_alloc(AnmResource* res);
 // 释放 anm_vm_alloc 分配的 VM（先摘绘制队列）。
 void anm_vm_free(AnmVm* vm);
 void anm_vm_delete(AnmVm* vm); // 488d50 marks the tree; A0b/A22 reclaim it.
+void anm_vm_retire(AnmVm*& slot);
 void anm_set_tree_visible(AnmVm* vm, bool visible); // 488ef0 / 488f20
 // 已入队的原托管VM交给A22/A0b；空slot为管理器持有的独立根。
 void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot);

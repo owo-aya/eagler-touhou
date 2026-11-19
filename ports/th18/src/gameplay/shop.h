@@ -8,7 +8,6 @@ struct Shop;
 Shop* shop_create(int stage);
 void shop_set_paused(Shop* shop, bool paused); // 00458680/00458e40: clear/reopen, retain goods.
 bool shop_update(Shop* shop); // true：购买后的离店延时或 BLANK 确认已经结束
-void shop_clear_description(Shop* shop);
 void shop_destroy(Shop* shop);
 
 extern const int32_t g_card_price[14];

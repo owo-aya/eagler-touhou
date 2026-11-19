@@ -1,19 +1,18 @@
 #include "gameplay/shop.h"
 
-#include <d3d9.h>
 #include <algorithm>
 #include <intrin.h>
 #include "dev/compare.h"
 
 #include "cards/card_info.h"
 #include "cards/card_manager.h"
+#include "cards/card_menu.h"
 #include "cards/card_profile.h"
 #include "core/game_session.h"
 #include "core/app.h"
 #include "core/input.h"
 #include "core/rng.h"
 #include "core/thread.h"
-#include "platform/gfx.h"
 #include "player/player.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
@@ -42,11 +41,8 @@ struct Shop {
     AnmResource* menu;
     AnmResource* text;
     AnmVm* heading;
-    AnmVm* preview[56];
+    AnmVm* preview[256];
     AnmVm* new_mark[56];
-    AnmVm* words[7];
-    IDirect3DTexture9* word_texture[7];
-    AnmVm* category;
 };
 
 namespace {
@@ -155,58 +151,15 @@ void set_state(Shop* shop, int state)
     shop->time = 0.0f;
 }
 
-void clear_goods_visuals(Shop* shop)
-{
-    anm_vm_free(shop->heading);
-    shop->heading = nullptr;
-    for (int i = 0; i < shop->count; ++i) {
-        anm_vm_free(shop->preview[i]);
-        anm_vm_free(shop->new_mark[i]);
-        shop->preview[i] = shop->new_mark[i] = nullptr;
-    }
-}
-
 void show_words(Shop* shop, bool visible)
 {
-    for (AnmVm* vm : shop->words) {
-        if (visible) vm->flags2 |= 2u;
-        else vm->flags2 &= ~2u;
-    }
-    if (visible && shop->goods[shop->selected]->category != 4)
-        shop->category->flags2 |= 2u;
-    else
-        shop->category->flags2 &= ~2u;
+    card_description_visible(static_cast<CardId>(shop->goods[shop->selected]->id), visible);
 }
 
 void describe(Shop* shop)
 {
-    const CardInfo& info = *shop->goods[shop->selected];
-    for (int line = 0; line < 7; ++line) {
-        const int height = line == 0 ? 80 : 40;
-        if (shop->words[line] == nullptr) {
-            create_vm(shop->words[line], shop->text, 3 + line, 448.0f,
-                line == 0 ? 482.0f : 670.0f + (line - 1) * 38.0f, 4);
-            gfx_device()->CreateTexture(1024, height, 1, 0, D3DFMT_A4R4G4B4,
-                D3DPOOL_MANAGED, &shop->word_texture[line], nullptr);
-            AnmVm* vm = shop->words[line];
-            vm->texture = shop->word_texture[line];
-            vm->sprite_w = 1024.0f;
-            vm->sprite_h = static_cast<float>(height);
-            vm->uv[0][0]=vm->uv[0][1]=0;
-        vm->uv[1][0]=vm->uv[2][1]=vm->uv[3][0]=vm->uv[3][1]=1;
-        vm->uv[1][1]=vm->uv[2][0]=0;
-        }
-        const CardId id = static_cast<CardId>(info.id);
-        text_write_texture_centered(shop->words[line], 0xffffff, 0, line == 0 ? 10 : 0, 0,
-            line == 0 ? card_name(id) : card_description(id, line - 1));
-    }
-    if (shop->category == nullptr)
-        create_vm(shop->category, shop->menu, 5, 448.0f, 332.0f, 4);
-    if (info.category != 4) {
-        anm_set_sprite(shop->category, shop->menu, info.category + 5);
-        anm_set_label(shop->category, 2);
-    }
-    show_words(shop, true);
+    card_description_update(static_cast<CardId>(shop->goods[shop->selected]->id),
+                            448.0f, 172.0f, true, true);
 }
 
 void show_goods(Shop* shop)
@@ -227,8 +180,10 @@ void show_goods(Shop* shop)
     anm_set_label(shop->preview[selected], 20);
     if (selected > 0)
         anm_set_label(shop->preview[selected - 1], 19);
-    if (!shop->blank)
+    if (!shop->blank) {
+        card_description_create(shop->text, shop->menu, 448.0f, 172.0f, true);
         describe(shop);
+    }
 }
 
 void move_selection(Shop* shop, int direction, int previous)
@@ -354,24 +309,16 @@ Shop* shop_create(int stage)
 void shop_set_paused(Shop* shop, bool paused)
 {
     if (paused) {
-        clear_goods_visuals(shop);
-        shop_clear_description(shop);
+        // 4587e7..4588dd: preserve the shop owner, goods and selection.
+        anm_vm_retire(shop->heading);
+        for (int i = 0; i < shop->count; ++i) {
+            anm_vm_retire(shop->preview[i]);
+            anm_vm_retire(shop->new_mark[i]);
+        }
+        card_description_clear();
     } else {
         set_state(shop, 0); // 00458e40: replay the entrance with the existing goods.
     }
-}
-
-// 004132b0: retire the description before 00417880 consumes the result.
-void shop_clear_description(Shop* shop)
-{
-    for (int i = 0; i < 7; ++i) {
-        anm_vm_free(shop->words[i]);
-        shop->words[i] = nullptr;
-        if (shop->word_texture[i]) shop->word_texture[i]->Release();
-        shop->word_texture[i] = nullptr;
-    }
-    anm_vm_free(shop->category);
-    shop->category = nullptr;
 }
 
 bool shop_update(Shop* shop)
@@ -506,7 +453,11 @@ bool shop_update(Shop* shop)
 void shop_destroy(Shop* shop)
 {
     thread_remove(shop->render_task);
-    clear_goods_visuals(shop);
-    shop_clear_description(shop);
+    // 4176e0 retires abmenu instances across both queues, then the shop's handles.
+    anm_mark_resource_vms(0x20);
+    anm_vm_retire(shop->heading);
+    for (AnmVm*& preview : shop->preview) anm_vm_retire(preview);
+    for (AnmVm* marker : shop->new_mark)
+        if (marker) anm_manage_vm(marker, nullptr);
     delete shop;
 }

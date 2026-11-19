@@ -1,15 +1,14 @@
 #include "cards/card_select.h"
 
-#include <d3d9.h>
 #include <algorithm>
 
 #include "cards/card_info.h"
 #include "cards/card_manager.h"
+#include "cards/card_menu.h"
 #include "core/thread.h"
 #include "gameplay/score_data.h"
 #include "cards/card_profile.h"
 #include "core/input.h"
-#include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "presentation/text.h"
 #include "presentation/sound.h"
@@ -36,9 +35,6 @@ struct CardSelect {
     AnmVm* preview[256];
     AnmVm* tiles[256];
     CardId ids[256];
-    AnmVm* words[7];
-    IDirect3DTexture9* word_texture[7];
-    AnmVm* category;
 };
 
 namespace {
@@ -77,58 +73,6 @@ void update_vm(AnmVm* vm)
 {
     if (vm != nullptr)
         anm_vm_update(vm);
-}
-
-void clear_words(CardSelect* selector)
-{
-    for (int i = 0; i < 7; ++i) {
-        free_vm(selector->words[i]);
-        if (selector->word_texture[i] != nullptr) {
-            selector->word_texture[i]->Release();
-            selector->word_texture[i] = nullptr;
-        }
-    }
-    free_vm(selector->category);
-}
-
-void describe_card(CardSelect* selector, CardId id, bool description)
-{
-    // 00416540: the name is at origin.y + 92 + 310; body begins 188px later.
-    for (int i = 0; i < 7; ++i) {
-        const int height = i == 0 ? 80 : 40;
-        if (selector->words[i] == nullptr) {
-            selector->words[i] = create_vm(selector->text, 3 + i, 640.0f,
-                                           i == 0 ? (selector->catalog ? 370.0f : 472.0f) :
-                                           (selector->catalog ? 558.0f : 660.0f) + (i - 1) * 38.0f, 4);
-            gfx_device()->CreateTexture(1024, height, 1, 0, D3DFMT_A4R4G4B4,
-                                        D3DPOOL_MANAGED, &selector->word_texture[i], nullptr);
-            AnmVm* vm = selector->words[i];
-            vm->texture = selector->word_texture[i];
-            vm->sprite_w = 1024.0f;
-            vm->sprite_h = static_cast<float>(height);
-            vm->uv[0][0]=vm->uv[0][1]=0;
-        vm->uv[1][0]=vm->uv[2][1]=vm->uv[3][0]=vm->uv[3][1]=1;
-        vm->uv[1][1]=vm->uv[2][0]=0;
-        }
-        const bool known = !selector->catalog || card_profile_unlocked(id);
-        constexpr char unknown[]="\x82\xdc\x82\xbe\x8e\xe8\x82\xc9\x93\xfc\x82\xea\x82\xc4\x82\xc8\x82\xa2";
-        text_write_texture_centered(selector->words[i], known ? 0x00ffffff : 0x00808080, 0, i == 0 ? 10 : 0, 0,
-                                    i == 0 ? (known ? card_name(id) : unknown) : card_description(id, i - 1));
-        if (i == 0 || (description && (!selector->catalog || card_profile_unlocked(id))))
-            selector->words[i]->flags2 |= 2u;
-        else
-            selector->words[i]->flags2 &= ~2u;
-    }
-    if (selector->category == nullptr)
-        selector->category = create_vm(selector->menu, 5, 640.0f, selector->catalog ? 220.0f : 322.0f, 4);
-    const int category = card_info_by_id(id)->category;
-    if (category == 4 || (selector->catalog && !card_profile_unlocked(id)))
-        selector->category->flags2 &= ~2u;
-    else {
-        anm_set_sprite(selector->category, selector->menu, category + 5);
-        selector->category->flags2 |= 2u;
-        anm_set_label(selector->category, 2);
-    }
 }
 
 void clear_cards(CardSelect* selector)
@@ -178,7 +122,9 @@ void build_slot_view(CardSelect* selector)
         anm_interrupt(selector->preview[selector->slot - 1], 19);
     build_small_slots(selector, true);
     anm_interrupt(selector->slots[selector->slot], 2);
-    describe_card(selector, card_profile_deck_id(selector->bank, selector->slot), true);
+    card_description_clear();
+    card_description_create(selector->text, selector->menu, 640.0f, 162.0f, true);
+    card_description_update(card_profile_deck_id(selector->bank, selector->slot), 640.0f, 162.0f, true, true);
     selector->state = 8;
     selector->timer = 0;
 }
@@ -227,7 +173,7 @@ void build_grid(CardSelect* selector)
     selector->scroll = row;
     anm_interrupt(selector->preview[selector->selected], 2);
     anm_interrupt(selector->tiles[selector->selected], 2);
-    describe_card(selector, selector->ids[selector->selected], false);
+    card_description_update(selector->ids[selector->selected], 640.0f, 162.0f, false, true);
     selector->state = 9;
     selector->timer = 0;
 }
@@ -254,7 +200,7 @@ void move_slot(CardSelect* selector, int direction)
         if (current + 1 < count) anm_set_label(selector->preview[current + 1], 12);
         if (current + 2 < count) anm_set_label(selector->preview[current + 2], 14);
     }
-    describe_card(selector, card_profile_deck_id(selector->bank, current), true);
+    card_description_update(card_profile_deck_id(selector->bank, current), 640.0f, 162.0f, true, true);
 }
 
 void move_grid(CardSelect* selector, int direction)
@@ -289,7 +235,7 @@ void move_grid(CardSelect* selector, int direction)
     else
         anm_interrupt(selector->preview[current], direction < 0 ? 9 : 10);
     anm_interrupt(selector->tiles[current], 2);
-    describe_card(selector, selector->ids[current], false);
+    card_description_update(selector->ids[current], 640.0f, 162.0f, false, true);
     int row = selector->scroll;
     const int selected_row = current / 10;
     if (selected_row < row + 1)
@@ -318,7 +264,7 @@ void catalog_state(CardSelect* selector, int state)
 
 void catalog_choice(CardSelect* selector)
 {
-    clear_cards(selector);clear_words(selector);free_vm(selector->heading);
+    clear_cards(selector);card_description_clear();free_vm(selector->heading);
     selector->heading=create_vm(selector->menu,4,640.0f,60.0f);
     anm_set_label(selector->heading,selector->choice+7);
     // 413af0 -> 488fa0: replace "equip cards" with the inventory-view graphic.
@@ -334,28 +280,18 @@ void catalog_choice(CardSelect* selector)
     catalog_state(selector,1);
 }
 
-void catalog_describe(CardSelect* selector, CardId id, bool description)
+void catalog_describe(CardId id, bool description, bool owned = false)
 {
-    describe_card(selector,id,description);
-    if(!description)selector->category->flags2&=~2u;
+    card_description_update(id, 640.0f, owned ? 152.0f : 60.0f, description, false);
 }
 
 void catalog_owned(CardSelect* selector)
 {
-    clear_cards(selector);clear_words(selector);
+    clear_cards(selector);card_description_clear();
     selector->count=card_manager_card_count();
     if(selector->count==0) {
         // 4162b0's empty inventory message is the same dynamic name sprite.
-        selector->words[0]=create_vm(selector->text,3,640.0f,430.0f,4);
-        gfx_device()->CreateTexture(1024,80,1,0,D3DFMT_A4R4G4B4,D3DPOOL_MANAGED,&selector->word_texture[0],nullptr);
-        auto* word=selector->words[0];word->texture=selector->word_texture[0];
-        word->sprite_w=1024;word->sprite_h=80;word->uv[0][0]=word->uv[0][1]=0;
-        word->uv[1][0]=word->uv[2][1]=word->uv[3][0]=word->uv[3][1]=1;
-        word->uv[1][1]=word->uv[2][0]=0;
-        selector->category=create_vm(selector->menu,5,640.0f,220.0f,4);
-        text_write_texture_centered(selector->words[0],0xffffff,0,10,0,
-            "\x89\xbd\x82\xe0\x8e\x9d\x82\xc1\x82\xc4\x82\xa2\x82\xdc\x82\xb9\x82\xf1\x81\x49");
-        selector->category->flags2&=~2u;
+        card_description_create(selector->text, selector->menu, 640.0f, 60.0f, false);
         catalog_state(selector,5);return;
     }
     float spacing=100.0f,span=spacing*(selector->count-1);
@@ -374,15 +310,14 @@ void catalog_owned(CardSelect* selector)
     if(selector->slot+1<selector->count)anm_interrupt(selector->preview[selector->slot+1],21);
     if(selector->slot>0)anm_interrupt(selector->preview[selector->slot-1],19);
     // 413af0 copies origin and adds92 before the owned-card description.
-    catalog_describe(selector,selector->ids[selector->slot],true);
-    for(int i=0;i<7;++i)selector->words[i]->extra_y+=92.0f;
-    selector->category->extra_y+=92.0f;
+    card_description_create(selector->text, selector->menu, 640.0f, 152.0f, true);
+    catalog_describe(selector->ids[selector->slot], true, true);
     catalog_state(selector,4);
 }
 
 void catalog_grid(CardSelect* selector)
 {
-    clear_cards(selector);clear_words(selector);selector->count=56;
+    clear_cards(selector);card_description_clear();selector->count=56;
     const CardId* order=card_profile_order();
     for(int i=0;i<56;++i) {
         selector->ids[i]=order[i];
@@ -402,7 +337,8 @@ void catalog_grid(CardSelect* selector)
     selector->scroll=row;
     anm_interrupt(selector->preview[selector->selected],10);
     anm_interrupt(selector->tiles[selector->selected],2);
-    catalog_describe(selector,selector->ids[selector->selected],false);
+    card_description_create(selector->text, selector->menu, 640.0f, 60.0f, true);
+    catalog_describe(selector->ids[selector->selected], false);
     catalog_state(selector,6);
 }
 
@@ -496,14 +432,13 @@ ThreadStatus catalog_logic(void* context)
         if(movement&ACTION_RIGHT)catalog_move_owned(selector,1);
         if(movement&ACTION_LEFT)catalog_move_owned(selector,-1);
         if(previous!=selector->slot) {
-            sound_play_se(10);catalog_describe(selector,selector->ids[selector->slot],true);
-            // describe_card retains VM origins, matching the owned-card +92 base.
+            sound_play_se(10);catalog_describe(selector->ids[selector->slot], true, true);
         }
-        if(cancel){sound_play_se(9);catalog_state(selector,0);clear_cards(selector);clear_words(selector);}
+        if(cancel){sound_play_se(9);catalog_state(selector,0);clear_cards(selector);card_description_clear();}
         break;
     }
     case 5:
-        if(confirm||cancel){sound_play_se(9);catalog_state(selector,0);clear_words(selector);}
+        if(confirm||cancel){sound_play_se(9);catalog_state(selector,0);card_description_clear();}
         break;
     case 6: {
         const int previous=selector->selected;
@@ -511,14 +446,14 @@ ThreadStatus catalog_logic(void* context)
         if(movement&ACTION_RIGHT)catalog_move_grid(selector,1);
         if(movement&ACTION_UP)catalog_move_grid(selector,-10);
         if(movement&ACTION_DOWN)catalog_move_grid(selector,10);
-        if(previous!=selector->selected){sound_play_se(10);catalog_describe(selector,selector->ids[selector->selected],false);catalog_scroll(selector);}
+        if(previous!=selector->selected){sound_play_se(10);catalog_describe(selector->ids[selector->selected],false);catalog_scroll(selector);}
         if(confirm) {
             sound_play_se(7);catalog_state(selector,7);
             for(int i=0;i<56;++i)selector->tiles[i]->flags2&=~2u;
-            catalog_describe(selector,selector->ids[selector->selected],true);
+            catalog_describe(selector->ids[selector->selected],true);
         }
         // Native confirm and cancel are separate branches on the same frame.
-        if(cancel){sound_play_se(9);catalog_state(selector,0);clear_cards(selector);clear_words(selector);}
+        if(cancel){sound_play_se(9);catalog_state(selector,0);clear_cards(selector);card_description_clear();}
         break;
     }
     case 7: {
@@ -531,11 +466,11 @@ ThreadStatus catalog_logic(void* context)
             anm_interrupt(selector->tiles[selector->selected],3);anm_interrupt(selector->preview[selector->selected],8);
             ++selector->selected;anm_interrupt(selector->tiles[selector->selected],2);anm_interrupt(selector->preview[selector->selected],10);
         }
-        if(previous!=selector->selected){sound_play_se(10);catalog_describe(selector,selector->ids[selector->selected],true);catalog_scroll(selector);}
+        if(previous!=selector->selected){sound_play_se(10);catalog_describe(selector->ids[selector->selected],true);catalog_scroll(selector);}
         if(cancel) {
             sound_play_se(9);catalog_state(selector,6);
             for(int i=0;i<56;++i)selector->tiles[i]->flags2|=2u;
-            catalog_describe(selector,selector->ids[selector->selected],false);
+            catalog_describe(selector->ids[selector->selected],false);
         }
         break;
     }
@@ -548,8 +483,6 @@ ThreadStatus catalog_logic(void* context)
         for(AnmVm*& vm:selector->slots)if(vm)anm_manage_vm(vm,&vm);
         for(AnmVm*& vm:selector->preview)if(vm)anm_manage_vm(vm,&vm);
         for(AnmVm*& vm:selector->tiles)if(vm)anm_manage_vm(vm,&vm);
-        for(AnmVm*& vm:selector->words)if(vm)anm_manage_vm(vm,&vm);
-        if(selector->category)anm_manage_vm(selector->category,&selector->category);
     }
     ++selector->timer;return THREAD_CONTINUE;
 }
@@ -586,7 +519,7 @@ void card_select_destroy(CardSelect* selector)
 {
     if(selector->catalog){thread_remove(selector->logic_thread);thread_remove(selector->render_thread);}
     clear_cards(selector);
-    clear_words(selector);
+    card_description_clear();
     free_vm(selector->heading);
     if(selector->catalog)score_save();
     delete selector;
@@ -627,8 +560,6 @@ void card_select_update(CardSelect* selector)
     for (AnmVm* vm : selector->slots) update_vm(vm);
     for (AnmVm* vm : selector->preview) update_vm(vm);
     for (AnmVm* vm : selector->tiles) update_vm(vm);
-    for (AnmVm* vm : selector->words) update_vm(vm);
-    update_vm(selector->category);
     const FrameInput input = input_frame();
     const uint32_t movement = input.pressed | input.repeat;
     const bool confirm = (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) != 0;
@@ -665,7 +596,7 @@ void card_select_update(CardSelect* selector)
         } else if (cancel) {
             sound_play_se(9);
             clear_cards(selector);
-            clear_words(selector);
+            card_description_clear();
             selector->state = 14;
             selector->timer = 0;
         }

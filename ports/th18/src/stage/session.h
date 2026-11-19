@@ -21,6 +21,7 @@ void stage_session_start(StageSession* session);
 bool stage_session_started();
 bool stage_session_can_pause();
 void stage_session_set_paused(bool paused);
+void stage_session_pause_shop(); // 4587e7: after the ordinary Pause captures the screen.
 void stage_session_reset_play_time(); // 45a0bc/45a157: closing a live menu starts a new interval.
 void stage_session_resume_shop(); // 45a24e: selection 0 restarts the existing shop entrance.
 void stage_session_set_wave(int wave);

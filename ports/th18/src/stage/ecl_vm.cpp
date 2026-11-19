@@ -3094,6 +3094,7 @@ static void open_menu(IngameMenuReason reason) {
            (replay_mode()==ReplayMode::Playback && (replay_info().mode_flags&3)==0))
             anm_queue_game_region(ingame_menu_background(g_ingame_menu));
     } else anm_copy_game_region(ingame_menu_background(g_ingame_menu));
+    if(reason==IngameMenuReason::Pause)stage_session_pause_shop();
 }
 void open_game_over() {open_menu(IngameMenuReason::GameOver);}
 void open_replay_end() {
