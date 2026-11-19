@@ -205,17 +205,20 @@ static float bullet_turn_angle(float angle) {
     while(angle<-3.14159265f){angle+=6.283185307f;if(counter++>0x20)break;}
     return angle;
 }
-// 429bc0 writes XY only, rounding after multiplying the x87 trig results.
-static void bullet_polar(float angle,float radius,float* destination) {
+// 43a1e0 rounds each x87 result after scaling by its own axis.
+static void polar_offset(float angle,float width,float height,float* destination) {
     __asm {
         fld angle
         fsincos
-        fmul radius
+        fmul width
         mov eax,destination
         fstp dword ptr [eax]
-        fmul radius
+        fmul height
         fstp dword ptr [eax+4]
     }
+}
+static void bullet_polar(float angle,float radius,float* destination) {
+    polar_offset(angle,radius,radius,destination); // 429bc0
 }
 // 425b40 is shared by acceleration and stop/turn ET commands.
 static float bullet_resolve_angle(const EnemyBullet& b,float value,float spread) {
@@ -1349,12 +1352,12 @@ static void enemy_drop_items(Enemy& e) {
         const int bonus=*reinterpret_cast<int32_t*>(drop+0x54+(kind-1)*4);
         if(duration!=0 && time<duration && bonus>0)count+=bonus-bonus*time/duration;
         for(int n=0;n<count;++n) {
+            float offset[2];
+            polar_offset(angle,width,height,offset);
             const float factor=0.5f+rng_float01()*0.5f;
-            const float drop_position[3]={e.x+std::cos(angle)*width*factor,e.y+std::sin(angle)*height*factor,e.z};
+            const float drop_position[3]={e.x+offset[0]*factor,e.y+offset[1]*factor,e.z};
             spawn_item(kind,drop_position,-1.57079637f,2.2f,0);
-            angle=angle+1.57079637f+rng_float_pm1()*3.14159265f*0.25f;
-            if(angle>3.14159265f)angle-=6.283185307f;
-            if(angle<-3.14159265f)angle+=6.283185307f;
+            angle=bullet_turn_angle(angle+1.57079637f+rng_float_pm1()*3.14159265f*0.25f);
         }
     }
     card_manager_on_drops(position,counts);
