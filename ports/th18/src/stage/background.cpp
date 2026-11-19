@@ -869,36 +869,7 @@ ThreadStatus update_fade(void*) {
 }
 
 ThreadStatus draw_fade(void*) {
-    // 4758b0 -> 4754e0 keeps the camera/target left by the STD passes.
-    // Camera3's +104/+108 raster origin is zero, distinct from its shake;
-    // map the native RHW rectangle through the inherited camera's crop.
-    struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const uint32_t color = static_cast<uint32_t>(g_fade_alpha) << 24;
-    const GfxAnmCamera& camera = gfx_anm_camera();
-    const float x = camera.scene_x;
-    const float y = camera.scene_y;
-    const float width = 640*gfx_render_scale()*camera.scene_scale;
-    const float height = 480*gfx_render_scale()*camera.scene_scale;
-    const Vertex vertices[] = {{x,y,0,1,color},{x+width,y,0,1,color},
-                               {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
-    IDirect3DDevice9* device = gfx_device();
-    anm_flush_batch();
-    device->SetTexture(0, nullptr);
-    device->SetRenderState(D3DRS_ZENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA); // 475689; inherit other factors/test.
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
-    anm_manager()->cached_sprite=nullptr; // 4756cb: the rectangle invalidates Texture0's pointer.
-    anm_reset_blend_cache(); // 4756df, after the fade rectangle's direct state override.
-    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
-    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+    anm_draw_screen_cover(static_cast<uint32_t>(g_fade_alpha) << 24);
     return THREAD_CONTINUE;
 }
 }

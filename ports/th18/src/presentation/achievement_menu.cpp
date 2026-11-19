@@ -30,9 +30,6 @@ struct AchievementMenu {
     int selection=0;
     int description=0;
     int description_frame=0;
-    Thread* cover_logic=nullptr;
-    Thread* cover_render=nullptr;
-    float cover_time=0;
 };
 
 // 464860: shared by the MASTERSDREAM and CLASSICLAGER callers.
@@ -219,40 +216,6 @@ void update_description(AchievementMenu* menu) {
     }
 }
 
-// 476060 mode 9 -> 4759e0/475a70 holds an opaque black cover for 30 ticks.
-ThreadStatus update_return_cover(void* context) {
-    auto* menu=static_cast<AchievementMenu*>(context);
-    if(int(menu->cover_time)>=30) {
-        thread_remove(menu->cover_render);menu->cover_render=nullptr;menu->cover_logic=nullptr;
-        return THREAD_DONE;
-    }
-    menu->cover_time+=stage::g_speed_scale;
-    return THREAD_CONTINUE;
-}
-
-ThreadStatus render_return_cover(void*) {
-    gfx_select_camera(2);
-    auto* device=gfx_device();
-    struct Vertex {float x,y,z,rhw;uint32_t color;};
-    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
-    const Vertex vertices[]={{0,0,0,1,0xff000000},{width,0,0,1,0xff000000},
-                             {0,height,0,1,0xff000000},{width,height,0,1,0xff000000}};
-    device->SetTexture(0,nullptr);
-    device->SetRenderState(D3DRS_ZENABLE,FALSE);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA);
-    device->SetRenderState(D3DRS_BLENDOP,D3DBLENDOP_ADD);
-    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,FALSE);
-    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
-    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0,D3DTSS_ALPHAARG2,D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,vertices,sizeof(Vertex));
-    return THREAD_CONTINUE;
-}
 }
 
 void achievement_notice_enqueue(int id) {
@@ -296,7 +259,7 @@ void achievement_notice_shutdown() {
     unlock_notice = nullptr;
 }
 
-AchievementMenu* achievement_menu_create(bool returning_from_extra) {
+AchievementMenu* achievement_menu_create() {
     auto* menu=new AchievementMenu{};
     size_t size;char* data=static_cast<char*>(dat_read("trophy.txt",&size));
     char* cursor=data;char* end=data+size;
@@ -314,13 +277,6 @@ AchievementMenu* achievement_menu_create(bool returning_from_extra) {
     for(int i=0;i<4;++i)create_vm(resource,menu->words[i],0x69+i);
     // 46d320 performs the first description update on the entry tick.
     update_description(menu);
-    if(returning_from_extra) {
-        menu->cover_logic=thread_create(update_return_cover);menu->cover_logic->flags|=2;
-        thread_set_ctx(menu->cover_logic,menu);thread_set_priority(menu->cover_logic,0x14);
-        thread_enqueue_logic(menu->cover_logic);
-        menu->cover_render=thread_create(render_return_cover);menu->cover_render->flags|=2;
-        thread_set_priority(menu->cover_render,0x5b);thread_enqueue_render(menu->cover_render);
-    }
     return menu;
 }
 
@@ -387,7 +343,6 @@ void achievement_menu_render(const AchievementMenu* menu) {
 }
 
 void achievement_menu_destroy(AchievementMenu* menu) {
-    thread_remove(menu->cover_logic);thread_remove(menu->cover_render);
     anm_vm_free(menu->heading);
     for(AnmVm* word:menu->words)anm_vm_free(word);
     delete menu;

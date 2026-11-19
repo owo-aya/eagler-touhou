@@ -4,10 +4,9 @@
 #include <cstdint>
 
 #include "core/input.h"
-#include "core/thread.h"
-#include "platform/gfx.h"
 #include "platform/input.h"
 #include "platform/win32_app.h"
+#include "presentation/ending.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "stage/stage.h"
@@ -251,8 +250,6 @@ struct PauseOptions {
     int pending_mode = 0;
     bool keys_active = false;
     KeyConfigPage keys;
-    Thread* black_render = nullptr;
-    float black_time = 0;
 };
 
 namespace {
@@ -262,35 +259,6 @@ void set_state(PauseOptions& page, int state) {
     page.timer = 0;
     page.previous_timer = -1;
     page.time = 0;
-}
-
-ThreadStatus render_black(void*) {
-    // 00476060(9,10,0,0,0,0x5b) -> 004759e0 / 00475a70.
-    gfx_select_camera(2);
-    IDirect3DDevice9* device = gfx_device();
-    D3DVIEWPORT9 viewport;
-    device->GetViewport(&viewport);
-    const float x = static_cast<float>(viewport.X);
-    const float y = static_cast<float>(viewport.Y);
-    const float right = x + viewport.Width;
-    const float bottom = y + viewport.Height;
-    struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const Vertex vertices[] = {{x,y,0,1,0xff000000},{right,y,0,1,0xff000000},
-        {x,bottom,0,1,0xff000000},{right,bottom,0,1,0xff000000}};
-    device->SetTexture(0, nullptr);
-    device->SetRenderState(D3DRS_ZENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
-    return THREAD_CONTINUE;
 }
 
 void change_screen(PauseOptions& page, int direction) {
@@ -314,13 +282,7 @@ void change_screen(PauseOptions& page, int direction) {
         else mode = fullscreen_modes[scale];
     }
     page.pending_mode = mode;
-    page.black_time = 0;
-    if (page.black_render == nullptr) {
-        page.black_render = thread_create(render_black);
-        page.black_render->flags |= 2;
-        thread_set_priority(page.black_render, 0x5b);
-        thread_enqueue_render(page.black_render);
-    }
+    screen_fade_start(10, ScreenFadeKind::HoldBlack, 0x5b);
     set_state(page, 4);
 }
 
@@ -349,20 +311,12 @@ PauseOptions* title_options_create() {
 }
 
 void pause_options_destroy(PauseOptions* page) {
-    if (page->black_render != nullptr) thread_remove(page->black_render);
     storage_config_save();
     delete page;
 }
 
 bool pause_options_update(PauseOptions* pointer) {
     PauseOptions& page = *pointer;
-    if (page.black_render != nullptr) {
-        page.black_time += stage::g_speed_scale;
-        if (static_cast<int>(page.black_time) >= 10) {
-            thread_remove(page.black_render);
-            page.black_render = nullptr;
-        }
-    }
     if (page.keys_active) {
         if (!update_keys(page.keys)) return false;
         page.keys_active = false;

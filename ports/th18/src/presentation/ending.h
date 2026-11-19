@@ -6,7 +6,8 @@ void ending_create(int ending_index, bool viewing = false);
 bool ending_active();
 bool ending_finished(); // 42bb30 flags+1c bit8, consumed by the title menu.
 void ending_destroy(); // 42bb10/42b8b0
-void ending_start_fade(int duration, bool fade_out, int render_priority); // 476060 kinds 0/5
+enum class ScreenFadeKind { In = 0, Out = 5, HoldBlack = 9 };
+void screen_fade_start(int duration, ScreenFadeKind kind, int render_priority); // 476060
 void ending_set_fade_stop(bool stop); // DAT_00507648
 void ending_finish_fade_shutdown();
 

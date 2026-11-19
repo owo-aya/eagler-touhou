@@ -686,7 +686,7 @@ ThreadStatus session_update(void* ctx) {
         ++s->retry_counter;
         if (s->param != 0 && s->retry_counter == 120) laser::open_replay_end();
         if (s->param == 0) {
-            if (s->retry_counter == 180) ending_start_fade(200, true, 0x59);
+            if (s->retry_counter == 180) screen_fade_start(200, ScreenFadeKind::Out, 0x59);
             if (s->retry_counter > 379) {
                 // 443902..44393d: hide before restoring the selected saved deck.
                 stage::hud_hide_cards();
@@ -718,7 +718,7 @@ ThreadStatus session_update(void* ctx) {
         if ((input_state().held & 0x80103u) != 0 || (s->flags & 0x70u) != 0 ||
             s->event_timer == 0xe10)
             app_context()->next_state = (app_context()->runtime_flags & 0x800u) != 0 ? 2 : 4;
-        if (s->event_timer == 0xdd4) ending_start_fade(60, true, 0x5b);
+        if (s->event_timer == 0xdd4) screen_fade_start(60, ScreenFadeKind::Out, 0x5b);
     }
 
     // 443a61..443aff: Session A0x10 advances the visible score before

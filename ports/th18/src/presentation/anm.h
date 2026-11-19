@@ -307,6 +307,7 @@ void anm_draw_layer(int layer);
 // 47e6e0 / 47e730: frame lifetime and an ordered submission boundary.
 void anm_begin_batch();
 void anm_flush_batch();
+void anm_draw_screen_cover(uint32_t color); // 4754e0 in the inherited camera/target.
 void anm_end_batch();
 // sub_481210: 绘制单个 VM（按类型分派）。
 void anm_draw_vm(AnmVm* vm);

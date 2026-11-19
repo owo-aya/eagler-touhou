@@ -942,6 +942,36 @@ void anm_begin_batch() {
     manager->primitive_current=manager->primitive_first=manager->primitive_vertices;
 }
 void anm_flush_batch() {flush_sprite_batch();}
+// 4754e0 for a full native screen rectangle, using the current target and camera.
+void anm_draw_screen_cover(uint32_t color) {
+    struct Vertex { float x, y, z, rhw; uint32_t color; };
+    const GfxAnmCamera& camera = gfx_anm_camera();
+    const float x = camera.scene_x;
+    const float y = camera.scene_y;
+    const float width = 640*gfx_render_scale()*camera.scene_scale;
+    const float height = 480*gfx_render_scale()*camera.scene_scale;
+    const Vertex vertices[] = {{x,y,0,1,color},{x+width,y,0,1,color},
+                               {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
+    IDirect3DDevice9* device = gfx_device();
+    anm_flush_batch();
+    device->SetTexture(0, nullptr);
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
+    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    device->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA); // 475689; inherit other factors/test.
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
+    anm_manager()->cached_sprite=nullptr; // 4756cb: the rectangle invalidates Texture0's pointer.
+    anm_reset_blend_cache(); // 4756df, after the fade rectangle's direct state override.
+    device->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
+    device->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
+    device->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
+    device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
+}
+
 void anm_end_batch() {
     flush_sprite_batch();
     gfx_device()->SetTexture(0,nullptr); // 471bdb/472f31/47308a, before EndScene.
@@ -2239,14 +2269,18 @@ void anm_interrupt(AnmVm* vm, int label)
 
 AnmVm* anm_find_child(AnmVm* vm, int script, int index)
 {
+    // 489140/489230 resolve the root handle before 4890b0 searches its children.
+    if (vm == nullptr) return nullptr;
     for(AnmVm* child=vm->child_head;child;child=child->sibling_next) {
-        if (script == -1 || child->script->id == script) {
+        if (script == -1 || static_cast<int16_t>(child->script_index) == script) {
             if (index == 0)
                 return child;
             --index;
         }
         if (AnmVm* found = anm_find_child(child, script, index))
             return found;
+        if (static_cast<int16_t>(vm->script_index) == -2 && child->sibling_next == nullptr)
+            return child;
     }
     return nullptr;
 }

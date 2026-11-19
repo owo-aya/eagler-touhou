@@ -44,13 +44,13 @@ struct Ending {
     bool finished;
     bool staff;
 };
-// 42be70 creates a separate 0x40-byte ScreenEffect for each opcode 13/14.
+// 476060 gives each title cover or scripted fade its own logic and draw tasks.
 struct EndingFade {
     Thread* logic;
     Thread* render;
     EndingFade* previous;
     EndingFade* next;
-    bool fade_out;
+    ScreenFadeKind kind;
     int duration;
     int frame;
     float time;
@@ -250,7 +250,7 @@ bool execute_message(Ending* ending) {
         }
         case 13:
         case 14:
-            ending_start_fade(args[0], opcode == 14, 0x5b);
+            screen_fade_start(args[0], opcode == 14 ? ScreenFadeKind::Out : ScreenFadeKind::In, 0x5b);
             break;
         }
         ending->cursor = next;
@@ -275,18 +275,22 @@ ThreadStatus update(void* context) {
 }
 
 ThreadStatus update_fade(void* context) {
-    if (g_stop_fades) return THREAD_PAUSED;
     auto* fade = static_cast<EndingFade*>(context);
     const int duration = fade->duration;
-    if (duration != 0) {
+    const bool fade_out = fade->kind == ScreenFadeKind::Out;
+    if (fade->kind == ScreenFadeKind::HoldBlack) {
+        fade->alpha = 255; // 4759e0, including the tick that removes both tasks.
+    } else if (g_stop_fades) {
+        return THREAD_PAUSED;
+    } else if (duration != 0) {
         const float progress = fade->time * 255.0f / duration;
-        fade->alpha = fade->fade_out ?
+        fade->alpha = fade_out ?
             (fade->frame >= duration ? 255u : static_cast<uint32_t>(progress)) :
             (fade->time >= duration ? 0u : static_cast<uint32_t>(255.0f - progress));
     }
-    if (fade->frame >= duration + (fade->fade_out ? 2 : 0))
+    if (fade->frame >= duration + (fade_out ? 2 : 0))
         return THREAD_PAUSED;
-    if (!fade->fade_out || stage_session() == nullptr || (stage_session_flags() & 5u) == 0) {
+    if (!fade_out || stage_session() == nullptr || (stage_session_flags() & 5u) == 0) {
         const float speed = stage::g_speed_scale;
         const bool unit_speed = speed > 0.99f && speed < 1.01f;
         fade->time += unit_speed ? 1.0f : speed;
@@ -297,28 +301,8 @@ ThreadStatus update_fade(void* context) {
 
 ThreadStatus draw_fade(void* context) {
     const auto* fade = static_cast<const EndingFade*>(context);
-    gfx_select_camera(2);
-    IDirect3DDevice9* device = gfx_device();
-    struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const uint32_t color = fade->alpha << 24;
-    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
-    const Vertex vertices[] = {{0,0,0,1,color}, {width,0,0,1,color},
-                              {0,height,0,1,color}, {width,height,0,1,color}};
-    device->SetTexture(0, nullptr);
-    device->SetRenderState(D3DRS_ZENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    device->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
-    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-    device->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
-    device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
-    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
-    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(Vertex));
-    anm_manager()->cached_sprite=nullptr; // 4754e0, shared by the native fade callbacks.
+    if (fade->kind != ScreenFadeKind::HoldBlack) gfx_select_camera(2); // 475750, kinds 0/5.
+    anm_draw_screen_cover(fade->alpha << 24); // 475a70 (kind 9) inherits the active camera.
     return THREAD_CONTINUE;
 }
 } // namespace
@@ -375,12 +359,12 @@ void ending_destroy() {
     delete ending;
 }
 
-void ending_start_fade(int duration, bool fade_out, int render_priority) {
+void screen_fade_start(int duration, ScreenFadeKind kind, int render_priority) {
     auto* fade = new EndingFade{};
     fade->next = g_fades;
     if (g_fades) g_fades->previous = fade;
     g_fades = fade;
-    fade->fade_out = fade_out;
+    fade->kind = kind;
     fade->duration = duration;
     fade->logic = thread_create(update_fade);
     thread_set_ctx(fade->logic, fade);

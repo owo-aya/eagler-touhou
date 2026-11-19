@@ -16,3 +16,4 @@ void title_compare_state(uint32_t& state, uint32_t& substate);
 bool title_compare_loading(); // Disabled A8, after the real signature's 180-frame wait.
 
 void title_wait_foreground();
+void title_remember_practice_stage(int stage); // Shared DAT_004c9ac0, written by both practice selectors.
