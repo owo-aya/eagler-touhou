@@ -666,6 +666,7 @@ void stage_finish() {
 // 00418c20 / 00417880: Shop runs before the pause controller and Session.
 static ThreadStatus shop_dispatch(void*) {
     if (!shop_update(stage::active_shop)) return THREAD_CONTINUE;
+    shop_clear_description(stage::active_shop);
     if (replay_shop_result()) {
         card_manager_shop_exit();
         player_set_shop_active(false);

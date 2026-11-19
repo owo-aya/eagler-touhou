@@ -155,8 +155,7 @@ void set_state(Shop* shop, int state)
     shop->time = 0.0f;
 }
 
-// 00458680 / 004132b0: discard the presentation, retaining goods and selection.
-void clear_visuals(Shop* shop)
+void clear_goods_visuals(Shop* shop)
 {
     anm_vm_free(shop->heading);
     shop->heading = nullptr;
@@ -165,14 +164,6 @@ void clear_visuals(Shop* shop)
         anm_vm_free(shop->new_mark[i]);
         shop->preview[i] = shop->new_mark[i] = nullptr;
     }
-    for (int i = 0; i < 7; ++i) {
-        anm_vm_free(shop->words[i]);
-        shop->words[i] = nullptr;
-        if (shop->word_texture[i]) shop->word_texture[i]->Release();
-        shop->word_texture[i] = nullptr;
-    }
-    anm_vm_free(shop->category);
-    shop->category = nullptr;
 }
 
 void show_words(Shop* shop, bool visible)
@@ -240,13 +231,13 @@ void show_goods(Shop* shop)
         describe(shop);
 }
 
-void move_selection(Shop* shop, int direction)
+void move_selection(Shop* shop, int direction, int previous)
 {
-    const int previous = shop->selected;
-    const int current = std::clamp(previous + direction, 0, shop->count - 1);
+    const int current = std::clamp(shop->selected + direction, 0, shop->count - 1);
+    shop->selected = current;
+    // Both directions compare with the selection at the start of this frame.
     if (current == previous)
         return;
-    shop->selected = current;
     if (direction > 0) {
         if (current + 1 < shop->count) anm_set_label(shop->preview[current + 1], 17);
         anm_set_label(shop->preview[current], 15);
@@ -362,8 +353,25 @@ Shop* shop_create(int stage)
 
 void shop_set_paused(Shop* shop, bool paused)
 {
-    if (paused) clear_visuals(shop);
-    else set_state(shop, 0); // 00458e40: replay the entrance with the existing goods.
+    if (paused) {
+        clear_goods_visuals(shop);
+        shop_clear_description(shop);
+    } else {
+        set_state(shop, 0); // 00458e40: replay the entrance with the existing goods.
+    }
+}
+
+// 004132b0: retire the description before 00417880 consumes the result.
+void shop_clear_description(Shop* shop)
+{
+    for (int i = 0; i < 7; ++i) {
+        anm_vm_free(shop->words[i]);
+        shop->words[i] = nullptr;
+        if (shop->word_texture[i]) shop->word_texture[i]->Release();
+        shop->word_texture[i] = nullptr;
+    }
+    anm_vm_free(shop->category);
+    shop->category = nullptr;
 }
 
 bool shop_update(Shop* shop)
@@ -380,6 +388,8 @@ bool shop_update(Shop* shop)
     // wait without advancing the timer, animation, prices or shopping input.
     if ((stage_session_flags() & 0x10u) != 0)
         return shop->state == 4 || shop->state == 5 || shop->state == 9;
+    if (!card_manager()->resources_ready)
+        return false;
     const FrameInput input = input_frame();
     const uint32_t movement = input.pressed | input.repeat;
     const bool confirm = (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) != 0;
@@ -387,7 +397,7 @@ bool shop_update(Shop* shop)
     switch (shop->state) {
     case 0:
         set_state(shop, 1);
-        if (!practice && g_status.spell_id < 0) {
+        if (!practice && app_context()->extra_ending_view < 0) {
             create_vm(shop->heading, shop->menu, shop->blank ? 18 : 13, 448.0f, 32.0f);
             if (shop->blank) { shop->timer = 60; shop->time = 60.0f; }
             else anm_set_label(shop->heading, 27);
@@ -402,8 +412,8 @@ bool shop_update(Shop* shop)
         break;
     case 2: {
         const int previous = shop->selected;
-        if (movement & ACTION_RIGHT) move_selection(shop, 1);
-        if (movement & ACTION_LEFT) move_selection(shop, -1);
+        if (movement & ACTION_RIGHT) move_selection(shop, 1, previous);
+        if (movement & ACTION_LEFT) move_selection(shop, -1, previous);
         if (previous != shop->selected) {
             sound_play_se(10);
             describe(shop);
@@ -411,19 +421,19 @@ bool shop_update(Shop* shop)
         if (confirm) {
             const int price = card_price(shop->goods[shop->selected]->tier);
             if (g_status.money >= price) {
-                shop->answer = 0;
-                set_state(shop, 6);
-                anm_set_label(shop->heading, 7);
                 sound_play_se(7);
+                shop->answer = 0;
+                anm_set_label(shop->heading, 7);
+                set_state(shop, 6);
             } else if (g_status.power - 100 + g_status.money >= price) {
+                sound_play_se(16);
                 shop->answer = 1;
-                set_state(shop, 7);
                 anm_set_label(shop->heading, 18);
-                sound_play_se(16);
+                set_state(shop, 7);
             } else {
-                set_state(shop, 8);
-                anm_set_label(shop->heading, 37);
                 sound_play_se(16);
+                anm_set_label(shop->heading, 37);
+                set_state(shop, 8);
             }
             show_words(shop, false);
         }
@@ -473,10 +483,10 @@ bool shop_update(Shop* shop)
     case 8:
         if (input.pressed & (ACTION_SHOT | ACTION_BOMB | ACTION_LEFT | ACTION_RIGHT |
                              ACTION_MENU_OK | ACTION_MENU_CANCEL)) {
+            show_words(shop, true);
+            anm_set_label(shop->heading, 27);
             sound_play_se(9);
             set_state(shop, 2);
-            anm_set_label(shop->heading, 27);
-            show_words(shop, true);
         }
         break;
     case 9:
@@ -496,6 +506,7 @@ bool shop_update(Shop* shop)
 void shop_destroy(Shop* shop)
 {
     thread_remove(shop->render_task);
-    clear_visuals(shop);
+    clear_goods_visuals(shop);
+    shop_clear_description(shop);
     delete shop;
 }
