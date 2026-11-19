@@ -62,7 +62,6 @@ void score_defaults(ScoreData& score, uint32_t* header) {
         uint8_t* cr = score.character[player];
         *reinterpret_cast<uint32_t*>(cr) = 0x35243;
         *reinterpret_cast<uint32_t*>(cr + 8) = kScoreCharacterSize;
-        *reinterpret_cast<int32_t*>(cr + 0xc) = player;
         for (int difficulty = 0; difficulty < 6; ++difficulty) {
             for (int rank = 0; rank < 10; ++rank) {
                 uint8_t* record = cr + 0x10 + difficulty * 0x140 + rank * 0x20;
@@ -122,6 +121,8 @@ void read_score(const char* path, ScoreData& score, uint32_t* header) {
             std::memcpy(score.character[player], chunk, kScoreCharacterSize);
         } else if (tag == 0x5453) {
             std::memcpy(score.state, chunk, kScoreStateSize);
+        } else {
+            break;
         }
     }
     std::free(file);
@@ -149,14 +150,27 @@ bool write_score(const char* name, ScoreData& score, uint32_t* header) {
     }
     write_chunk_sum(score.state, kScoreStateSize);
     std::memcpy(next, score.state, kScoreStateSize);
-    std::vector<uint8_t> file(0x18 + payload_size * 2 + 3);
-    header[4] = static_cast<uint32_t>(th_lzss(payload.data(), payload.size(), file.data() + 0x18));
+    std::vector<uint8_t> encrypted(payload_size * 2 + 3);
+    header[4] = static_cast<uint32_t>(th_lzss(payload.data(), payload.size(), encrypted.data()));
     header[5] = static_cast<uint32_t>(payload.size());
     header[1] = header[4] + 0x18;
-    th_encrypt(file.data() + 0x18, header[4], 0xac, 0x35, 0x10, header[4]);
-    std::memcpy(file.data(), header, 0x18);
+    th_encrypt(encrypted.data(), header[4], 0xac, 0x35, 0x10, header[4]);
     char path[600];
-    return file_write(storage_user_path(path, sizeof(path), name), file.data(), header[1]);
+    HANDLE file = CreateFileA(storage_user_path(path, sizeof(path), name), GENERIC_WRITE,
+                              FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    // 463cf3 / 463d3e: header and payload are separate writes. A short write
+    // closes the handle and leaves the same return status as a complete write.
+    DWORD written = 0;
+    WriteFile(file, header, 0x18, &written, nullptr);
+    if (written != 0x18)
+        CloseHandle(file);
+    WriteFile(file, encrypted.data(), header[4], &written, nullptr);
+    if (written != header[4])
+        CloseHandle(file);
+    CloseHandle(file);
+    return true;
 }
 } // namespace
 
@@ -297,6 +311,12 @@ void score_record_practice(int player, int difficulty, int stage,
         record[4] = 1;
 }
 
+void score_record_play(int player) {
+    auto& plays = *reinterpret_cast<int32_t*>(g_score.character[player] + 0x64c4);
+    if (plays < 9999999)
+        ++plays;
+}
+
 void score_add_play_time(int player, uint64_t centiseconds) {
     *reinterpret_cast<uint64_t*>(g_score.character[player] + 0x64c8) += centiseconds;
     *reinterpret_cast<uint64_t*>(g_score.state + 0x48) += centiseconds;
@@ -330,8 +350,8 @@ void score_spell_capture(int player, int spell, bool spell_practice) {
 }
 
 void score_record_spell_practice(int player, int spell, uint32_t score_div10) {
-    auto* best = reinterpret_cast<uint32_t*>(g_score.character[player] + 0x9a8 + spell * 0xdc);
-    const uint32_t rounded = score_div10 / 10 * 10;
+    auto* best = reinterpret_cast<int32_t*>(g_score.character[player] + 0x9a8 + spell * 0xdc);
+    const int32_t rounded = static_cast<int32_t>(score_div10 / 10 * 10);
     if (*best < rounded)
         *best = rounded;
 }

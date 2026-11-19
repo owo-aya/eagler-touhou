@@ -6,14 +6,9 @@
 void card_profile_init();
 bool card_profile_unlocked(CardId id);
 bool card_profile_mark_acquired(CardId id); // true on first unlock; no disk write
-// FUN_00444650's live full-game stage 6/7 clear branch. Caller excludes replay
-// (session +0xd0), Stage/Spell Practice (mode &0x30), and Extra's early exit when
-// DAT_004c5f8c >= 0. miss_count is DAT_004ccd18, incremented by actual death
-// FUN_0045d090. Updates cards, deck 0 capacity, clear notices and achievements;
-// returns newly unlocked CardId bits for the caller's card notifications.
-// First achievements enter the trophy queue; this call does not write to disk.
-uint64_t card_profile_record_clear(int player, int difficulty, bool extra,
-                                   bool continued, bool has_blank, int miss_count);
+// 4448f1..444a91: stage 6 awards and notifications in original call order.
+void card_profile_record_clear(int player, int difficulty, bool continued,
+                               bool has_blank, int miss_count);
 int card_profile_deck_count(int bank);
 CardId card_profile_deck_id(int bank, int slot);
 void card_profile_set_deck_card(int bank, int slot, CardId id);

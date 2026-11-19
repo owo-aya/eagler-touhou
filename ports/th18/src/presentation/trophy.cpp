@@ -5,24 +5,23 @@
 #include <cstring>
 
 #include "cards/card_info.h"
+#include "cards/card_manager.h"
 #include "cards/card_profile.h"
 #include "core/thread.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "resources/dat.h"
+#include "stage/stage.h"
 
 namespace {
 struct Trophy {
     uint32_t pending[60];
     int count;
     int state;
-    int timer;
+    float time;
     bool deferred_allowed;
     AnmResource* resource;
-    AnmVm* animation;
-    AnmVm* name;
-    AnmVm* message;
     Thread* logic;
     Thread* render;
 };
@@ -30,8 +29,9 @@ Trophy* g_trophy;
 Trophy* g_achievement;
 
 AnmVm* create_vm(AnmResource* resource, int script) {
-    AnmVm* vm = anm_vm_alloc(resource);
     // 416a10: advance the bound template before selecting the second queue.
+    anm_lock();
+    AnmVm* vm = anm_vm_alloc(resource);
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000u;
     vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
@@ -40,20 +40,16 @@ AnmVm* create_vm(AnmResource* resource, int script) {
     vm->node_flags = 4;
     anm_queue_add(vm);
     vm->flags3 &= ~0x30000u;
+    anm_manage_vm(vm, nullptr);
+    anm_unlock();
     return vm;
 }
 
-void clear_animation(Trophy* trophy) {
-    anm_vm_free(trophy->animation);
-    anm_vm_free(trophy->name);
-    anm_vm_free(trophy->message);
-    trophy->animation = trophy->name = trophy->message = nullptr;
-}
-
 void destroy_queue(Trophy*& trophy) {
-    clear_animation(trophy);
     thread_remove(trophy->logic);
     thread_remove(trophy->render);
+    // 19090 and 46e6b0 both mark the shared trophy.anm slot for retirement.
+    anm_mark_resource_vms(0x1b);
     delete trophy;
     trophy = nullptr;
 }
@@ -82,7 +78,17 @@ void achievement_name(int id, char* name) {
 // 00419350 is an empty B callback; its VMs use the ordinary ANM queues.
 ThreadStatus render(void*) { return THREAD_CONTINUE; }
 
+void advance_timer(Trophy* trophy) {
+    if (static_cast<int>(trophy->time) >= 240) {
+        trophy->state = trophy->count == 0 ? 2 : 0;
+        trophy->time = 0.0f;
+    }
+    const float speed = stage::g_speed_scale;
+    trophy->time += speed > 0.99f && speed < 1.01f ? 1.0f : speed;
+}
+
 ThreadStatus update(void*) {
+    if (card_manager()->resources_ready == 0) return THREAD_CONTINUE;
     Trophy* trophy = g_trophy;
     if (trophy->state == 2) {
         destroy_queue(g_trophy);
@@ -91,38 +97,27 @@ ThreadStatus update(void*) {
     if (trophy->state == 0 && trophy->count != 0) {
         if ((trophy->pending[0] & 0xff00u) != 0 && !trophy->deferred_allowed)
             return THREAD_CONTINUE;
-        clear_animation(trophy);
         const uint32_t entry = trophy->pending[0];
         --trophy->count;
         std::memmove(trophy->pending, trophy->pending + 1, trophy->count * sizeof(uint32_t));
         trophy->state = 1;
-        trophy->timer = 0;
-        trophy->animation = create_vm(trophy->resource, (entry & 0xff00u) != 0 ? 2 : 1);
-        trophy->name = create_vm(trophy->resource, 10);
-        trophy->message = create_vm(trophy->resource, 11);
+        trophy->time = 0.0f;
+        AnmVm* animation = create_vm(trophy->resource, (entry & 0xff00u) != 0 ? 2 : 1);
+        AnmVm* name = create_vm(trophy->resource, 10);
+        AnmVm* message = create_vm(trophy->resource, 11);
         const CardId id = static_cast<CardId>(entry & 0xffu);
         char title[80];
         std::snprintf(title, sizeof(title), "\x81\x77%s\x81\x78", card_name(id));
-        text_write_texture_centered(trophy->name, 0x80c0c0, 0, 9, 0, title);
-        text_write_texture_centered(trophy->message, 0x80c0c0, 0, 9, 0,
+        text_write_texture_centered(name, 0x80c0c0, 0, 9, 0, title);
+        text_write_texture_centered(message, 0x80c0c0, 0, 9, 0,
                                    "\x82\xf0\x8e\xe8\x82\xc9\x93\xfc\x82\xea\x82\xbd\x81\x49");
-        AnmResource* cards = anm_get(0x1f, "abcard.anm");
-        AnmVm* card = anm_find_child(trophy->animation, 3);
+        sound_play_se(0x52);
+        auto* cards = reinterpret_cast<AnmResource*>(card_manager()->anm_abcard);
+        AnmVm* card = anm_find_child(animation, 3);
         anm_set_sprite(card, cards, card_info_by_id(id)->text_name);
         card->anm_table_index = cards->index;
-        sound_play_se(0x52);
-    } else {
-        // The root ends at frame 45; its banner/card children finish at 180.
-        // 00419170 keeps this notification until its 240-frame queue interval.
-        if (trophy->animation != nullptr) anm_vm_update(trophy->animation);
-        if (trophy->name != nullptr) anm_vm_update(trophy->name);
-        if (trophy->message != nullptr) anm_vm_update(trophy->message);
     }
-    if (trophy->timer > 0xef) {
-        trophy->state = trophy->count == 0 ? 2 : 0;
-        trophy->timer = 0;
-    }
-    ++trophy->timer;
+    advance_timer(trophy);
     return THREAD_CONTINUE;
 }
 
@@ -133,32 +128,23 @@ ThreadStatus update_achievement(void*) {
         return THREAD_CONTINUE;
     }
     if (trophy->state == 0 && trophy->count != 0) {
-        clear_animation(trophy);
         const int id = trophy->pending[0];
         --trophy->count;
         std::memmove(trophy->pending, trophy->pending + 1, trophy->count * sizeof(uint32_t));
         trophy->state = 1;
-        trophy->timer = 0;
-        trophy->animation = create_vm(trophy->resource, 0);
-        trophy->name = create_vm(trophy->resource, 7);
-        trophy->message = create_vm(trophy->resource, 8);
-        char name[256], title[264];
-        achievement_name(id, name);
-        std::snprintf(title, sizeof(title), "\x81\x77%s\x81\x78", name);
-        text_write_texture_centered(trophy->name, 0x80c0c0, 0, 9, 0, title);
-        text_write_texture_centered(trophy->message, 0x80c0c0, 0, 9, 0,
+        trophy->time = 0.0f;
+        create_vm(trophy->resource, 0);
+        AnmVm* name = create_vm(trophy->resource, 7);
+        AnmVm* message = create_vm(trophy->resource, 8);
+        char achievement[256], title[264];
+        achievement_name(id, achievement);
+        std::snprintf(title, sizeof(title), "\x81\x77%s\x81\x78", achievement);
+        text_write_texture_centered(name, 0x80c0c0, 0, 9, 0, title);
+        text_write_texture_centered(message, 0x80c0c0, 0, 9, 0,
                                    "\x82\xcc\x8e\xc0\x90\xd1\x82\xf0\x8e\xe8\x82\xc9\x93\xfc\x82\xea\x82\xbd");
         sound_play_se(0x4f);
-    } else {
-        if (trophy->animation != nullptr) anm_vm_update(trophy->animation);
-        if (trophy->name != nullptr) anm_vm_update(trophy->name);
-        if (trophy->message != nullptr) anm_vm_update(trophy->message);
     }
-    if (trophy->timer > 0xef) {
-        trophy->state = trophy->count == 0 ? 2 : 0;
-        trophy->timer = 0;
-    }
-    ++trophy->timer;
+    advance_timer(trophy);
     return THREAD_CONTINUE;
 }
 } // namespace

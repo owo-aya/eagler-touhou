@@ -5,9 +5,11 @@
 
 #include "core/app.h"
 #include "core/game_session.h"
+#include "gameplay/score_data.h"
 #include "cards/card_manager.h"
 #include "core/input.h"
 #include "presentation/title.h"
+#include "presentation/achievement_menu.h"
 #include "presentation/ending.h"
 #include "presentation/sound.h"
 #include "presentation/trophy.h"
@@ -233,6 +235,7 @@ void app_context_shutdown() {
     app_join_worker();
     platform_set_frame_wait_slot(0); // 453c70
     g_app.next_state = 0x11;
+    achievement_notice_shutdown(); // 453c70: notice owner outlives individual title menus.
     if (g_app.state == 0xf) ending_destroy();
     destroy_stage_session(&g_app);
     destroy_title(&g_app);
@@ -240,6 +243,7 @@ void app_context_shutdown() {
     destroy_transition();
     trophy_shutdown();
     card_manager_shutdown();
+    score_save(); // 452f80/4530e8, after the global owners finish updating ScoreData.
     g_app = AppContext{};
     DeleteCriticalSection(&g_worker_lock);
 }

@@ -618,7 +618,6 @@ void enter_clear_result(TitleMenu* menu)
 
 void finish_clear_result(TitleMenu* menu)
 {
-    score_save();
     replay_close();
     app_context()->run_cleared = false;
     finish_ambient(menu);
@@ -707,7 +706,6 @@ void update_clear_result(TitleMenu* menu)
             anm_set_label(menu->result_heading, 1);
             anm_set_label(menu->result_player, 1);
             anm_set_label(menu->result_rank, 1);
-            score_save();
             if (g_status.continues == 0) {
                 menu->state = 16;
                 set_substate(menu, 0);
@@ -871,6 +869,7 @@ void update_main_menu(TitleMenu* menu)
             set_substate(menu, 2);
         break;
     case 2: {
+        if (achievement_notice_blocks_title()) return; // 465cf9: show pending unlock notices first.
         trophy_allow_deferred();
         const FrameInput input = input_frame();
         const uint32_t movement = input.pressed | input.repeat;

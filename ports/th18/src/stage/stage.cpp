@@ -652,11 +652,7 @@ void stage_finish() {
         const bool has_blank = card_manager_owned(Blank);
         app_context()->ending_index = continued ? session().player + 8 :
             session().player * 2 + (has_blank ? 0 : 1);
-        const uint64_t acquired = card_profile_record_clear(session().player, difficulty,
-            false, continued, has_blank, g_status.miss);
-        for (int id = 0; id < 56; ++id)
-            if ((acquired & (uint64_t{1} << id)) != 0)
-                trophy_notify(static_cast<CardId>(id), 1);
+        card_profile_record_clear(session().player, difficulty, continued, has_blank, g_status.miss);
     } else {
         st.flags |= 0x10;
         // 444b97: only Extra's ending viewer skips the remaining-life award.
@@ -969,6 +965,8 @@ int32_t stage_session_load(StageSession* s) {
     }
     if(stage::g_hud_high_score<g_status.score)stage::g_hud_high_score=g_status.score;
     if(new_run) {
+        if (s->param == 0 && app_context()->extra_ending_view < 0)
+            score_record_play(session().player);
         // 4424e0: Extra's default Magatama2 is added before the replay card
         // checkpoint, before playback replaces the title's equipped deck.
         if (stage_index == 7 && !card_manager_owned(Magatama2)) {
@@ -1015,6 +1013,7 @@ int32_t stage_session_load(StageSession* s) {
     if(g_stage_load_flags&9)stage::prepare_retained_enemy_manager();
     else stage::create_enemy_manager(res.ecl);
     spell_create();
+    score_save(); // 4430fe, before registering stage music.
     storage_log("session: enemy mgr ok");
     // 443103..44316d: Demo skips music setup; spell practice skips only
     // the ordinary stop, then both native resource slots are registered.
@@ -1094,6 +1093,7 @@ void stage_session_destroy(StageSession* s) {
     platform_set_frame_wait_slot(0); // 443830, including a null session
     if (s == nullptr) return;
     app_join_worker();
+    score_save(); // 443300, before changing the teardown mode.
     // 4432c0 clears bits 1/2, then chooses the destructor's real mode.
     g_stage_load_flags&=~3u;
     stage::g_speed_scale=1.0f;
@@ -1147,7 +1147,6 @@ void stage_session_destroy(StageSession* s) {
         thread_remove(g_clear_fade_render);
         g_clear_fade_logic = g_clear_fade_render = nullptr;
     }
-    score_save();
     if(!carry) {
         // 443415..4434ad applies the same owner checks to a complete session
         // and one whose loading worker reached a real failure return.

@@ -6,6 +6,8 @@
 #include "cards/card_info.h"
 #include "cards/card_manager.h"
 #include "gameplay/score_data.h"
+#include "presentation/achievement_menu.h"
+#include "presentation/trophy.h"
 #include "resources/dat.h"
 
 namespace {
@@ -73,30 +75,23 @@ bool card_profile_mark_acquired(CardId id) {
     score_mark_achievement(0x1d); // FUN_00418de0 -> FUN_0046e490, all 56 cards
     return true;
 }
-uint64_t card_profile_record_clear(int player, int difficulty, bool extra,
-                                   bool continued, bool has_blank, int miss_count) {
+void card_profile_record_clear(int player, int difficulty, bool continued,
+                               bool has_blank, int miss_count) {
     uint8_t* state = score_data().state;
-    if (extra) {
-        const uint64_t acquired = card_profile_mark_acquired(Mukade) ? (uint64_t{1} << Mukade) : 0;
-        score_mark_achievement(player + 0xc);
-        if (miss_count == 0)
-            score_mark_achievement(0x1b);
-        return acquired;
-    }
-
     int32_t& slots = *reinterpret_cast<int32_t*>(state + 0x1c0);
-    // 00442450(1/2/3) sets the corresponding notice flag; its temporary
-    // notification queue belongs to the result/title presentation owner.
     if (slots == 1 && state[0x181] == 0) {
-        state[0x181] = 1;
+        achievement_notice_enqueue(1);
         slots = 2;
     }
     const int ending = continued ? player + 8 : player * 2 + (has_blank ? 0 : 1);
     score_mark_achievement(ending);
     if (!continued && has_blank) {
         score_mark_achievement(0x18);
-        if (slots == 2 && state[0x182] == 0) {
-            state[0x182] = 1;
+        if (slots == 1 && state[0x181] == 0) {
+            achievement_notice_enqueue(1);
+            slots = 2;
+        } else if (slots == 2 && state[0x182] == 0) {
+            achievement_notice_enqueue(2);
             slots = 3;
         }
     }
@@ -111,17 +106,16 @@ uint64_t card_profile_record_clear(int player, int difficulty, bool extra,
 
     const CardId second_options[4] = {ReimuOp2, MarisaOp2, SakuyaOp2, SanaeOp2};
     const CardId option = second_options[player];
-    uint64_t acquired = 0;
     if (card_profile_mark_acquired(option))
-        acquired |= uint64_t{1} << option;
+        trophy_notify(option, 1);
     if (!continued) {
         if (card_profile_mark_acquired(Magatama2))
-            acquired |= uint64_t{1} << Magatama2;
+            trophy_notify(Magatama2, 1);
         if (card_profile_mark_acquired(Blank))
-            acquired |= uint64_t{1} << Blank;
-        state[0x183] = 1;
+            trophy_notify(Blank, 1);
+        if (state[0x183] == 0)
+            achievement_notice_enqueue(3);
     }
-    return acquired;
 }
 int card_profile_deck_count(int bank) {
     return reinterpret_cast<const int32_t*>(score_data().state + 0x1c0)[bank];
