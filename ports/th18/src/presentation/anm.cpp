@@ -2364,6 +2364,13 @@ void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot)
     anm_unlock();
 }
 
+void anm_set_tree_visible(AnmVm* vm, bool visible) {
+    if (visible) vm->flags2 |= 2u;
+    else vm->flags2 &= ~2u;
+    for (AnmVm* child = vm->child_head; child; child = child->sibling_next)
+        anm_set_tree_visible(child, visible);
+}
+
 void anm_vm_delete(AnmVm* vm) {
     if (vm == nullptr || (vm->flags3 & 0x10000000u)) return;
     vm->flags3 = (vm->flags3 & ~0x100u) | 0x80u;

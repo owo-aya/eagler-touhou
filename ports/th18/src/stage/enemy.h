@@ -158,7 +158,7 @@ struct Enemy {
     uint8_t pad6820[4];
     int32_t field6824;  // +0x6824 CreateEnemy 在首次 ECL 前取 DAT_004ccce4；ECL524 更新
     int32_t field6828;  // +0x6828 待结转统计权重：ECL500/569 登记，阶段/ECL570 消费，清场清零
-    int32_t field682c;  // +0x682c
+    void (__thiscall *death_callback)(Enemy*); // +0x682c, after drops and death ECL
     int32_t id;         // +0x6830 敌机唯一 ID（manager+0x90 递增分配）
     int32_t parent_id;  // +0x6834 创建者 ID
     int32_t field6838;  // +0x6838

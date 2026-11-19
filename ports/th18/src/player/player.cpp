@@ -575,7 +575,7 @@ int32_t player_init_from_sht(Player* p) {
     put_i32(p, 0x4779c, get_i32(p, 0x4779c) & ~4);
     put_i32(p, 0x47974, 0);
     put_i32(p, 0x4797c, 0x3f800000); // 1.0f
-    put_f32(p,0x47980,1.0f); // 45adb8：Enemy 42ed40 消费的本帧伤害倍率
+    p->damage_multiplier=1.0f;
     // 0x400 个攻击/子弹槽的序号表（stride 0xF8）。
     for (int32_t i = 0; i < 0x400; ++i) {
         put_i32(p, 0x1574 + i * 0xf8, i);
@@ -2204,7 +2204,7 @@ void player_stage_start() {
     p->flags_4779c&=~4u;p->move_scale=1;
     std::memset(p->unk_476fc,0,sizeof(p->unk_476fc));
     for(int offset:{0x479bc,0x479c0,0x479c4,0x20570,0x47974})put_i32(p,offset,0);
-    p->invuln_alpha=1;put_f32(p,0x47980,1);
+    p->invuln_alpha=1;p->damage_multiplier=1;
     for(auto& point:p->trail){point[0]=p->x_sub;point[1]=p->y_sub;}
     p->respawn_wait=8;p->shot_angle=-1.57079637f;p->shot_offset=0;
     for(int i=0;i<4;++i)put_i32(p,0x477b4+i*4,

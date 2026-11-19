@@ -184,7 +184,8 @@ struct Player {
     uint32_t flags_47970;        // +0x47970 bit0 初始化清除
     uint8_t unk_47974[8];        // +0x47974..+0x4797b
     float invuln_alpha;          // +0x4797c 无敌闪烁倍率（初始 1.0）
-    uint8_t unk_47980[0x50];     // +0x47980..+0x479cf
+    float damage_multiplier;     // +0x47980, reset after the enemy manager visits all targets
+    uint8_t unk_47984[0x4c];
 };
 
 extern Player* g_player;              // DAT_004cf410

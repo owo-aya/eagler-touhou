@@ -55,14 +55,8 @@ uint32_t g_hud_high_score;
 int32_t g_hud_high_score_continues;
 float g_speed_scale = 1.0f;
 
-static void set_pause_tree_visible(AnmVm* vm, bool visible) {
-    if(visible)vm->flags2|=2u;else vm->flags2&=~2u;
-    for(AnmVm* child=vm->child_head;child;child=child->sibling_next)
-        set_pause_tree_visible(child,visible);
-}
-
 void stage_set_pause_vm_visible(bool visible) {
-    if(g_stage->vm114)set_pause_tree_visible(g_stage->vm114,visible);
+    if(g_stage->vm114)anm_set_tree_visible(g_stage->vm114,visible);
 }
 
 // .data 0x4c93f0 资源名表：每关 std/ecl/msg a-d/logo.anm 这些文件名。
@@ -275,6 +269,11 @@ void stage_destroy(Stage* stage) {
     }
     // 43b560 retires the primary clear tree with the rest of slot 5.
     if (stage->clear_vm) anm_manage_vm(stage->clear_vm, nullptr);
+    for (AnmVm* vm : stage->spell_bonus_digits) {
+        if (vm) { anm_vm_delete(vm); anm_manage_vm(vm, nullptr); }
+    }
+    if (stage->spell_result_heading) anm_manage_vm(stage->spell_result_heading, nullptr);
+    if (stage->spell_result_time) anm_manage_vm(stage->spell_result_time, nullptr);
     anm_mark_resource_vms(5);
     g_stage = nullptr;
     delete stage;
@@ -318,6 +317,7 @@ ThreadStatus stage_logic(void* ctx) {
         stage.wave_frac = 0.0f;
         stage.wave_prev = 0;
     }
+    if(stage.spell_result_visible && !stage.spell_result_time)stage.spell_result_visible=0;
     if(!stage_session_started())return THREAD_CONTINUE;
     static int logic_calls = 0;
     if (logic_calls < 8) { storage_log("stage_logic #%d", logic_calls); ++logic_calls; }
@@ -333,8 +333,9 @@ ThreadStatus stage_logic(void* ctx) {
 
 // 0x0043cd00：B 队 0x31；清关数字沿 +0x108 的 alpha 绘制，直到 VM 被删除。
 ThreadStatus stage_hud_render(void* ctx) {
-    hud_render();
     draw_clear_bonus();
+    spell_draw_result_time();
+    hud_render();
     return THREAD_CONTINUE;
 }
 

@@ -750,14 +750,13 @@ void destroy_enemy_manager(EnemyManager* manager) {
 }
 
 // 0x0042df50：敌机管理器每帧更新（A 队 0x1b）。
-//   原版门条件：DAT_004cf2e4（场景更新对象）非空且其 +0xb0 的 bit0/bit1/bit2/bit0x400 全清，
-//   且 DAT_004cf2a4（练习对象）为空。端口等 core 层接入场景状态后再补这两个全局判断。
+//   会话 +0xb0 的 0x407 与商店对象共同控制本次遍历。
 //   每帧：清 +0xac/+0xb0 → 遍历 +0x18c 链表（节点 +0x00 = Enemy，+0x04 = next）：
 //   非 0x2000000 标志的敌机调 0x0042fe80 表现刷新并清 +0x40000 位，否则 vtable[5](1) 删除；
 //   末尾清 +0xa4，再推进波次计数（+0x98 存旧索引，+0x9c/+0xa0 按 DAT_004ccbf0 步进）。
 ThreadStatus enemy_manager_update(void* ctx) {
-    if(!stage_session_started())return THREAD_CONTINUE;
-    if(shop_active())return THREAD_CONTINUE;
+    if(stage_session()==nullptr || (stage_session_flags()&0x407u)!=0 || shop_active())
+        return THREAD_CONTINUE;
     auto* manager = static_cast<EnemyManager*>(ctx);
     for(auto it=g_cancel_effects.begin();it!=g_cancel_effects.end();)if(*it==nullptr)it=g_cancel_effects.erase(it);else ++it;
     manager->field_ac = 0;
@@ -777,6 +776,10 @@ ThreadStatus enemy_manager_update(void* ctx) {
         node = next;
     }
 
+    // 42dffc: every enemy sees the same multiplier before the player consumes it.
+    if(g_player->damage_multiplier>1.01f)g_player->flags_4779c|=0x20u;
+    else g_player->flags_4779c&=~0x20u;
+    g_player->damage_multiplier=1.0f;
     if (manager->field_a4 != 0) manager->field_a4 = 0;
 
     manager->field98 = manager->wave_index;
@@ -922,7 +925,7 @@ static int32_t enemy_update(Enemy& e) {
             damage=player_bullet_hit_test(pos,(e.flag&0x1000)?e.hurtbox:nullptr,
                 (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,&e.last_hit_x,0,e.id,
                 (e.flag&0x1000)?e.collision_angle:0.0f);
-            damage=int(float(damage) * *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(g_player)+0x47980));
+            damage=int(float(damage) * g_player->damage_multiplier);
         }
         if(e.damage_callback)damage+=e.damage_callback(e,damage);
         if(e.pending_damage>0){damage+=e.pending_damage;e.pending_damage=0;}
@@ -1382,6 +1385,7 @@ static void enemy_defeat(Enemy& e) {
         script_threads_run(e.thread,0.0f);
         e.death_sub=nullptr;
     }
+    if(e.death_callback)e.death_callback(&e);
 }
 // 488d50 marks the visual tree; A22, rather than the cleanup caller, frees it.
 static void mark_enemy_visual(AnmVm* vm) {

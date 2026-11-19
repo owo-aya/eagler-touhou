@@ -76,15 +76,18 @@ struct Stage {
     uint32_t flags0;        // +0x000 构造写 2
     Thread* task_logic;     // +0x004 A 队 0x21 → 0x0043bb70
     Thread* task_bg;        // +0x008 B 队 0x35 → 0x0043d700（空任务）
-    uint8_t pad00c[0x108 - 0x00c];
+    uint8_t pad00c[0x90 - 0x00c];
+    AnmVm* spell_bonus_digits[10]; // +0x90..+0xb4, eight digits and two commas
+    AnmVm* spell_result_heading;   // +0xb8
+    uint8_t pad0bc[0x108 - 0xbc];
     AnmVm* clear_vm;        // +0x108 front.anm 0x6f; retained with the GUI across stages
     AnmVm* clear_secondary_vm; // +0x10c also receives label 1 at 443e9b
-    void* effect_handle;    // +0x110
+    AnmVm* spell_result_time;   // +0x110
     AnmVm* vm114;           // +0x114 442330/442370 pause visibility; constructed empty.
     uint8_t pad118[0x11c - 0x118];
     int32_t timer;          // +0x11c 场景计时
     uint8_t pad120[0x134 - 0x120];
-    int32_t hi_score_shown;  // +0x134 非 0 时 HUD 画 hi-score
+    int32_t spell_result_visible; // +0x134, checked by 43bb70 and 43cd00
     uint8_t pad138[0x13c - 0x138];
     int32_t field13c;  // +0x13c 载入时 -1
     int32_t field140;  // +0x140 载入时 0

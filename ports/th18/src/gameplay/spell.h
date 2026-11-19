@@ -44,6 +44,7 @@ void spell_destroy();
 // 0042a320, ECL522/537/538/539. background_index selects the stage descriptor.
 void spell_start(int id, const char* sjis_name, int time_limit, int background_index);
 void spell_end();          // 0042a780
+void spell_draw_result_time(); // 43cd00, stage HUD B31
 // 00409ad0 and the identical Bomb/Miss grace-period branch.
 void spell_on_sun_card();
 bool spell_active_after_grace();
