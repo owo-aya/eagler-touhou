@@ -609,6 +609,9 @@ void enter_clear_result(TitleMenu* menu)
     menu->ranking_index = score_insert_ranking(session().player,
         static_cast<int>(session().difficulty), g_status.score, 8, g_status.continues,
         std::time(nullptr), replay_current_slow_rate(), "        ");
+    // 469c80 uses stage 8 for ranking, then leaves the title at stage 0.
+    app_context()->current_stage = app_context()->start_stage = 0;
+    g_status.current_stage = g_status.start_stage = session().stage = 0;
     menu->state = 15;
     set_substate(menu, 1);
 }

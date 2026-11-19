@@ -693,17 +693,17 @@ void stage_finish() {
             session().player * 2 + (card_manager_owned(Blank) ? 0 : 1);
     }
     app_context()->run_cleared = true;
-    replay_finish_run(true);
 }
 
 // 00418c20 / 00417880: Shop runs before the pause controller and Session.
 static ThreadStatus shop_dispatch(void*) {
     if (!shop_update(stage::active_shop)) return THREAD_CONTINUE;
-    replay_shop_result();
-    card_manager_shop_exit();
-    player_set_shop_active(false);
-    player_refresh_power_options();player_refresh_power_options();
-    stage::hud_refresh_lives();stage::hud_refresh_bombs();
+    if (replay_shop_result()) {
+        card_manager_shop_exit();
+        player_set_shop_active(false);
+        player_refresh_power_options();player_refresh_power_options();
+        stage::hud_refresh_lives();stage::hud_refresh_bombs();
+    }
     shop_destroy(stage::active_shop);
     stage::active_shop = nullptr;
     stage::shop_task = nullptr;
@@ -883,8 +883,7 @@ static ThreadStatus battle_input_dispatch(void*) {
             if (replay_finished()) laser::open_replay_end();
         }
     } else {
-        input_battle_update(input_state().held&0xffffu);
-        if(!stage::active_shop)replay_record_input(input_battle_frame(),platform_frame_fps());
+        replay_record_input(platform_frame_fps(), stage::active_shop != nullptr);
     }
     return THREAD_CONTINUE;
 }
@@ -1148,10 +1147,6 @@ void stage_session_destroy(StageSession* s) {
         thread_remove(g_clear_fade_render);
         g_clear_fade_logic = g_clear_fade_render = nullptr;
     }
-    if(stage::active_shop) {
-        thread_remove(stage::shop_task);stage::shop_task=nullptr;
-        shop_destroy(stage::active_shop);stage::active_shop=nullptr;
-    }
     score_save();
     if(!carry) {
         // 443415..4434ad applies the same owner checks to a complete session
@@ -1192,6 +1187,14 @@ void stage_session_destroy(StageSession* s) {
     spell_destroy();
     thread_remove(s->task_logic);thread_remove(s->task_render);
     if (g_stage_session == s) g_stage_session = nullptr;
+    if (stage::active_shop) {
+        // 443711..443725: the shop closes without restoring a departed session.
+        input_battle_reset();
+        thread_remove(stage::shop_task);
+        stage::shop_task = nullptr;
+        shop_destroy(stage::active_shop);
+        stage::active_shop = nullptr;
+    }
     // 44372x/443762: Demo/transfers and the spell-practice retain branch keep music.
     if(stop_music){bgm_stop();bgm_clear_stream_name();}
     delete s;g_stage_loaded=g_stage_started=false;
