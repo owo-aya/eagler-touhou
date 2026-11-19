@@ -2210,26 +2210,31 @@ void anm_process_copy_requests() {
     }
 }
 
-// sub_488be0：设置要等待的 label（脚本流里的 type 5 指令）。
-void anm_set_label(AnmVm* vm, int label)
+static void set_vm_label(AnmVm* vm, int label)
 {
     if(vm->callback_index==2)extra_charge_label(vm,label);
     vm->label = label;
-    for(AnmVm* child=vm->child_head;child;child=child->sibling_next)anm_set_label(child,label);
+}
+
+// 488be0: a missing handle is a no-op; +598 lists this VM's direct children.
+void anm_set_label(AnmVm* vm, int label)
+{
+    if (vm == nullptr) return;
+    set_vm_label(vm, label);
+    for (AnmVm* child = vm->child_head; child; child = child->sibling_next)
+        set_vm_label(child, label);
 }
 
 void anm_interrupt(AnmVm* vm, int label)
 {
-    if (managed_vm(vm)) {
-        // 488c60：根先立即执行，再依次对子VM设置同一label并立即执行。
-        if(vm->callback_index==2)extra_charge_label(vm,label);
-        vm->label = label;
-        anm_vm_update_self(vm);
-        for(AnmVm* child=vm->child_head;child;child=child->sibling_next)anm_interrupt(child,label);
-        return;
+    if (vm == nullptr) return;
+    // 488c60 dispatches each label immediately before that VM's own script step.
+    set_vm_label(vm, label);
+    anm_vm_update_self(vm);
+    for (AnmVm* child = vm->child_head; child; child = child->sibling_next) {
+        set_vm_label(child, label);
+        anm_vm_update_self(child);
     }
-    anm_set_label(vm, label);
-    anm_vm_update(vm);
 }
 
 AnmVm* anm_find_child(AnmVm* vm, int script, int index)

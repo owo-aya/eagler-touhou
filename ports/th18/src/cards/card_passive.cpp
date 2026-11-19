@@ -437,26 +437,39 @@ void card_passive_on_shot(AbilityCard* card, AttackObject* shot) {
 }
 
 int card_passive_shot_hit(AttackObject* shot) {
-    sound_play_se_at(0x41, shot->motion.x);
     PlayerBullet* splash = player_damage_circle(&shot->motion.x, 8.0f, 2.4f, 20, 6);
     splash->hit_interval = 3;
-    splash->damage_max = 9999999;
+    if (shot->anm_vm != nullptr) anm_set_label(shot->anm_vm, 1);
     shot->active = 2;
     shot->motion.speed = 2.0f;
     std::memcpy(splash->motion, &shot->motion, sizeof(Motion));
-    if (shot->bullet_index != 0) const_cast<PlayerBullet*>(player_bullet_at(shot->bullet_index - 1))->flags &= ~1u;
+    PlayerBullet* old_hitbox = player_bullet_from_index(shot->bullet_index);
+    old_hitbox->flags &= ~1u;
     shot->bullet_index = 0;
-    anm_vm_free(shot->anm_vm);
-    AnmVm* visual = anm_vm_alloc(card_manager_ability());
-    // 40c4f0: template copy, initial tick, then ordinary A22 queue ownership.
-    anm_vm_bind_script(visual, card_manager_ability(), 26);
+    sound_play_se_at(0x41, shot->motion.x);
+    if (AnmVm* previous = shot->anm_vm) {
+        anm_vm_delete(previous);
+        anm_manage_vm(previous, nullptr);
+    }
+    shot->anm_vm = nullptr;
+    shot->anm_handle = 0;
+
+    AnmResource* ability = card_manager_ability();
+    anm_lock();
+    AnmVm* visual = anm_vm_alloc(ability);
+    anm_vm_bind_script(visual, ability, 26);
     visual->flags3 |= 0x1000u;
-    anm_vm_update(visual);
+    visual->extra_x = visual->extra_y = visual->extra_z = 0.0f;
+    visual->rot_z = 0.0f;
+    anm_vm_update_self(visual);
+    visual->node_flags = 0;
+    const uint32_t handle = anm_queue_add(visual);
+    anm_manage_vm(visual, &shot->anm_vm);
+    anm_unlock();
+    shot->anm_handle = handle;
     visual->extra_x = shot->motion.x;
     visual->extra_y = shot->motion.y;
     visual->extra_z = shot->motion.z;
-    shot->anm_handle = anm_queue_add(visual);
-    anm_manage_vm(visual, &shot->anm_vm);
     return shot->damage;
 }
 

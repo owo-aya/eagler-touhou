@@ -1151,10 +1151,18 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                         if(a.handler_d==3){auto* motion=reinterpret_cast<Motion*>(splash.motion);motion->speed=0.3f;motion->angle=-1.57079637f;}
                         anm_set_label(a.anm_vm,1);
                         a.active=2;
-                        a.motion.speed=a.handler_d==3?0.3f:2.0f;
-                        // 460cb0 -> 40c720: the expanding hitbox travels with the slowed shot.
-                        if(a.handler_d==4)std::memcpy(splash.motion,&a.motion,sizeof(Motion));
-                        b.flags&=~1u;a.bullet_index=0;
+                        if(a.handler_d==4) {
+                            a.motion.speed=2.0f;
+                            std::memcpy(splash.motion,&a.motion,sizeof(Motion));
+                        }
+                        PlayerBullet& old_hitbox=*player_bullet_from_index(a.bullet_index);
+                        old_hitbox.flags&=~1u;
+                        a.bullet_index=0;
+                        // 460a92 copies to the retired shot; the new circle keeps its own Motion.
+                        if(a.handler_d==3) {
+                            a.motion.speed=0.3f;
+                            std::memcpy(old_hitbox.motion,&a.motion,sizeof(Motion));
+                        }
                         sound_play_se_at(65,a.motion.x);
                     } else {
                         a.active=2;
@@ -1644,7 +1652,7 @@ void player_attack_update(Player* p) {
             }
         }
         if(a->handler_update==5 && a->active==1 && (a->motion.x < -192 || a->motion.x>192))
-            a->motion.angle=std::remainder(-kPiF-a->motion.angle,kTwoPiF);
+            a->motion.angle=motion_angle(-kPiF-a->motion.angle);
         if(a->handler_update==2) {
             auto* option=reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(a->param));
             a->motion.x=*reinterpret_cast<const int32_t*>(option+0x5c)/128.0f;
@@ -1735,12 +1743,6 @@ void player_attack_update(Player* p) {
             }
             continue;
         }
-        if (a->anm_vm != nullptr) {
-            a->anm_vm->extra_x = a->motion.x;
-            a->anm_vm->extra_y = a->motion.y;
-            a->anm_vm->extra_z = a->motion.z;
-            if(a->anm_vm->flags3&0x200u)a->anm_vm->rot_z=a->motion.angle;
-        }
         if (a->bullet_index != 0 && (a->flags & 1u) != 0) {
             b = &bullets[a->bullet_index - 1];
             Motion* bm = reinterpret_cast<Motion*>(b->motion);
@@ -1751,6 +1753,15 @@ void player_attack_update(Player* p) {
             b->half_width = a->half_width;
             b->half_height = a->half_height;
             b->damage = a->damage;
+        }
+        if (a->anm_vm != nullptr) {
+            a->anm_vm->extra_x = a->motion.x;
+            a->anm_vm->extra_y = a->motion.y;
+            a->anm_vm->extra_z = a->motion.z;
+            if(a->anm_vm->flags3&0x200u) {
+                a->anm_vm->flags2|=4u;
+                a->anm_vm->rot_z=a->motion.angle;
+            }
         }
         // 45f050..45f0a7 inlines the same timer advance as 405990.
         player_timer_advance(&a->life_prev, &a->life_i, &a->life);
