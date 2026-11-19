@@ -86,6 +86,7 @@ static std::list<EnemyBullet*> g_enemy_bullets;
 static EnemyBullet* g_bullet_render_heads[6];
 static EnemyBullet* g_bullet_render_tails[6];
 static float g_bullet_spawn_clearance_squared;
+static float g_bullet_bounce_width,g_bullet_bounce_height; // BulletManager +48/+4c
 static std::list<AnmVm*> g_cancel_effects;
 static AnmResource* g_bullet_anm;
 static AnmResource* g_effect_anm;
@@ -632,6 +633,7 @@ bool create_enemy_bullet_manager() {
     g_bullet_manager_present=true;
     initialize_enemy_bullet_pool();g_enemy_bullet_count=0;
     g_bullet_spawn_clearance_squared=0;
+    g_bullet_bounce_width=g_bullet_bounce_height=0;
     g_bullet_anm=anm_get(7,"bullet.anm");
     if(g_bullet_anm==nullptr) {destroy_enemy_bullet_manager();return false;}
     g_bullet_logic=thread_create(bullets_logic_task);g_bullet_logic->flags&=~2u;
@@ -884,7 +886,8 @@ static int32_t enemy_update(Enemy& e) {
             } else if(b.cursor==11) {
                 const float dx=g_player->x-b.x,dy=g_player->y-b.y;
                 b.angle=bullet_turn_angle(dx==0 && dy==0?1.57079637f:std::atan2(dy,dx));
-                b.speed=0.01f;b.vx=std::cos(b.angle)*b.speed;b.vy=std::sin(b.angle)*b.speed;
+                b.speed=0.01f;
+                bullet_polar(b.angle,b.speed,&b.vx); // 438fba -> 43a2b0
             }
         }
     } else if(e.special_callback==2 || e.special_callback==3) {
@@ -1533,7 +1536,7 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x8000000: {
             // 4270xx..427530: the following ET holds the rest of the laser arguments.
             if(x.i[0]!=0 && x.i[0]!=1)break;
-            const BulletExtra next=b.extras[b.cursor++];
+            const BulletExtra next=b.extras[b.cursor];
             float angle=x.f[0];
             if(angle<=-999990)angle=b.angle;
             else {
@@ -1550,6 +1553,7 @@ static void bullet_extra_start(EnemyBullet& b) {
                 a.type=x.i[1];a.color=x.i[2];a.cursor=next.i[2];a.flags=1;
                 a.se=next.i[0];a.transform_se=next.i[1];std::memcpy(a.extras,b.extras,sizeof(a.extras));
                 laser::create_laser(0,&a);
+                ++b.cursor;
                 if(x.i[3]!=0)bullet_cancel(b,0);
             } else {
                 laser::InfiniteArgs a{};a.origin[0]=b.x;a.origin[1]=b.y;a.origin[2]=b.z;a.angle=angle;a.growth=speed;
@@ -1557,6 +1561,7 @@ static void bullet_extra_start(EnemyBullet& b) {
                 a.delay=next.i[0];a.expand=next.i[1];a.hold=next.i[2];a.shrink=next.i[3];
                 a.type=x.i[1];a.color=x.i[2];a.flags=(uint32_t(x.i[3])&0xfdu)|2u;a.cursor=(x.i[3]>>8)&255;
                 a.se=18;a.transform_se=-1;std::memcpy(a.extras,b.extras,sizeof(a.extras));laser::create_laser(1,&a);
+                ++b.cursor;
                 if(x.i[3]&0x10000)bullet_cancel(b,0);
             }
             break;
@@ -1606,7 +1611,7 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x800:sound_play_se_at(x.i[0],b.x);break;
         case 0x2000: {
             // 425c60 consumes the following ET4000 as shot type/color data.
-            const BulletExtra next=b.extras[b.cursor++];
+            const BulletExtra next=b.extras[b.cursor];
             bullet::Slot slot{};slot.f000=next.i[0];slot.f004=next.i[1];slot.type=-1;
             const float dx=g_player->x-b.x,dy=g_player->y-b.y;
             slot.f014=x.f[0]<=-999990?b.angle:
@@ -1619,6 +1624,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             *reinterpret_cast<int16_t*>(raw+0x470)=int16_t(x.i[0]);
             *reinterpret_cast<int32_t*>(raw+0x480)=x.i[1];
             fire_enemy_bullet_slot(slot,b.x,b.y);
+            ++b.cursor;
             if(next.i[2]!=0)bullet_cancel(b,0);
             break;
         }
@@ -1682,7 +1688,7 @@ static void bullet_extra_update(EnemyBullet& b) {
                 break;
             case 1:
                 if(time>=17)end=true;
-                else {const float speed=b.speed+5-time*5*0.0625f;bullet_polar(b.angle,speed,&b.vx);time+=timer_step;}
+                else {const float speed=(5.0f-time*5.0f*0.0625f)+b.speed;bullet_polar(b.angle,speed,&b.vx);time+=timer_step;}
                 break;
             case 4:case 0x200000:
                 if(time>=x.i[0])end=true;
@@ -1759,36 +1765,42 @@ static void bullet_extra_update(EnemyBullet& b) {
                 auto* q=reinterpret_cast<float*>(b.move_interp);
                 if(time>=x.i[0]){b.x=q[3];b.y=q[4];b.z=q[5];b.speed=b.move_speed;b.vz=0;end=true;}
                 else {
-                    if(time==0){q[0]=b.x;q[1]=b.y;q[2]=b.z;}
+                    if(int32_t(time)==0){q[0]=b.x;q[1]=b.y;q[2]=b.z;}
                     float position[3];interp_eval3(b.move_interp,position);
                     b.vx=position[0]-b.x;b.vy=position[1]-b.y;b.vz=position[2]-b.z;
                     if(std::fabs(b.vx)>0.0001f || std::fabs(b.vy)>0.0001f)b.angle=std::atan2(b.vy,b.vx);
                     b.vz=0; // 4288ca
-                    time+=g_speed_scale;
+                    time+=timer_step;
                 }
                 break;
             }
             case 0x40: {
                 // 427f40: reflect at the selected sides, count one bounce
                 // per update (including a corner), then release the next ET.
-                const float width=(x.i[1]&0x20)?x.f[1]:384.0f;
-                const float height=(x.i[1]&0x20)?x.f[2]:448.0f;
+                const float local_width=(x.i[1]&0x20)?x.f[1]:384.0f;
+                const float local_height=(x.i[1]&0x20)?x.f[2]:448.0f;
+                const float width=g_bullet_bounce_width>0?g_bullet_bounce_width:local_width;
+                const float region_height=g_bullet_bounce_width>0?g_bullet_bounce_height:local_height;
                 if(b.x>-width*0.5f && b.x<width*0.5f &&
-                   b.y>224-height*0.5f && b.y<224+height*0.5f)break;
+                   b.y>224-region_height*0.5f && b.y<224+region_height*0.5f)break;
+                const float height=g_bullet_bounce_height>0?g_bullet_bounce_height:local_height;
+                const bool reflect=(x.i[1]&0x10)==0;
                 bool bounced=false;
-                if((x.i[1]&0x10)==0) {
-                    if((x.i[1]&1) && b.y<224-height*0.5f) {
-                        b.angle=bullet_turn_angle(-b.angle);b.y=448-height-b.y;bounced=true;
-                    }
-                    if((x.i[1]&2) && b.y>=224+height*0.5f) {
-                        b.angle=bullet_turn_angle(-b.angle);b.y=448+height-b.y;bounced=true;
-                    }
-                    if((x.i[1]&8) && b.x>=width*0.5f) {
-                        b.angle=bullet_turn_angle(-b.angle-3.14159265f);b.x=width-b.x;bounced=true;
-                    }
-                    if((x.i[1]&4) && b.x<-width*0.5f) {
-                        b.angle=bullet_turn_angle(-b.angle-3.14159265f);b.x=-width-b.x;bounced=true;
-                    }
+                if((x.i[1]&1) && b.y<224-height*0.5f) {
+                    if(reflect){b.angle=bullet_turn_angle(-b.angle);b.y=448-height-b.y;}
+                    bounced=true;
+                }
+                if((x.i[1]&2) && b.y>=224+height*0.5f) {
+                    if(reflect){b.angle=bullet_turn_angle(-b.angle);b.y=448+height-b.y;}
+                    bounced=true;
+                }
+                if((x.i[1]&8) && b.x>=width*0.5f) {
+                    if(reflect){b.angle=bullet_turn_angle(-b.angle-3.14159265f);b.x=width-b.x;}
+                    bounced=true;
+                }
+                if((x.i[1]&4) && b.x<-width*0.5f) {
+                    if(reflect){b.angle=bullet_turn_angle(-b.angle-3.14159265f);b.x=-width-b.x;}
+                    bounced=true;
                 }
                 if(x.f[0]>-990)b.speed=x.f[0];
                 bullet_polar(b.angle,b.speed,&b.vx);
@@ -2678,11 +2690,22 @@ static int32_t enemy_exec(void* host) {
         }
         laser::cancel_circle(e.x,e.y,radius,kind,1);break;
     }
-    case 624:{int i=arg_int(e,0),rank=g_difficulty<3?g_difficulty:3;float values[8];for(int n=0;n<8;n++)values[n]=arg_float(e,n+1);e.bullets[i].f01c=values[rank];*reinterpret_cast<float*>(&e.bullets[i].i020)=values[4+rank];break;}
-    case 625:{int i=arg_int(e,0),rank=g_difficulty<3?g_difficulty:3;int values[8];for(int n=0;n<8;n++)values[n]=arg_int(e,n+1);auto* raw=reinterpret_cast<uint8_t*>(&e.bullets[i]);*reinterpret_cast<int16_t*>(raw+0x46c)=int16_t(values[rank]);*reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(values[4+rank]);break;}
+    case 624:case 625: {
+        auto& slot=e.bullets[arg_int(e,0)];
+        const int rank=uint32_t(g_difficulty)<3u?g_difficulty:3;
+        if(op==624) {
+            slot.f01c=arg_float(e,1+rank);
+            *reinterpret_cast<float*>(&slot.i020)=arg_float(e,5+rank);
+        } else {
+            auto* raw=reinterpret_cast<uint8_t*>(&slot);
+            *reinterpret_cast<int16_t*>(raw+0x46c)=int16_t(arg_int(e,1+rank));
+            *reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(arg_int(e,5+rank));
+        }
+        break;
+    }
     case 626: {
         const int slot=arg_int(e,0);const float angle=arg_float(e,1),radius=arg_float(e,2);
-        e.fire_offset[slot][0]=std::cos(angle)*radius;e.fire_offset[slot][1]=std::sin(angle)*radius;break;
+        bullet_polar(angle,radius,e.fire_offset[slot]);break;
     }
     case 627:*reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&e.bullets[arg_int(e,0)])+0x24)=arg_float(e,1);break;
     case 628: {
