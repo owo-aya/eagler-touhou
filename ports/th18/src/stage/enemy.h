@@ -203,7 +203,8 @@ struct EnemyManager {
     int32_t flags_a8;     // +0xa8 构造 |= 1
     int32_t field_ac;     // +0xac 每帧清零
     int32_t field_b0;     // +0xb0 每帧清零
-    uint8_t pad0b4[0x168 - 0xb4];
+    uint8_t pad0b4[0x164 - 0xb4];
+    int32_t contact_disabled; // +0x164, 40d4c0 latches until this manager is reconstructed.
     void* targets[8];  // +0x168.. 目标实体指针数组（opcode 的 target 参数用）
     void* ecl_resource;  // +0x188 当前关卡 ECL 资源（0x0042e100 里拷给 enemy+0x1218）
     EnemyListLink* enemy_head;  // +0x18c 链表头（节点在 Enemy+0x1514）

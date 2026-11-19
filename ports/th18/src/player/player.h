@@ -196,7 +196,7 @@ void player_start_warp(int side);
 int32_t player_sakuya_option_update(void* option); // FUN_0045DD10, writes option +54/+58.
 
 // 自机子弹池：Player+0x20574 起 0x400 个，步长 0x9C（FUN_0045dfa0 分配、
-// FUN_0045be90 尾部推进、FUN_0045f0f0 命中判定）。槽 0 单独在 Player+0x204D8。
+// FUN_0045be90 尾部推进、FUN_0045f0f0 命中判定）。分配返回 1 起索引，0 对应 Player+0x47610 的独立槽。
 constexpr int32_t kPlayerBulletPoolOffset = 0x20574;
 constexpr int32_t kPlayerBulletCapacity = 0x400;
 constexpr int32_t kPlayerBulletSize = 0x9c;
@@ -231,6 +231,9 @@ static_assert(sizeof(PlayerBullet) == kPlayerBulletSize);
 // 子弹池遍历（原版固定 0x400 槽，用 flags bit0 判断有效槽）。
 int32_t player_bullet_count();
 const PlayerBullet* player_bullet_at(int32_t index);
+// 409a30 resolves the one-based index returned by 45de40 on the current Player.
+PlayerBullet* player_bullet_from_index(int32_t index);
+int32_t player_damage_circle_index(const float* pos, float radius, float growth, int life, int damage);
 PlayerBullet* player_damage_circle(const float*pos,float radius,float radius_per_frame,int life,int damage);
 PlayerBullet* player_damage_rectangle(const float*pos,float angle,float width,float height,int life,int damage);
 
@@ -271,6 +274,7 @@ Player* player_create(uint32_t load_flags);
 int32_t player_init_from_sht(Player* p); // 非 0 = 失败
 void player_destroy(Player* p, uint32_t load_flags);
 void player_reset(Player* p);            // FUN_0045a600
+void player_invulnerability(Player* player, int frames); // 4099d0, including the timer initialization latch.
 void player_shot_area_init(Player* p);   // FUN_0045a690（参数为 p+0x620 的内部数组）
 
 // 会话初始化/结束（FUN_004424e0）：
@@ -327,7 +331,9 @@ struct GameStatusBlock {
     int32_t unk_080;    // +0x80 DAT_004ccd5c
     int32_t unk_084;    // +0x84 DAT_004ccd60
     int32_t unk_088;    // +0x88 DAT_004ccd64
-    uint8_t unk_08c[0xfc-0x8c];
+    uint8_t unk_08c[0xe0-0x8c];
+    float timer_d8_value; // +0xe0, 4ccdbc: fractional time read by AutoBomb and Rokumon.
+    uint8_t unk_0e4[0xfc-0xe4];
 };
 
 extern GameStatusBlock g_status; // 0x4cccdc 固定地址
@@ -338,4 +344,5 @@ bool status_sub_power(GameStatusBlock* s, int32_t value); // FUN_00457480 @ 0x45
 void status_add_life(GameStatusBlock* s);                // FUN_004575f0 @ 0x4575f0
 void status_add_life_fragment(GameStatusBlock* s);
 void status_add_bomb(GameStatusBlock* s);
+void status_sub_bomb(GameStatusBlock* s); // 4574d0: one decrement, clamp and immediate HUD update.
 void status_add_bomb_fragment(GameStatusBlock* s);

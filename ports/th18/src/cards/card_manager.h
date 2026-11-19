@@ -74,7 +74,7 @@ int32_t card_manager_acquire(CardId id, uint32_t flags);
 void card_manager_clear_cards(); // 原407da0(0)：保留本局取得记录
 void card_manager_restore_deck(int bank); // 原407da0(1)：重建成绩文件中选中组的装备。
 void card_manager_reset_initial(); // 4080e0：删非初始卡，保留卡调slot19，重计并重选主动卡。
-void card_manager_on_player_move();
+void card_manager_on_player_move(); // 45b170: advance the twelve Player option slots.
 void card_manager_handle_input(); // Player state1，Bomb之后、移动/射击之前
 void card_manager_on_shoot(int timer_a, int timer_b);
 void card_manager_on_hit();
@@ -95,10 +95,8 @@ AbilityCard* card_manager_find(CardId id);
 CardManager* card_manager();
 struct AttackObject;
 void card_manager_on_shot(AttackObject* shot);
-void card_manager_player_reset();
 void card_manager_shop_exit(); // 原408ad0/417880：离店后逐卡slot8
 void card_manager_stage_start(); // 原4424e0：STD成功后，先13全卡，再0全卡
-void card_manager_detach_player(); // 跨关保留实例/取得记录/values，卸旧Player的附属实体
 void card_manager_options_reset();
 void card_manager_player_update();
 void card_manager_on_drops(const float* position, int* drop_counts);

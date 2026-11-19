@@ -195,6 +195,7 @@ static void enemy_set_animation(Enemy& self,int slot,int script,int resource_ind
 static void bullet_extra_start(EnemyBullet& bullet);
 static void bullet_extra_update(EnemyBullet& bullet);
 static int g_cancel_count,g_graze_cancel_count;
+static bool g_graze_cancel_enabled; // BulletManager+7a41f0, set by Yuyuko slot11.
 int32_t enemy_count() {return g_enemy_manager->count;}
 // 4028f0/404d10/404d70：原循环共用计数，保留正负 π 两个端点。
 static float bullet_turn_angle(float angle) {
@@ -618,9 +619,13 @@ static void initialize_enemy_bullet_pool() {
         g_enemy_bullet_free_head=i;
     }
     g_cancel_count=g_graze_cancel_count=0;
+    g_graze_cancel_enabled=false;
 }
 void reset_enemy_bullets() {
     clear_enemy_bullet_vms();initialize_enemy_bullet_pool();
+}
+void enable_graze_cancel() {
+    if (g_bullet_manager_present) g_graze_cancel_enabled = true;
 }
 // 423af0 / 423ce0: the ordinary-bullet manager survives stage transfers.
 bool create_enemy_bullet_manager() {
@@ -952,7 +957,7 @@ static int32_t enemy_update(Enemy& e) {
     }
     if(e.flags6238&2){enemy_defeat(e);return 1;}
     if((e.flag&0x4000022u)==0 && *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(&e)+0x6334)<1 &&
-       (!card_manager_owned(Koishi) || (e.flag&0x800000)!=0)) {
+       (g_enemy_manager->contact_disabled == 0 || (e.flag&0x800000)!=0)) {
         int collision;
         if((e.flag&0x1000)==0)collision=player_collision_circle(e.x,e.y,e.hitbox[0]*0.5f,false);
         else {
@@ -1806,7 +1811,7 @@ static int bullet_player_collision(EnemyBullet& b,bool query) {
         if(collision!=2 || b.grazed)return collision;
         b.grazed=true;
         player_graze(b.x,b.y);
-        if(!card_manager_owned(Yuyuko) || ++g_graze_cancel_count%6!=0)return collision;
+        if(!g_graze_cancel_enabled || ++g_graze_cancel_count%6!=0)return collision;
         b.cancel_flag=1;
     }
     b.cancel_state=3;

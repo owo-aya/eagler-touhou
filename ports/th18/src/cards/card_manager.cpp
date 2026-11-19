@@ -26,7 +26,6 @@ AbilityCard* g_instances[256];
 int g_instance_count;
 CardId g_equipped[256];
 int g_count;
-bool g_player_attached;
 
 // 0x411460各构造分支的实际分配量；0..55是能力卡，56是装备空槽。
 constexpr uint8_t kCardBytes[57] = {
@@ -105,7 +104,6 @@ ThreadStatus update(void*) {
     if (!stage_session_logic_enabled()) return THREAD_CONTINUE;
     if (!g_cards.resources_ready) return THREAD_CONTINUE;
     for (int i = 0; i < g_instance_count; ++i) {
-        card_options_update(g_instances[i]);
         card_passive_update(g_instances[i]);
         card_active_update(g_instances[i]);
     }
@@ -175,7 +173,6 @@ void card_manager_begin_playback() {
     // 462d20 clears the instances. Only the replay branch replaces that deck.
     g_ability = anm_get(0x1e, "ability.anm");
     g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
-    g_player_attached = true;
 }
 
 void card_manager_reset_initial() {
@@ -223,11 +220,6 @@ void card_manager_shutdown() {
     g_cards.thread_a = g_cards.thread_b = nullptr;
 }
 
-void card_manager_on_player_move() {
-    for (int i = 0; i < g_instance_count; ++i)
-        card_options_player_move(g_instances[i]);
-}
-
 void card_manager_handle_input() {
     const InputState& input = input_battle_state();
     const bool combat = stage::g_stage && stage::g_enemy_manager && stage::g_enemy_manager->count != 0 &&
@@ -251,6 +243,8 @@ void card_manager_handle_input() {
         }
     }
 }
+
+void card_manager_on_player_move() { card_options_move_all(); }
 
 void card_manager_on_shoot(int timer_a, int timer_b) {
     for (int i = 0; i < g_instance_count; ++i)
@@ -342,31 +336,13 @@ void card_manager_on_shot(AttackObject* shot) {
         card_passive_on_shot(g_instances[i], shot);
 }
 
-void card_manager_player_reset() {
-    g_player_attached = true;
-    for (int i = 0; i < g_instance_count; ++i) {
-        card_options_reset(g_instances[i]);
-        card_passive_player_reset(g_instances[i]);
-    }
-}
-
-void card_manager_detach_player() {
-    g_player_attached = false;
-    for (int i = 0; i < g_instance_count; ++i) {
-        card_options_reset(g_instances[i]);
-        card_passive_detach_player(g_instances[i]);
-        card_active_detach_player(g_instances[i]);
-    }
-    anm_delete_independent(0x1e);
-}
-
 void card_manager_stage_start() {
     g_cards.lily_multiplier = 1.0f;
     for (int i = 0; i < g_instance_count; ++i) {
         AbilityCard* card = g_instances[i];
         card_active_stage_start(card);
         card_passive_reset(card);
-        if (card->flags_50 & 0x40) card->flags_50 &= ~2u;
+        card_options_stage_start(card);
         if (card->id == MagicScroll) g_cards.lily_multiplier = 0.8f;
     }
     for (int i = 0; i < g_instance_count; ++i)
@@ -387,8 +363,11 @@ void card_manager_options_reset() {
 }
 
 void card_manager_player_update() {
-    for (int i = 0; i < g_instance_count; ++i)
+    // In 45be90 state 1, slot9 follows movement in acquisition order.
+    for (int i = 0; i < g_instance_count; ++i) {
+        card_options_player_update(g_instances[i]);
         card_passive_player_update(g_instances[i]);
+    }
 }
 
 void card_manager_on_drops(const float* position, int* drop_counts) {

@@ -37,6 +37,7 @@ bool create_enemy_bullet_manager();
 void destroy_enemy_bullet_manager();
 // 423980: reset the 2000 ordinary-bullet slots before Player/replay stage entry.
 void reset_enemy_bullets();
+void enable_graze_cancel(); // 40d5a0: latch Yuyuko until 423980 resets this bullet manager.
 void clear_enemies();
 
 // ECL 线程。构造 0x0042e100 时 enemy+0x0c 指向它；0x0048d920 写 sub_index，

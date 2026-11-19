@@ -49,10 +49,10 @@ AnmVm* create_visual(AbilityCard* card, int script, const float* position) {
     return vm;
 }
 
-void free_visuals(AbilityCard* card) {
+void retire_visual(AbilityCard* card) {
     anm_lock();
     for (auto it = g_visuals.begin(); it != g_visuals.end();) {
-        if (it->card == card) {
+        if (it->card == card && it->handle == static_cast<uint32_t>(card->unk_1c)) {
             if (it->vm) {
                 anm_vm_delete(it->vm);
                 anm_manage_vm(it->vm, nullptr);
@@ -66,7 +66,8 @@ void free_visuals(AbilityCard* card) {
 
 AnmVm* visual_for(AbilityCard* card) {
     for (const ActiveVisual& visual : g_visuals)
-        if (visual.card == card && visual.vm) return visual.vm;
+        if (visual.card == card && visual.vm && visual.handle == static_cast<uint32_t>(card->unk_1c))
+            return visual.vm;
     return nullptr;
 }
 
@@ -101,35 +102,28 @@ bool combat_clock() {
 void cooldown(AbilityCard* card) {
     if (combat_clock() && card->count > 0) {
         card->unk_34 = card->count;
-        card->count_f -= stage::g_speed_scale;
+        const float speed = stage::g_speed_scale;
+        card->count_f -= speed > 0.99f && speed < 1.01f ? 1.0f : speed;
         card->count = static_cast<int>(card->count_f);
         card->flags_40 = 0;
     }
 }
 
 void start_cooldown(AbilityCard* card) {
-    card->count_f = card->param_48 * card_manager()->lily_multiplier;
-    card->count = static_cast<int>(card->count_f);
-    card->unk_34 = card->count - 1;
-    card->flags_40 = 0;
-    card->flags_44 |= 1;
+    const float value = card->param_48 * card_manager()->lily_multiplier;
+    if ((card->flags_44 & 1u) == 0) {
+        card->flags_40 = 0;
+        card->flags_44 |= 1u;
+    }
+    card->count_f = value;
+    card->count = static_cast<int>(value);
+    card->unk_34 = static_cast<int32_t>(static_cast<uint32_t>(card->count) - 1u);
 }
 
 void stop_area(AbilityCard* card) {
     card->extra_54 = 0;
     reset_state_time(card);
-    free_visuals(card);
-}
-
-void sun_invulnerability() {
-    // 4099d0(2), used by both 40fb60 activation and 40f920 upkeep.
-    if ((g_player->flags_47784 & 1) == 0) {
-        g_player->flags_47780 = 0;
-        g_player->flags_47784 |= 1;
-    }
-    g_player->anim_id = 1;
-    g_player->invuln = 2;
-    g_player->invuln_value = 2.0f;
+    retire_visual(card);
 }
 
 } // namespace
@@ -168,17 +162,18 @@ void card_active_activate(AbilityCard* card) {
         std::memcpy(pos, &g_player->x, 12);
         if (card->id == Kaname) {
             pos[1] -= 100;
-            *reinterpret_cast<int32_t*>(raw + 0x70) = 0;
+            std::memcpy(raw + 0x64, pos, 12);
         } else if (card->id == Moon) {
             uint8_t* block = raw + 0x64;
-            std::memset(block, 0, 0x58);
             float* f = reinterpret_cast<float*>(block);
             int32_t* i = reinterpret_cast<int32_t*>(block);
             std::memcpy(f, pos, 12);
             std::memcpy(f + 3, pos, 12);
             f[4] -= 400;
+            if ((i[19] & 1u) == 0) { i[18] = 0; i[19] |= 1u; }
             i[15] = -1;
-            i[19] = 1;
+            i[16] = 0;
+            f[17] = 0;
             i[20] = 120;
             i[21] = 1;
             *reinterpret_cast<PlayerBullet**>(raw + 0xbc) = player_damage_circle(pos, 10, 0, 120, 45);
@@ -187,7 +182,7 @@ void card_active_activate(AbilityCard* card) {
             *reinterpret_cast<PlayerBullet**>(raw + 0x64) = player_damage_circle(pos, 600, 0, 120, 10);
         } else if (card->id == Sun) {
             spell_on_sun_card();
-            sun_invulnerability();
+            player_invulnerability(g_player, 2);
             *reinterpret_cast<PlayerBullet**>(raw + 0x68) = player_damage_circle(pos, 10, 0, 600, 80);
         }
         const int script = card->id == Kozuchi ? 30 : card->id == Kaname ? 28 : card->id == Moon ? 45 :
@@ -195,9 +190,15 @@ void card_active_activate(AbilityCard* card) {
         create_visual(card, script, pos);
         card->extra_54 = 1;
         reset_state_time(card);
+        sound_play_se_at(card->id == Moon ? 53 : (card->id == Vampire || card->id == Kozuchi) ? 30 : card->id == Sun ? 49 : 77,
+                         g_player->x);
         start_cooldown(card);
-        if (card->id == Kaname) card->flags_50 |= 0x20;
-        sound_play_se(card->id == Moon ? 53 : (card->id == Vampire || card->id == Kozuchi) ? 30 : card->id == Sun ? 49 : 77);
+        if (card->id == Kaname) {
+            card->flags_50 |= 0x20;
+            *reinterpret_cast<int32_t*>(raw + 0x70) = 0;
+        }
+        if (card->id == Kozuchi || card->id == Vampire || card->id == Sun)
+            *reinterpret_cast<int32_t*>(raw + 0x64) = 0;
         break;
     }
     case Bassdrum:
@@ -206,10 +207,10 @@ void card_active_activate(AbilityCard* card) {
         std::memcpy(effect_position(card), &g_player->x, 12);
         create_visual(card, card->id == Bassdrum ? 58 : 60, effect_position(card));
         card->extra_54 = 1;
-        *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(card) + 0x64) = 0;
         reset_state_time(card);
+        sound_play_se_at(51, g_player->x);
         start_cooldown(card);
-        sound_play_se(51);
+        *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(card) + 0x64) = 0;
         break;
     case Cylinder:
         if (card->count > 0) break;
@@ -280,7 +281,7 @@ void card_active_update(AbilityCard* card) {
             if (card->unk_24 > 40) {
                 // 40f038: natural completion keeps the state clock running.
                 card->extra_54 = 0;
-                free_visuals(card);
+                retire_visual(card);
             }
             break;
         }
@@ -311,8 +312,12 @@ void card_active_update(AbilityCard* card) {
             if (card->unk_24 > 8) {
                 // 40e8eb: retire the VM without resetting the state clock.
                 card->extra_54 = 0;
-                free_visuals(card);
+                retire_visual(card);
             }
+        }
+        if (card->extra_54 == 1) {
+            vm = visual_for(card);
+            if (vm == nullptr) card->unk_1c = 0;
         }
         if (card->extra_54 == 1 && vm) {
             const float* pos = effect_position(card);
@@ -348,7 +353,7 @@ void card_active_update(AbilityCard* card) {
             } else if (card->extra_54 == 2 && card->unk_24 > 40) {
                 // 40dd6a: natural completion preserves the state clock.
                 card->extra_54 = 0;
-                free_visuals(card);
+                retire_visual(card);
             }
             if (card->extra_54 != 0) {
                 if (AnmVm* vm = visual_for(card)) {
@@ -363,7 +368,7 @@ void card_active_update(AbilityCard* card) {
                         if ((card->unk_24 & 1) == 0) vm->color = 0xff8080ff;
                     }
                     circle->damage_accum = 0;
-                }
+                } else card->unk_1c = 0;
             }
         }
         advance_state_time(card);
@@ -380,7 +385,7 @@ void card_active_update(AbilityCard* card) {
             if (card->unk_24 > 130) {
                 // 40e443: keep the clock for the remainder of this update.
                 card->extra_54 = 0;
-                free_visuals(card);
+                retire_visual(card);
             }
             if (card->unk_24 >= 40 && card->unk_24 < 120 && card->unk_24 % 8 == 0)
                 stage::miko_flash_cancel();
@@ -412,7 +417,7 @@ void card_active_update(AbilityCard* card) {
                 if (card->unk_24 > 60) {
                     // 40f4ef: natural completion preserves the state clock.
                     card->extra_54 = 0;
-                    free_visuals(card);
+                    retire_visual(card);
                 }
             }
         }
@@ -425,13 +430,14 @@ void card_active_update(AbilityCard* card) {
         } else if (card->extra_54 == 1) {
             card->flags_50 |= 0x20;
             AnmVm* vm = visual_for(card);
+            if (vm == nullptr) card->unk_1c = 0;
             spell_on_sun_card();
             if (*reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(stage::g_stage) + 0x1b0) != 0) {
                 card->extra_54 = 2;
                 reset_state_time(card);
                 anm_set_label(vm, 1);
             }
-            sun_invulnerability();
+            player_invulnerability(g_player, 2);
             const float* pos = effect_position(card);
             const float radius = vm->scale_x * 96;
             stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0);
@@ -449,7 +455,7 @@ void card_active_update(AbilityCard* card) {
             if (card->unk_24 > 60) {
                 // 40f94f: natural completion preserves the state clock.
                 card->extra_54 = 0;
-                free_visuals(card);
+                retire_visual(card);
             }
         }
         advance_state_time(card);
@@ -459,6 +465,12 @@ void card_active_update(AbilityCard* card) {
     case Riceball:
         cooldown(card);
         if (card->count < card->param_48 - 8) card->flags_50 &= ~0x20u;
+        if (card->id == Riceball) {
+            if (AnmVm* vm = visual_for(card)) {
+                move_visual(vm, &g_player->x);
+                stage::cancel_enemy_bullets_circle(g_player->x, g_player->y, 48, 0);
+            } else card->unk_1c = 0;
+        }
         break;
     case Bassdrum:
     case Psyco:
@@ -470,7 +482,10 @@ void card_active_update(AbilityCard* card) {
             const float* pos = effect_position(card);
             if (card->id == Bassdrum) {
                 stage::cancel_enemy_bullets_circle(pos[0], pos[1], 34 + card->unk_28, 0);
-            } else stage::psyco_reflect_bullets(pos[0], pos[1], card->unk_24);
+            } else {
+                if (AnmVm* vm = visual_for(card)) move_visual(vm, pos);
+                stage::psyco_reflect_bullets(pos[0], pos[1], card->unk_24);
+            }
             if (card->unk_24 >= (card->id == Bassdrum ? 30 : 120)) stop_area(card);
         }
         advance_state_time(card);
@@ -481,22 +496,11 @@ void card_active_update(AbilityCard* card) {
         ActiveVisual& visual = *it;
         if (visual.card != card) { ++it; continue; }
         if (visual.vm == nullptr) {
-            if (static_cast<uint32_t>(card->unk_1c) == visual.handle) card->unk_1c = 0;
             it = g_visuals.erase(it);
             continue;
         }
-        if (card->id == Riceball) {
-            move_visual(visual.vm, &g_player->x);
-            stage::cancel_enemy_bullets_circle(g_player->x, g_player->y, 48, 0);
-        }
         ++it;
     }
-}
-
-void card_active_detach_player(AbilityCard* card) {
-    free_visuals(card);
-    if ((card->id >= Kozuchi && card->id <= Sun) || card->id == Bassdrum || card->id == Psyco) stop_area(card);
-    card->flags_50 &= ~0x20u;
 }
 
 void card_active_unload(AbilityCard* card) {
@@ -527,8 +531,7 @@ void card_active_unload(AbilityCard* card) {
     card->unk_34 = -1;
     if (id == Lily) card->extra_54 = 0;
     if ((id >= Kozuchi && id <= Sun) || id == Bassdrum || id == Psyco) {
-        anm_queue_remove(static_cast<uint32_t>(card->unk_1c));
-        card->unk_1c = 0;
+        retire_visual(card);
     }
 }
 
@@ -549,7 +552,7 @@ void card_active_on_death(AbilityCard* card) {
     // 原slot3只有Kozuchi/Vampire/Sun停止实体；Moon/Miko/Kaname仍按原寿命运行。
     if (card->id == Kozuchi || card->id == Vampire || card->id == Sun) {
         card->extra_54 = 0;
-        free_visuals(card);
+        retire_visual(card);
     }
 }
 
@@ -560,7 +563,7 @@ void card_active_stage_start(AbilityCard* card) {
     case Bassdrum: case Psyco:
         reset_state_time(card);
         card->extra_54 = 0;
-        free_visuals(card);
+        retire_visual(card);
         break;
     default: break;
     }
