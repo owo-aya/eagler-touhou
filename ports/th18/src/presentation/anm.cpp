@@ -3839,10 +3839,13 @@ bool anm_execute_script(AnmVm* vm)
 void anm_mark_resource_vms(int index)
 {
     // 488da0 marks both queues; A0b/A22 retire them in their normal traversal.
+    const AnmResource* resource=anm_manager()->resources[index];
+    if(!resource)return;
     for (void* head : {anm_manager()->queue_head, anm_manager()->queue_head2})
         for (auto* vm = static_cast<AnmVm*>(head); vm != nullptr;
              vm = static_cast<AnmVm*>(vm->node_next))
-            if (vm->anm_index == index || vm->anm_table_index == index)
+            if (vm->anm_index == static_cast<int32_t>(resource->index) ||
+                vm->anm_table_index == static_cast<int32_t>(resource->index))
                 vm->flags3 = (vm->flags3 & ~0x100u) | 0x80u;
 }
 
