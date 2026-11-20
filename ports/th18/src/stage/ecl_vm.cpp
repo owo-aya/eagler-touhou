@@ -286,8 +286,20 @@ static void position_evaluate(uint8_t* raw,float out[3]) {
         else if(mode==7){q[3+axis]+=q[6+axis];q[axis]=q[3+axis];}
         else if(mode==17){q[3+axis]+=q[12+axis];q[12+axis]+=q[6+axis];q[axis]=q[3+axis];}
         else if(mode==8) {
-            const float t=q[17]/float(duration),u=t-1;
-            q[axis]=q[3+axis]*u*u*(2*t+1)+q[6+axis]*t*t*(3-2*t)+q[9+axis]*(1-t)*(1-t)*t+q[12+axis]*u*t*t;
+            // 439c03 and 439dbc round the Hermite weights before multiplying the endpoints and tangents.
+            const float t = q[17] / static_cast<float>(duration);
+            const float t_minus_one = t - 1.0f;
+            const float one_minus_t = 1.0f - t;
+            const float twice_t = t + t;
+            const float start_weight = (t_minus_one * t_minus_one) * (twice_t + 1.0f);
+            const float end_weight = (t * t) * (3.0f - twice_t);
+            const float start_tangent_weight = (one_minus_t * one_minus_t) * t;
+            const float end_tangent_weight = (t_minus_one * t) * t;
+
+            float position = q[3+axis] * start_weight + q[6+axis] * end_weight;
+            position += q[9+axis] * start_tangent_weight;
+            position += q[12+axis] * end_tangent_weight;
+            q[axis] = position;
         } else {const float t=easing_ratio(mode,q[17],float(duration));q[axis]=q[3+axis]+(q[6+axis]-q[3+axis])*t;}
         out[axis]=q[axis];
     }
