@@ -26,7 +26,6 @@
 namespace stage {
 namespace {
 AnmVm* g_frame;
-AnmVm* g_extend;
 AnmVm* g_rank;
 AnmVm* g_character;
 AnmVm* g_demo;
@@ -72,13 +71,13 @@ AnmVm* create_card_icon(CardManager* manager, int script, float x, float y) {
     return vm;
 }
 
-void retire_card_icon(uint32_t& handle) {
+void retire_hud_handle(uint32_t& handle) {
     anm_vm_delete(anm_vm_from_handle(handle));
     handle = 0;
 }
 
 void clear_card_icons(CardManager* manager) {
-    for (uint32_t& handle : manager->icon_handles) retire_card_icon(handle);
+    for (uint32_t& handle : manager->icon_handles) retire_hud_handle(handle);
 }
 
 void set_gauge(AnmVm** cells, int value, int fragments, int maximum) {
@@ -366,21 +365,31 @@ void hud_refresh_bombs() {
     g_previous_bombs[0]=g_status.unk_07c;g_previous_bombs[1]=g_status.unk_080;g_previous_bombs[2]=g_status.unk_088;
 }
 
-void hud_show_extend() {
-    // 4575f0 and the whole-life pickup retire the previous front53 at A22.
-    anm_vm_retire(g_extend);
-    AnmResource* front=anm_get(5,"front.anm");
+namespace {
+void show_stock_notice(int script) {
+    retire_hud_handle(g_stage->stock_notice_handle);
+    auto* front = static_cast<AnmResource*>(g_stage->front_anm);
     anm_lock();
     AnmVm* vm=anm_vm_alloc(front);
-    anm_vm_bind_script(vm,front,53);
+    anm_vm_bind_script(vm,front,script);
     vm->flags3|=0x1000u;
     vm->rot_z=0;
     vm->extra_x=0;vm->extra_y=0;vm->extra_z=0;
     anm_vm_update_self(vm);
     vm->node_flags=0;
-    anm_queue_add(vm);
+    const uint32_t handle = anm_queue_add(vm);
+    anm_manage_vm(vm, nullptr);
     anm_unlock();
-    anm_manage_vm(vm,&g_extend);
+    g_stage->stock_notice_handle = handle;
+}
+}
+
+void hud_show_extend() {
+    show_stock_notice(53);
+}
+
+void hud_show_full_power() {
+    show_stock_notice(51);
 }
 
 void hud_create(int difficulty, int player) {
@@ -446,7 +455,7 @@ void hud_start_cards() {
     CardManager* manager = card_manager();
     static_cast<Thread*>(manager->thread_a)->flags |= 2; // 407f10 enables A16/B33.
     static_cast<Thread*>(manager->thread_b)->flags |= 2;
-    retire_card_icon(manager->active_hud_handle);
+    retire_hud_handle(manager->active_hud_handle);
     manager->active_hud_handle = create_card_icon(manager, 0, 0.0f, 0.0f)->handle;
     card_manager_remove_null_cards(); // 407f10: after publishing script0, before 408c30/408d00.
     hud_select_card();
@@ -456,7 +465,7 @@ void hud_start_cards() {
 void hud_clear_cards() {
     // 407da0 has destroyed the Card instances before clearing their handles.
     CardManager* manager = card_manager();
-    retire_card_icon(manager->active_hud_handle);
+    retire_hud_handle(manager->active_hud_handle);
     if(anm_manager()->resources[31]!=nullptr)anm_mark_resource_vms(31);
     clear_card_icons(manager);
 }
@@ -464,7 +473,7 @@ void hud_clear_cards() {
 void hud_end_cards() {
     // 408020 retains the card instances, selected card and A16/B33 flags.
     CardManager* manager = card_manager();
-    retire_card_icon(manager->active_hud_handle);
+    retire_hud_handle(manager->active_hud_handle);
     clear_card_icons(manager);
     for(int resource:{30,31,32})anm_mark_resource_vms(resource);
 }
@@ -670,7 +679,7 @@ void hud_destroy() {
     anm_vm_free(g_demo);g_demo=nullptr;
     anm_vm_free(g_boss_marker);g_boss_marker=nullptr;
     anm_vm_free(g_boss_name);g_boss_name=nullptr; // 43b350 clears Stage+0xc8 on stage exit.
-    anm_vm_free(g_extend);g_extend=nullptr;
+    retire_hud_handle(g_stage->stock_notice_handle); // 43b405 marks the tree, then clears GUI+BC.
     for(auto& ring:g_boss_rings)for(auto*& vm:ring){anm_vm_free(vm);vm=nullptr;}
     for(auto*& vm:g_boss_stars){anm_vm_free(vm);vm=nullptr;}
     anm_vm_free(g_frame);

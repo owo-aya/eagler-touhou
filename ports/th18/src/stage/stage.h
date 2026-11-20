@@ -79,7 +79,8 @@ struct Stage {
     uint8_t pad00c[0x90 - 0x00c];
     AnmVm* spell_bonus_digits[10]; // +0x90..+0xb4, eight digits and two commas
     AnmVm* spell_result_heading;   // +0xb8
-    uint8_t pad0bc[0x108 - 0xbc];
+    uint32_t stock_notice_handle;  // +0xbc shared Full PowerUp!/Extend ANM handle
+    uint8_t pad0c0[0x108 - 0xc0];
     AnmVm* clear_vm;        // +0x108 front.anm 0x6f; retained with the GUI across stages
     AnmVm* clear_secondary_vm; // +0x10c also receives label 1 at 443e9b
     AnmVm* spell_result_time;   // +0x110

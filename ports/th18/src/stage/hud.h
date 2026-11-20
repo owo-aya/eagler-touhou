@@ -13,6 +13,7 @@ void hud_select_card();
 void hud_spell_start();
 void hud_spell_end();
 void hud_show_extend();
+void hud_show_full_power();
 void hud_refresh_lives();
 void hud_refresh_bombs();
 void hud_boss_segment(int boss,int index,float ratio,uint32_t color);

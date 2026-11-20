@@ -301,12 +301,12 @@ bool status_add_power(GameStatusBlock* s, int32_t value) {
     if (s->power_max <= s->power) {
         return false;
     }
-    const int32_t old = s->power;
-    s->power = old + value;
+    s->power += value;
     if (s->power_max < s->power) {
         s->power = s->power_max;
+        stage::hud_show_full_power(); // 45741d: strict overflow replaces the current GUI+BC notice.
     }
-    return old / s->power_step != s->power / s->power_step;
+    return (s->power - value) / s->power_step != s->power / s->power_step;
 }
 
 void player_refresh_power_options() {
