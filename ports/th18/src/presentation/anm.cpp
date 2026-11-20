@@ -2078,6 +2078,11 @@ void anm_vm_native_position(const AnmVm* vm, float position[3])
     native_sprite_position(vm,position);
 }
 
+float anm_vm_rotation_z(AnmVm* vm)
+{
+    return total_rotation(vm)[2];
+}
+
 void anm_vm_scene_position(const AnmVm* vm, float position[3])
 {
     scene_position(vm, position);

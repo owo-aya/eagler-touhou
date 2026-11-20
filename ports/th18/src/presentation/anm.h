@@ -326,6 +326,7 @@ void anm_prepare_untextured();
 void anm_vm_corners(AnmVm* vm, float corners[4][2]);
 // sub_4065a0：脚本位置、调用者位置、附加偏移与根变换合成到640x480场景坐标。
 void anm_vm_scene_position(const AnmVm* vm, float position[3]);
+float anm_vm_rotation_z(AnmVm* vm); // 4097d0: accumulated rotation, including the root when inherited.
 void anm_vm_native_position(const AnmVm* vm, float position[3]);
 
 // sub_478580: VM 复位。
