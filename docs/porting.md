@@ -46,7 +46,7 @@ emcmake cmake -S ports/th18/src/numeric -B ports/th18/build/wasm-numeric -G Ninj
 cmake --build ports/th18/build/wasm-numeric --target th18_x87
 ```
 
-ANM、背景和共用相机已与该库做过 wasm32 可重定位链接。完整浏览器可执行文件仍需接入图形和宿主。
+SDL 应用入口、输入、标题、核心任务、文件读写、ANM、背景和共用相机均已编译为 wasm32 对象，并与数值库完成可重定位链接。完整浏览器版的链接与运行仍待完成。
 
 `AppWorker` 与 ANM 递归锁已使用标准线程设施，加载线程入口保留原 CRT 控制字 `0x027f`；标题、关卡、结尾和帮助页仍按原时点交给主线程上传纹理。SDL 用户录像枚举保留原文件名匹配和 50 个用户槽，原始 `ReimuN.rpy` 已经由实际菜单载入播放。存档目录使用可移植目录创建，Windows 原版存档导入仍仅在 Windows 上执行。
 

@@ -4,7 +4,6 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
 #include <string>
 
 #include "core/app.h"
@@ -16,6 +15,7 @@
 #include "platform/gfx.h"
 #include "platform/input.h"
 #include "platform/app.h"
+#include "platform/utf8_path.h"
 #include "presentation/sound.h"
 #include "presentation/anm.h"
 #include "presentation/text.h"
@@ -149,8 +149,8 @@ void resolve_dirs(int argc,char** argv) {
         if(std::strcmp(argv[i],"--game-dir")==0)game_dir=argv[++i];
         else if(std::strcmp(argv[i],"--user-dir")==0)user_dir=argv[++i];
     }
-    auto game_path=std::filesystem::u8path(game_dir);
-    if(game_path.is_relative())game_path=std::filesystem::u8path(SDL_GetBasePath())/game_path;
+    auto game_path=path_from_utf8(game_dir);
+    if(game_path.is_relative())game_path=path_from_utf8(SDL_GetBasePath())/game_path;
     const auto utf8=game_path.u8string();
     storage_set_game_dir(reinterpret_cast<const char*>(utf8.c_str()));
     storage_set_user_dir(user_dir.c_str());

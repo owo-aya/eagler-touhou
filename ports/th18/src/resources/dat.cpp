@@ -5,7 +5,7 @@
 #include <cctype>
 #include <mutex>
 #if defined(_WIN32) && defined(TH18_SDL)
-#include <filesystem>
+#include "platform/utf8_path.h"
 #endif
 
 // th14 加密参数表（原版 0x4c5360，12 字节/项）：
@@ -35,7 +35,7 @@ static std::recursive_mutex g_file_lock;
 std::FILE* file_open(const char* path,const char* mode) {
 #if defined(_WIN32) && defined(TH18_SDL)
     const std::wstring wide_mode(mode, mode + std::strlen(mode));
-    return _wfopen(std::filesystem::u8path(path).c_str(), wide_mode.c_str());
+    return _wfopen(path_from_utf8(path).c_str(), wide_mode.c_str());
 #else
     return std::fopen(path,mode);
 #endif
@@ -562,7 +562,7 @@ bool file_write(const char* path, const void* data, size_t size)
 bool file_delete(const char* path)
 {
 #if defined(_WIN32) && defined(TH18_SDL)
-    return _wremove(std::filesystem::u8path(path).c_str())==0;
+    return _wremove(path_from_utf8(path).c_str())==0;
 #else
     return std::remove(path)==0;
 #endif
