@@ -1,7 +1,7 @@
-#include <windows.h> // D3DX CPU functions; moved separately from rendering types.
 #include "stage/background.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -9,6 +9,8 @@
 
 #include "core/game_session.h"
 #include "core/thread.h"
+#include "numeric/d3dx_camera.h"
+#include "numeric/d3dx_matrix.h"
 #include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "resources/dat.h"
@@ -18,7 +20,10 @@
 
 namespace {
 
-struct Vec3 { float x, y, z; };
+struct Vec3 {
+    float x, y, z;
+    std::array<float,3> coordinates() const { return {x,y,z}; }
+};
 struct BackgroundQuad {
     const StdQuad* definition;
     AnmVm* vm;
@@ -406,21 +411,16 @@ void setup_camera(Background& bg) {
     const Vec3 eye = add(bg.eye, bg.eye_offset);
     const Vec3 forward = bg.direction;
     const Vec3 target = add(eye, forward);
-    using LookAt = GfxMatrix*(WINAPI*)(GfxMatrix*, const Vec3*, const Vec3*, const Vec3*);
-    using Perspective = GfxMatrix*(WINAPI*)(GfxMatrix*, float, float, float, float);
-    using Normalize = Vec3*(WINAPI*)(Vec3*, const Vec3*);
-    static const HMODULE d3dx = GetModuleHandleW(L"d3dx9_43.dll");
-    static const auto look_at = reinterpret_cast<LookAt>(GetProcAddress(d3dx, "D3DXMatrixLookAtLH"));
-    static const auto perspective = reinterpret_cast<Perspective>(GetProcAddress(d3dx, "D3DXMatrixPerspectiveFovLH"));
-    static const auto normalize = reinterpret_cast<Normalize>(GetProcAddress(d3dx, "D3DXVec3Normalize"));
     // 41f950 preserves the float addition eye+direction before LookAt subtracts eye.
-    const Vec3 right = cross(bg.up, forward);
-    normalize(&bg.right, &right);
+    const auto right = cross(bg.up, forward).coordinates();
+    float unit_right[3];
+    th18math::vec3_normalize(unit_right,right.data());
+    bg.right={unit_right[0],unit_right[1],unit_right[2]};
     bg.view_up = cross(forward, bg.right);
     GfxAnmCamera& camera=bg.anm_camera;
     const float scale=gfx_render_scale();
-    look_at(&camera.view, &eye, &target, &bg.up);
-    perspective(&camera.projection,bg.fov,float(camera.viewport.Width)/float(camera.viewport.Height),30,8000);
+    th18math::matrix_look_at(camera.view,eye.coordinates().data(),target.coordinates().data(),bg.up.coordinates().data());
+    th18math::matrix_perspective(camera.projection,bg.fov,float(camera.viewport.Width)/float(camera.viewport.Height),30,8000);
     camera.background=true;
     // The stored native viewport survives until the STD is recreated; the
     // compositor's output size follows the current native resolution.
@@ -468,13 +468,10 @@ bool object_visible(const Background& bg,const StdObjectHeader& object,const Std
     };
     GfxMatrix world=identity();
     world._41=instance.x;world._42=instance.y;world._43=instance.z;
-    using ProjectArray=Vec3*(WINAPI*)(Vec3*,uint32_t,const Vec3*,uint32_t,const GfxViewport*,
-        const GfxMatrix*,const GfxMatrix*,const GfxMatrix*,uint32_t);
-    static const auto project=reinterpret_cast<ProjectArray>(
-        GetProcAddress(GetModuleHandleW(L"d3dx9_43.dll"),"D3DXVec3ProjectArray"));
     Vec3 projected[16];
     const auto& camera=bg.anm_camera;
-    project(projected,sizeof(Vec3),points,sizeof(Vec3),&camera.viewport,&camera.projection,&camera.view,&world,16);
+    th18math::vec3_project_array(projected,sizeof(Vec3),points,sizeof(Vec3),camera.viewport,
+        camera.projection,camera.view,world,16);
     // 4734e0 produces 56aca4/8 from internal dimensions; the rectangle itself
     // remains 384x448 native pixels, including at 960/1280 internal resolution.
     const float left=float((int(640*gfx_render_scale())-384)/2);

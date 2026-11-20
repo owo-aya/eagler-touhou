@@ -79,7 +79,7 @@ if(TH18_PLATFORM STREQUAL "sdl")
     list(APPEND TH18_SOURCES src/platform/sdl_main.cpp src/platform/sdl_app.cpp
         src/platform/sdl_input.cpp src/platform/gfx_sdl.cpp src/platform/audio_sdl.cpp src/platform/text_freetype.cpp)
 else()
-    list(APPEND TH18_SOURCES src/main.cpp src/platform/win32_app.cpp
+    list(APPEND TH18_SOURCES src/main.cpp src/platform/win32_app.cpp src/platform/d3dx_native.cpp
         src/platform/input.cpp src/platform/gfx.cpp src/platform/texture.cpp src/platform/audio_native.cpp src/platform/text_native.cpp)
 endif()
 

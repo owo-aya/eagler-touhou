@@ -1,4 +1,11 @@
+cmake_minimum_required(VERSION 3.24)
+project(th18_numeric LANGUAGES CXX)
+
 add_library(th18_x87 STATIC x87.cpp crt_trig.cpp)
+target_compile_features(th18_x87 PUBLIC cxx_std_20)
+if(TH18_PLATFORM STREQUAL "sdl" OR EMSCRIPTEN OR PROJECT_IS_TOP_LEVEL)
+    target_sources(th18_x87 PRIVATE d3dx_matrix.cpp d3dx_camera.cpp)
+endif()
 target_include_directories(th18_x87 PUBLIC ..)
 if(MSVC)
     target_compile_options(th18_x87 PRIVATE /fp:strict)
@@ -11,6 +18,7 @@ endif()
 
 if(EMSCRIPTEN)
     target_sources(th18_x87 PRIVATE
+        bochs/softfloat3e/extF80_div.cc
         bochs/fpu/f128_67.cc
         bochs/fpu/fsincos.cc
         bochs/softfloat3e/8086-SSE/s_commonNaNToExtF80UI.cc

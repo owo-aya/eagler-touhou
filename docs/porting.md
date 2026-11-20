@@ -5,7 +5,7 @@
 - 分支：`codex/portable`；起点：本地 `main` 的 `b345935`。
 - 本地 worktree：`C:\Users\87804\Documents\playground\th18\worktrees\porting\th18-portable`。
 - 目标：沿用 TH18 已还原的游戏机制，先实现 SDL3／GLES 桌面目标，再编译为 wasm32；Eagler Touhou 启动器接入随后进行。
-- 当前 SDL 目标已接通窗口、计时、键盘／手柄采样、OpenGL 3.3 渲染、SDL 音频和 FreeType 字形；仍依赖 Windows／x86 和 D3DX 的 CPU 矩阵运算。原生目标继续使用 D3D9／DirectSound／GDI；原生还原的未完成项继续保留。
+- Windows x86 的 SDL 目标已接通窗口、计时、键盘／手柄、OpenGL 3.3、SDL 音频和 FreeType 字形。相机和动画使用可移植数值库。原生目标使用 D3D9、D3DX、DirectSound 和 GDI。
 - DAT 与外部文件的读写已使用 C 文件流及 64 位寻址；递归文件锁保留，解密／压缩与文件格式沿用原实现。已用实际设置菜单写入音量并重启读回、进入一面加载资源。
 
 [项目规则](../AGENTS.md)继续适用。用户已授权按“开发、自己测试、修复、下一项”推进；测试优先走源码和命令行接口，需要人工操作时交给用户，非必要不使用 computer use。
@@ -35,7 +35,18 @@ SDL 与原生目标均已构建。SDL 虚拟手柄已走通标题、选人、进
 
 `platform/gfx_types.h` 定义本作实际使用的矩阵、视口和绘制状态；共用图形头文件已不包含 Windows／DirectX 头文件，原生后端负责类型转换。`gfx_common.cpp` 保留原相机、Fog／ZWRITE 缓存及初始化顺序；`gfx_sdl.cpp` 实现实际 OpenGL 纹理、固定功能着色器、混合、深度、场景复制和读回。ANM、背景、文字及菜单通过同一组图形函数提交。暂停复制按 D3DX 点取样的整数位置选像素，Boss 场景采样则在 GPU 上等尺寸复制。OpenGL 已实际进入一面并显示卡牌详情，固定输入的 5000 帧原版对照通过当前启用的状态字段，范围止于一面残机耗尽；同输入画面仍有像素差异，外部图片缩小的精确舍入、深度和雾的像素语义继续核对，不能视为完整画面验收。
 
-独立数值库已覆盖现有 FSINCOS、乘法、乘加及 ANM 124／125 的原 CRT 三角函数，保留原控制字和写回边界。`numeric/crt_trig.cpp` 保留 binary64 相位表及运算顺序，大角度走独立 FSIN／FCOS 与 FPREM1，归约常量为原版的 2π×2^61。该实现需保留严格浮点编译选项，普通 libm 的大角度结果不同。软件扩展精度实现及 CRT 实现已由数值工作树构建为 Wasm 库；整款游戏尚未编译为 Wasm。
+独立数值库已覆盖 FSINCOS、乘法、乘加及 ANM 124／125 的原 CRT 三角函数，保留原控制字和写回边界。`numeric/crt_trig.cpp` 保留 binary64 相位表及运算顺序，大角度走独立 FSIN／FCOS 与 FPREM1，归约常量为原版的 2π×2^61。数值目标须启用严格浮点选项。
+
+`numeric/d3dx_matrix.cpp` 和 `d3dx_camera.cpp` 负责矩阵乘法、三轴旋转、左手透视、相机朝向、向量归一化和两种屏幕投影。x86 使用本机 SSE 倒数和倒平方根近似指令，Wasm 复现本机 Intel 原 DLL 的近似初值。单点投影先做透视除法再映射视口，数组投影先把视口乘入矩阵。原 DLL 在超过 10 个点时按 4 个点一组改变加法顺序，一面背景的 16 点裁剪会走到这条路径。原生后端的 `platform/d3dx_native.cpp` 继续直接调用系统 DLL。
+
+数值库可独立编译。在已激活 Emscripten 的终端，从工作树根目录执行以下命令。线程选项使 x87 控制字按线程保存。
+
+```sh
+emcmake cmake -S ports/th18/src/numeric -B ports/th18/build/wasm-numeric -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-pthread
+cmake --build ports/th18/build/wasm-numeric --target th18_x87
+```
+
+ANM、背景和共用相机已与该库做过 wasm32 可重定位链接。完整浏览器可执行文件仍需接入图形和宿主。
 
 `AppWorker` 与 ANM 递归锁已使用标准线程设施，加载线程入口保留原 CRT 控制字 `0x027f`；标题、关卡、结尾和帮助页仍按原时点交给主线程上传纹理。SDL 用户录像枚举保留原文件名匹配和 50 个用户槽，原始 `ReimuN.rpy` 已经由实际菜单载入播放。存档目录使用可移植目录创建，Windows 原版存档导入仍仅在 Windows 上执行。
 

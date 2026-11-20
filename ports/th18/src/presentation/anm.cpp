@@ -1,4 +1,3 @@
-#include <windows.h> // D3DX CPU functions; moved separately from rendering types.
 #include <mutex>
 #include <chrono>
 #include "anm.h"
@@ -10,13 +9,17 @@
 #include <algorithm>
 #include <vector>
 #include <list>
+#ifdef _WIN32
 #include <intrin.h>
+#endif
 
 #include "dev/compare.h"
 #include "../platform/gfx.h"
 #include "../core/rng.h"
 #include "../core/x87.h"
 #include "numeric/crt_trig.h"
+#include "numeric/d3dx_camera.h"
+#include "numeric/d3dx_matrix.h"
 #include "../core/app.h"
 #include "../core/thread.h"
 #include "../projectiles/laser.h"
@@ -204,7 +207,9 @@ ThreadStatus draw_managed(void* context)
 // ANM 的随机变量使用 DAT_004cf280，和游戏弹幕的 DAT_004cf288 分开。
 uint32_t anm_random_u32()
 {
+#ifdef _WIN32
     compare_visual_rng(1, uint32_t(uintptr_t(_ReturnAddress())), 32);
+#endif
     Rng& random = card_rng();
     const uint32_t a = ((random.state ^ 0x9630u) + 0x9aadu) & 0xffffu;
     const uint32_t b = ((((a >> 14) + a * 4) ^ 0x9630u) + 0x9aadu) & 0xffffu;
@@ -215,7 +220,9 @@ uint32_t anm_random_u32()
 
 float anm_random01()
 {
+#ifdef _WIN32
     compare_visual_rng_float(uint32_t(uintptr_t(_ReturnAddress())));
+#endif
     // 4027d0/402810 execute WAIT/FNINIT before floating RNG reads.
     // Integer random expressions keep the inherited x87 environment.
     x87_reset();
@@ -818,24 +825,17 @@ void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
     vm->matrix_world[0]*=vm->scale_extra_x*vm->scale_x;
     vm->matrix_world[5]*=vm->scale_extra_y*vm->scale_y;
     vm->flags2&=~8u;
-    using MatrixRotation=GfxMatrix*(WINAPI*)(GfxMatrix*,float);
-    using MatrixMultiply=GfxMatrix*(WINAPI*)(GfxMatrix*,const GfxMatrix*,const GfxMatrix*);
-    static const HMODULE d3dx=GetModuleHandleW(L"d3dx9_43.dll");
-    static const MatrixRotation rotations[]={
-        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationX")),
-        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationY")),
-        reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationZ"))
-    };
-    static const auto multiply=reinterpret_cast<MatrixMultiply>(GetProcAddress(d3dx,"D3DXMatrixMultiply"));
-    auto* matrix=reinterpret_cast<GfxMatrix*>(vm->matrix_world);
+    GfxMatrix world;
+    std::memcpy(&world,vm->matrix_world,sizeof(world));
     // 480be3..c63 reads local angles in XYZ order, without root inheritance.
     const float angles[]={vm->rot_a,vm->rot_b,vm->rot_z};
     for(int axis=0;axis<3;++axis)if(angles[axis]!=0) {
-        GfxMatrix rotation;rotations[axis](&rotation,angles[axis]);
-        multiply(matrix,matrix,&rotation);
+        GfxMatrix rotation;
+        th18math::matrix_rotation(rotation,axis,angles[axis]);
+        th18math::matrix_multiply(world,world,rotation);
     }
     vm->flags2&=~4u;
-    GfxMatrix world;std::memcpy(&world,vm->matrix_world,sizeof(world));
+    std::memcpy(vm->matrix_world,&world,sizeof(world));
     const auto* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
     world._41=vm->extra_x+vm->pos_x+offset[0];
     if((vm->flags3&0x300000u) && !vm->parent)world._41+=float(int(640*gfx_render_scale())/2);
@@ -1110,17 +1110,13 @@ bool billboard_sprite(AnmVm* vm,const GfxAnmCamera& camera) {
     world._41=vm->extra_x+vm->pos_x+offset[0];
     world._42=vm->extra_y+vm->pos_y+offset[1];
     world._43=vm->extra_z+vm->pos_z+offset[2];
-    using Project=float*(WINAPI*)(float*,const float*,const GfxViewport*,
-        const GfxMatrix*,const GfxMatrix*,const GfxMatrix*);
-    static const auto project=reinterpret_cast<Project>(
-        GetProcAddress(GetModuleHandleW(L"d3dx9_43.dll"),"D3DXVec3Project"));
     const float origin[3]={};
     float projected[3],reference[3];
-    project(projected,origin,&camera.viewport,&camera.projection,&camera.view,&world);
+    th18math::vec3_project(projected,origin,camera.viewport,camera.projection,camera.view,world);
     if(!(projected[2]>=0 && projected[2]<=1))return false;
     // 47f1d5/47f220 share the same world matrix. Pre-adding position to the
     // reference changes D3DX's matrix multiplication and float rounding order.
-    project(reference,camera.reference,&camera.viewport,&camera.projection,&camera.view,&world);
+    th18math::vec3_project(reference,camera.reference,camera.viewport,camera.projection,camera.view,world);
     const float dx=reference[0]-projected[0],dy=reference[1]-projected[1],dz=reference[2]-projected[2];
     const float distance=static_cast<float>(std::sqrt(static_cast<double>(dx*dx+dy*dy+dz*dz)))*0.5f;
     const float width=vm->rot_x*distance*vm->scale_x*vm->scale_extra_x;
@@ -1193,27 +1189,20 @@ void world_sprite_matrix(AnmVm* vm,GfxMatrix& world) {
             vm->matrix_world[0]*=scale;
             vm->matrix_world[5]*=scale;
         }
-        using MatrixRotation=GfxMatrix*(WINAPI*)(GfxMatrix*,float);
-        using MatrixMultiply=GfxMatrix*(WINAPI*)(GfxMatrix*,const GfxMatrix*,const GfxMatrix*);
-        static const HMODULE d3dx=GetModuleHandleW(L"d3dx9_43.dll");
-        static const MatrixRotation rotations[]={
-            reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationX")),
-            reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationY")),
-            reinterpret_cast<MatrixRotation>(GetProcAddress(d3dx,"D3DXMatrixRotationZ"))
-        };
-        static const auto multiply=reinterpret_cast<MatrixMultiply>(GetProcAddress(d3dx,"D3DXMatrixMultiply"));
         static constexpr int orders[6][3]={{0,1,2},{0,2,1},{1,0,2},{1,2,0},{2,0,1},{2,1,0}};
         const unsigned order=(vm->flags3>>4)&7;
         const float* angles=total_rotation(vm);
-        auto* matrix=reinterpret_cast<GfxMatrix*>(vm->matrix_world);
+        std::memcpy(&world,vm->matrix_world,sizeof(world));
         if(order<6)for(int axis:orders[order])if(angles[axis]!=0) {
             GfxMatrix rotation;
-            rotations[axis](&rotation,angles[axis]);
-            multiply(matrix,matrix,&rotation);
+            th18math::matrix_rotation(rotation,axis,angles[axis]);
+            th18math::matrix_multiply(world,world,rotation);
         }
+        std::memcpy(vm->matrix_world,&world,sizeof(world));
         vm->flags2&=~4u;
+    } else {
+        std::memcpy(&world,vm->matrix_world,sizeof(world));
     }
-    std::memcpy(&world,vm->matrix_world,sizeof(world));
 }
 
 void draw_screen_sprite(AnmVm* vm,uint32_t type) {
