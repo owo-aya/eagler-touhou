@@ -1735,6 +1735,9 @@ void anm_draw_vm(AnmVm* vm)
 {
     // 481233: callbacks run before the flags gate; their return is ignored.
     switch(vm->callback_index) {
+    case kLoadingTransitionCallback:
+        if ((vm->flags3 & 0x180u) == 0) app_draw_loading_transition(vm); // 4882e5
+        break;
     case 8: msg_position_word(vm);break;
     case 3: extra_lightning_draw(vm);break;
     case 7: extra_maple_draw(vm);break;
@@ -2263,6 +2266,7 @@ void anm_process_copy_requests() {
 
 static void set_vm_label(AnmVm* vm, int label)
 {
+    if (vm->callback_index == kLoadingTransitionCallback) app_label_loading_transition(vm, label);
     if(vm->callback_index==2)extra_charge_label(vm,label);
     vm->label = label;
 }
@@ -3920,6 +3924,8 @@ bool anm_vm_update(AnmVm* vm)
 
 static bool update_vm_scaled(AnmVm* vm)
 {
+    if (vm->callback_index == kLoadingTransitionCallback && app_update_loading_transition(vm))
+        return true;
     if(vm->callback_index==3 && extra_lightning_update(vm)) {
         return true;
     }

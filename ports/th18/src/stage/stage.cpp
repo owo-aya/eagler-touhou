@@ -1066,11 +1066,12 @@ void stage_session_start(StageSession* s) {
     spell_manager()->render->flags |= 2;
     stage::hud_start_cards(); // 443e60/4443c0: player -> replay -> main -> HUD (407f10).
     s->event_timer=0;*reinterpret_cast<float*>(s->pad014)=0;
-    text_loading_stop();app_finish_stage_loading();
     if(g_status.spell_id<0 && !app_context()->demo_playback) {
         if(music_transition)bgm_stop(); // 4445b9, unlike the first-entry 444398 path.
         bgm_play_registered(0);
     }
+    text_loading_stop();
+    if (!music_transition) app_finish_stage_loading(); // 4443ae; 4443c0 only closes ascii17.
 }
 
 // 0x004432c0 的端口子集：停会话任务、销毁对象管理器/敌机管理器/关卡对象与会话对象。

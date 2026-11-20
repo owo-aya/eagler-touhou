@@ -14,6 +14,7 @@
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "replay/replay.h"
+#include "stage/ecl_vm.h"
 
 enum class ReplayPage { Enter, Slots, Stages, Name, Starting, Leaving };
 
@@ -277,7 +278,11 @@ ReplayMenuResult replay_menu_update(ReplayMenu* menu) {
             update_name(menu, input);
         break;
     case ReplayPage::Starting:
-        if (menu->timer == 2) text_loading_start(480.0f, 392.0f);
+        if (!stage::effect_manager_ready()) return result; // 467ef2: hold the selection timer.
+        if (menu->timer == 2) {
+            app_begin_loading_transition(); // 467f2a: publish the transition before ascii17.
+            text_loading_start(480.0f, 392.0f);
+        }
         if (menu->timer > 31) {
             g_return_slot = menu->selected_slot;
             replay_select(*slot_entry(menu,menu->selected_slot),menu->selected_stage+1);

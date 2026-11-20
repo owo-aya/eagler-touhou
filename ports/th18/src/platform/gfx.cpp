@@ -59,10 +59,10 @@ static void create_scene_surface() {
     g_render_scale = platform_display_scale();
     const UINT width = UINT(640 * g_render_scale), height = UINT(480 * g_render_scale);
     g_dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &g_backbuffer);
-    g_dev->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+    g_dev->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, kGfxSceneColorFormat,
                         D3DPOOL_DEFAULT, &g_scene_texture, nullptr);
     g_scene_texture->GetSurfaceLevel(0, &g_scene_surface);
-    g_dev->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
+    g_dev->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,kGfxSceneColorFormat,
                         D3DPOOL_DEFAULT,&g_scene_sample_texture,nullptr);
     g_scene_sample_texture->GetSurfaceLevel(0,&g_scene_sample_surface);
     for(int i=0;i<4;++i)update_anm_camera(i);

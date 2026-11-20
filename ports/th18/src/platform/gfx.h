@@ -17,6 +17,7 @@ bool gfx_raster_wait();
 bool gfx_present_interval_one();
 void gfx_wait_vblank();
 IDirect3DDevice9* gfx_device();
+inline constexpr D3DFORMAT kGfxSceneColorFormat = D3DFMT_A8R8G8B8;
 // App +b28/+b2c: compare software fields, submit, then write field and device.
 void gfx_set_fog(bool enabled);
 void gfx_set_depth_write(bool enabled);
