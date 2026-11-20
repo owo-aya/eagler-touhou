@@ -7,15 +7,22 @@ endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(TH18_PLATFORM "win32" CACHE STRING "Window and input implementation: win32 or sdl")
+set(TH18_PLATFORM "win32" CACHE STRING "Platform implementation: win32, sdl, or web")
 
-# 原版为 32 位 PE32，重建目标同为 Win32/x86。
+# 原版对象布局保存 32 位指针，桌面使用 x86，浏览器使用 wasm32。
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
-    message(FATAL_ERROR "需要 32 位工具链：使用 vcvarsall.bat x86 + Ninja")
+    message(FATAL_ERROR "需要 x86 或 wasm32 工具链")
+endif()
+
+if(TH18_PLATFORM STREQUAL "web")
+    add_compile_options(-pthread)
+    enable_language(C)
+    set(SDL3_SOURCE_DIR "" CACHE PATH "SDL3 source used by the Web target")
+    set(SDL_PTHREADS ON)
+    add_subdirectory("${SDL3_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sdl" EXCLUDE_FROM_ALL)
 endif()
 
 set(TH18_SOURCES
-    src/dev/compare.cpp
     src/core/app.cpp
     src/core/frame.cpp
     src/core/input.cpp
@@ -62,11 +69,19 @@ set(TH18_SOURCES
     src/stage/background.cpp
 )
 
-if(TH18_PLATFORM STREQUAL "sdl")
-    find_package(SDL3 CONFIG REQUIRED)
-    enable_language(C)
-    set(CMAKE_C_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
-    set(CMAKE_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
+if(TH18_PLATFORM STREQUAL "web")
+    list(APPEND TH18_SOURCES src/dev/compare_web.cpp src/platform/web_state.cpp)
+else()
+    list(APPEND TH18_SOURCES src/dev/compare.cpp)
+endif()
+
+if(TH18_PLATFORM STREQUAL "sdl" OR TH18_PLATFORM STREQUAL "web")
+    if(TH18_PLATFORM STREQUAL "sdl")
+        find_package(SDL3 CONFIG REQUIRED)
+        enable_language(C)
+        set(CMAKE_C_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
+        set(CMAKE_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
+    endif()
     set(FREETYPE_SOURCE_DIR "" CACHE PATH "FreeType source used by the SDL text renderer")
     set(FT_DISABLE_ZLIB ON)
     set(FT_DISABLE_BZIP2 ON)
@@ -87,11 +102,34 @@ add_executable(th18 WIN32 ${TH18_SOURCES})
 add_subdirectory(src/numeric)
 target_link_libraries(th18 PRIVATE th18_x87)
 target_include_directories(th18 PRIVATE src)
-target_compile_definitions(th18 PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_compile_options(th18 PRIVATE /utf-8)
-target_link_libraries(th18 PRIVATE winmm user32 shell32)
+if(WIN32)
+    target_compile_definitions(th18 PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(th18 PRIVATE /utf-8)
+    target_link_libraries(th18 PRIVATE winmm user32 shell32)
+endif()
 
-if(TH18_PLATFORM STREQUAL "sdl")
+if(TH18_PLATFORM STREQUAL "web")
+    set_target_properties(th18 PROPERTIES SUFFIX ".mjs")
+    target_compile_definitions(th18 PRIVATE TH18_SDL)
+    target_link_libraries(th18 PRIVATE SDL3::SDL3 freetype)
+    target_link_options(th18 PRIVATE
+        -pthread
+        -sPTHREAD_POOL_SIZE=6
+        -sINITIAL_MEMORY=268435456
+        -sMAXIMUM_MEMORY=2147483648
+        -sALLOW_MEMORY_GROWTH=1
+        # DAT compression keeps its 104 KiB LZSS dictionary on the stack.
+        -sSTACK_SIZE=1048576
+        -sMIN_WEBGL_VERSION=2
+        -sMAX_WEBGL_VERSION=2
+        -sMODULARIZE=1
+        -sEXPORT_ES6=1
+        -sEXPORT_NAME=createTH18
+        -sINVOKE_RUN=0
+        -sFORCE_FILESYSTEM=1
+        -sEXPORTED_RUNTIME_METHODS=FS,callMain,UTF8ToString
+        -sENVIRONMENT=web,worker)
+elseif(TH18_PLATFORM STREQUAL "sdl")
     target_compile_definitions(th18 PRIVATE TH18_SDL)
     target_link_libraries(th18 PRIVATE SDL3::SDL3 opengl32 freetype)
     add_custom_command(TARGET th18 POST_BUILD

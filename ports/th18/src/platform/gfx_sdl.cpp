@@ -9,8 +9,12 @@
 #include "core/app.h"
 #include "core/x87.h"
 #include <SDL3/SDL.h>
+#if defined(__EMSCRIPTEN__)
+#include <GLES3/gl3.h>
+#else
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_opengl_glext.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -43,7 +47,11 @@ namespace {
  X(PFNGLBINDRENDERBUFFERPROC,BindRenderbuffer) X(PFNGLRENDERBUFFERSTORAGEPROC,RenderbufferStorage) \
  X(PFNGLFRAMEBUFFERRENDERBUFFERPROC,FramebufferRenderbuffer) \
  X(PFNGLBLENDFUNCSEPARATEPROC,BlendFuncSeparate) X(PFNGLBLENDEQUATIONSEPARATEPROC,BlendEquationSeparate)
+#if defined(__EMSCRIPTEN__)
+#define DECLARE_GL(type,name) constexpr auto p##name = gl##name;
+#else
 #define DECLARE_GL(type,name) type p##name;
+#endif
 GL_FUNCTIONS(DECLARE_GL)
 #undef DECLARE_GL
 
@@ -73,7 +81,12 @@ enum Uniform {
 };
 GLint uniforms[UniformCount];
 
-constexpr const char* vertex_source=R"GLSL(#version 330 core
+#ifdef __EMSCRIPTEN__
+constexpr const char* shader_header="#version 300 es\nprecision highp float;\nprecision highp int;\n";
+#else
+constexpr const char* shader_header="#version 330 core\n";
+#endif
+constexpr const char* vertex_source=R"GLSL(
 layout(location=0) in vec4 position;
 layout(location=1) in vec4 color;
 layout(location=2) in vec2 texcoord;
@@ -100,7 +113,7 @@ void main() {
     float distance=fogRange?length(eye.xyz):abs(eye.z);
     vertexFog=fogEnabled&&!transformed?clamp((fogEnd-distance)/(fogEnd-fogStart),0.0,1.0):1.0;
 })GLSL";
-constexpr const char* fragment_source=R"GLSL(#version 330 core
+constexpr const char* fragment_source=R"GLSL(
 in vec4 vertexColor;
 in vec2 textureUV;
 in float vertexFog;
@@ -126,11 +139,53 @@ void main() {
 
 GLuint compile_shader(GLenum kind,const char* source) {
     GLuint shader=pCreateShader(kind);
-    pShaderSource(shader,1,&source,nullptr);pCompileShader(shader);
+    const char* parts[]={shader_header,source};
+    pShaderSource(shader,2,parts,nullptr);pCompileShader(shader);
     char message[2048];GLsizei length;
     pGetShaderInfoLog(shader,sizeof(message),&length,message);
     if(length)storage_log("OpenGL shader: %s",message);
     return shader;
+}
+
+#ifdef __EMSCRIPTEN__
+uint32_t swap_red_blue(uint32_t argb) {
+    return (argb&0xff00ff00u)|((argb&0xffu)<<16)|((argb>>16)&0xffu);
+}
+#endif
+
+// Game pixels are little-endian ARGB. WebGL2 accepts RGBA or the native
+// packed texel type for these sized formats; it has no desktop BGRA upload.
+void write_pixels(GfxPixelFormat format,int x,int y,int width,int height,const uint32_t* pixels) {
+#ifdef __EMSCRIPTEN__
+    const size_t count=size_t(width)*height;
+    if(format==GfxRgb565 || format==GfxArgb4444) {
+        std::vector<uint16_t> packed(count);
+        for(size_t i=0;i<count;++i) {
+            const uint32_t color=pixels[i];
+            if(format==GfxRgb565)
+                packed[i]=uint16_t(((color>>8)&0xf800)|((color>>5)&0x7e0)|((color>>3)&0x1f));
+            else
+                packed[i]=uint16_t(((color>>8)&0xf000)|((color>>4)&0xf00)|(color&0xf0)|(color>>28));
+        }
+        glTexSubImage2D(GL_TEXTURE_2D,0,x,y,width,height,format==GfxRgb565?GL_RGB:GL_RGBA,
+            format==GfxRgb565?GL_UNSIGNED_SHORT_5_6_5:GL_UNSIGNED_SHORT_4_4_4_4,packed.data());
+    } else {
+        std::vector<uint32_t> rgba(count);
+        std::transform(pixels,pixels+count,rgba.begin(),swap_red_blue);
+        glTexSubImage2D(GL_TEXTURE_2D,0,x,y,width,height,GL_RGBA,GL_UNSIGNED_BYTE,rgba.data());
+    }
+#else
+    glTexSubImage2D(GL_TEXTURE_2D,0,x,y,width,height,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
+#endif
+}
+
+void read_pixels(int x,int y,int width,int height,uint32_t* pixels) {
+#ifdef __EMSCRIPTEN__
+    glReadPixels(x,y,width,height,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    std::transform(pixels,pixels+size_t(width)*height,pixels,swap_red_blue);
+#else
+    glReadPixels(x,y,width,height,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
+#endif
 }
 
 Texture* create_texture(int width,int height,GfxPixelFormat format,const uint32_t* pixels=nullptr) {
@@ -142,7 +197,12 @@ Texture* create_texture(int width,int height,GfxPixelFormat format,const uint32_
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
     const GLint internal_format=format==GfxArgb4444?GL_RGBA4:
         format==GfxRgb565?GL_RGB565:GL_RGBA8;
+#ifdef __EMSCRIPTEN__
+    glTexStorage2D(GL_TEXTURE_2D,1,internal_format,width,height);
+    if(pixels)write_pixels(format,0,0,width,height,pixels);
+#else
     glTexImage2D(GL_TEXTURE_2D,0,internal_format,width,height,0,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
+#endif
     return texture;
 }
 
@@ -218,9 +278,11 @@ bool gfx_init(void* hwnd) {
     window_handle=hwnd;
     context=SDL_GL_CreateContext(platform_sdl_window());
     if(!context){storage_log("OpenGL context: %s",SDL_GetError());return false;}
+#ifndef __EMSCRIPTEN__
 #define LOAD_GL(type,name) p##name=reinterpret_cast<type>(SDL_GL_GetProcAddress("gl" #name));
     GL_FUNCTIONS(LOAD_GL)
 #undef LOAD_GL
+#endif
     storage_log("OpenGL: %s / %s",glGetString(GL_VERSION),glGetString(GL_RENDERER));
     program=pCreateProgram();
     GLuint vertex=compile_shader(GL_VERTEX_SHADER,vertex_source),fragment=compile_shader(GL_FRAGMENT_SHADER,fragment_source);
@@ -240,9 +302,14 @@ bool gfx_init(void* hwnd) {
 }
 
 void gfx_set_display_mode(bool,int,int) {
+#ifdef __EMSCRIPTEN__
+    // requestAnimationFrame presents the canvas. Logic has its own 60 Hz clock.
+    interval_one=false;
+#else
     const auto* desktop=SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(platform_sdl_window()));
     interval_one=!compare_enabled()&&storage_config().data[0x4d]!=3&&desktop->refresh_rate==60.0f;
     SDL_GL_SetSwapInterval(interval_one?1:0);
+#endif
     reset_pending=true;
 }
 bool gfx_ready() {
@@ -336,14 +403,23 @@ void gfx_clear_surface(uint32_t flags,uint32_t color,float depth) {
         area.right=std::min(area.right,scissor.right);area.bottom=std::min(area.bottom,scissor.bottom);
     }
     glScissor(area.left,area.top,area.right-area.left,area.bottom-area.top);
-    glDepthMask(GL_TRUE);glClearDepth(depth);
+    glDepthMask(GL_TRUE);
+#ifdef __EMSCRIPTEN__
+    glClearDepthf(depth);
+#else
+    glClearDepth(depth);
+#endif
     glClearColor(float(color>>16&255)/255,float(color>>8&255)/255,float(color&255)/255,float(color>>24)/255);
     glClear((flags&GfxClearColor?GL_COLOR_BUFFER_BIT:0)|(flags&GfxClearDepth?GL_DEPTH_BUFFER_BIT:0));
 }
 
 void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_t stride) {
     bind_scene();glViewport(viewport.X,viewport.Y,viewport.Width,viewport.Height);
+#ifdef __EMSCRIPTEN__
+    glDepthRangef(viewport.MinZ,viewport.MaxZ);
+#else
     glDepthRange(viewport.MinZ,viewport.MaxZ);
+#endif
     enable(GL_SCISSOR_TEST,render_state[GfxScissor]!=0);
     glScissor(scissor.left,scissor.top,scissor.right-scissor.left,scissor.bottom-scissor.top);
     enable(GL_DEPTH_TEST,render_state[GfxDepthTest]!=0);
@@ -405,7 +481,7 @@ void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_
 int32_t gfx_read_scene(uint32_t* pixels,uint32_t& width,uint32_t& height) {
     width=scene->width;height=scene->height;
     pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(scene));
-    glReadPixels(0,0,width,height,GL_BGRA,GL_UNSIGNED_BYTE,pixels);
+    read_pixels(0,0,width,height,pixels);
     return 0;
 }
 
@@ -415,7 +491,7 @@ void gfx_copy_scene_texture(void* handle,const GfxRect& destination,const GfxRec
     const int width=destination.right-destination.left,height=destination.bottom-destination.top;
     std::vector<uint32_t> input(size_t(source_width)*source_height),output(size_t(width)*height);
     pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(scene));
-    glReadPixels(source.left,source.top,source_width,source_height,GL_BGRA,GL_UNSIGNED_BYTE,input.data());
+    read_pixels(source.left,source.top,source_width,source_height,input.data());
     for(int y=0;y<height;++y)for(int x=0;x<width;++x) {
         // D3DX_FILTER_POINT maps the destination's integer coordinate; GL's
         // blit uses pixel centres and selects different texels when scaling.
@@ -425,7 +501,7 @@ void gfx_copy_scene_texture(void* handle,const GfxRect& destination,const GfxRec
         output[size_t(y)*width+x]=pixel;
     }
     glBindTexture(GL_TEXTURE_2D,texture->id);
-    glTexSubImage2D(GL_TEXTURE_2D,0,destination.left,destination.top,width,height,GL_BGRA,GL_UNSIGNED_BYTE,output.data());
+    write_pixels(texture->format,destination.left,destination.top,width,height,output.data());
     bind_scene();
 }
 const void* gfx_sample_scene() {
@@ -599,7 +675,7 @@ void gfx_load_texture_image(void* handle,const void* data,size_t size) {
     gfx_fill_transparent_rgb(pixels.data(),texture->width,texture->height,texture->width*layout.bytes,layout.format);
     auto expanded=expand_pixels(pixels.data(),texture->width,texture->height,layout);
     glBindTexture(GL_TEXTURE_2D,texture->id);
-    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,texture->width,texture->height,GL_BGRA,GL_UNSIGNED_BYTE,expanded.data());
+    write_pixels(texture->format,0,0,texture->width,texture->height,expanded.data());
 }
 void gfx_texture_size(const void* handle,uint32_t& width,uint32_t& height) {
     const auto* texture=static_cast<const Texture*>(handle);width=texture->width;height=texture->height;
@@ -613,5 +689,5 @@ void gfx_write_text_texture(const void* handle,const float* uv,const uint16_t* p
     for(int row=0;row<height;++row)for(int column=0;column<width;++column)
         expanded[size_t(row)*width+column]=unpack_pixel(reinterpret_cast<const uint8_t*>(pixels+row*stride+column),GfxArgb4444);
     glBindTexture(GL_TEXTURE_2D,texture->id);
-    glTexSubImage2D(GL_TEXTURE_2D,0,x,y,width,height,GL_BGRA,GL_UNSIGNED_BYTE,expanded.data());
+    write_pixels(texture->format,x,y,width,height,expanded.data());
 }

@@ -1,8 +1,8 @@
 #include "presentation/achievement_menu.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <windows.h>
 
 #include "core/app.h"
 #include "core/game_session.h"

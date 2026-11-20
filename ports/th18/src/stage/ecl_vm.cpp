@@ -2,7 +2,9 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#ifdef _WIN32
 #include <intrin.h>
+#endif
 #include "dev/compare.h"
 #include <algorithm>
 #include "stage/ecl_vm.h"
@@ -1194,7 +1196,9 @@ void clear_all_enemy_bullets() {
     }
 }
 void cancel_bullet_point(float x,float y,float z,int kind) {
+#ifdef _WIN32
     compare_cancel_point(reinterpret_cast<uint32_t>(_ReturnAddress()),x,y,kind);
+#endif
     if(kind!=0 && x+32>-192 && x-32<192 && y+32>0 && y-32<448) {
         const int n=++g_cancel_count;
         if(kind==1)pickup_create(x,y,z,9);

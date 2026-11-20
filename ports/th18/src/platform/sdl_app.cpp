@@ -48,7 +48,9 @@ static int g_display_mode=3;
 static int g_desktop_width,g_desktop_height;
 static int g_backbuffer_height;
 static float g_display_scale=1.0f;
+#ifndef __EMSCRIPTEN__
 static GfxRect g_window_rect;
+#endif
 static int g_requested_display_mode=-1; // 456ec8: request for the outer loop.
 
 int platform_display_mode() {return g_requested_display_mode>=0?g_requested_display_mode:g_display_mode;}
@@ -87,6 +89,11 @@ static void apply_display_mode(int mode) {
         }
     }
 
+#ifdef __EMSCRIPTEN__
+    // The page owns the displayed size. Use TH18's selected internal
+    // resolution as the canvas backing size, including for borderless modes.
+    SDL_SetWindowSize(g_sdl_window,backbuffer_width,backbuffer_height);
+#else
     if(g_display_mode>=3 && g_display_mode<=7) {
         int x,y;SDL_GetWindowPosition(g_sdl_window,&x,&y);
         g_window_rect.left=x;g_window_rect.top=y;
@@ -107,12 +114,15 @@ static void apply_display_mode(int mode) {
     }
     SDL_ShowWindow(g_sdl_window);
     SDL_SyncWindow(g_sdl_window);
+#endif
     // SDL owns fullscreen and the OpenGL drawable's size.
     gfx_set_display_mode(false,backbuffer_width,backbuffer_height);
     g_backbuffer_height=backbuffer_height;
     g_display_mode=mode;
     storage_config().data[0x47]=static_cast<uint8_t>(mode);
+#ifndef __EMSCRIPTEN__
     SDL_GetWindowPosition(g_sdl_window,&g_window_rect.left,&g_window_rect.top);
+#endif
 }
 void platform_set_display_mode(int mode) {
     // 456ec8 writes the platform request, not an in-A-queue device reset.
@@ -135,6 +145,7 @@ ThreadStatus draw_fps(void*) {
     return THREAD_CONTINUE;
 }
 
+#ifndef __EMSCRIPTEN__
 void save_window_position() {
     if(g_display_mode>=3 && g_display_mode<=7 && !(SDL_GetWindowFlags(g_sdl_window)&SDL_WINDOW_MINIMIZED)) {
         int x,y;SDL_GetWindowPosition(g_sdl_window,&x,&y);
@@ -142,6 +153,7 @@ void save_window_position() {
         *reinterpret_cast<int32_t*>(storage_config().data+0x58)=y;
     }
 }
+#endif
 
 void resolve_dirs(int argc,char** argv) {
     std::string game_dir=SDL_GetBasePath(),user_dir=game_dir;
@@ -196,6 +208,10 @@ double seconds() {
 extern "C" SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
     *state=nullptr;
     compare_parse_command_line();
+#ifdef __EMSCRIPTEN__
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_CANVAS_SELECTOR,"#canvas");
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT,"#canvas");
+#endif
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
     if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))return SDL_APP_FAILURE;
     // 4726ef/4726ff: establish the clock before window/resource initialization.
@@ -212,8 +228,12 @@ extern "C" SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
         return SDL_APP_FAILURE;
     }
 
+#ifdef __EMSCRIPTEN__
+    g_desktop_width=640;g_desktop_height=480;
+#else
     const SDL_DisplayMode* desktop=SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
     g_desktop_width=desktop->w;g_desktop_height=desktop->h;
+#endif
     const int display_mode=storage_config().data[0x47];
     if(display_mode>=8) {
         auto& scale=storage_config().data[0x4e];
@@ -224,21 +244,35 @@ extern "C" SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
         else scale=0;
         g_display_scale=scale==0?1.0f:scale==1?1.5f:2.0f;
     }
-    const int window_x=*reinterpret_cast<const int32_t*>(storage_config().data+0x54);
-    const int window_y=*reinterpret_cast<const int32_t*>(storage_config().data+0x58);
+#ifdef __EMSCRIPTEN__
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,0);
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE,0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS,0);
+#else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,3);
+#endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,0);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE,0);
+#ifdef __EMSCRIPTEN__
+    g_sdl_window=SDL_CreateWindow("东方虹龙洞",640,480,SDL_WINDOW_OPENGL);
+#else
     g_sdl_window=SDL_CreateWindow("TH18 - SDL OpenGL",640,480,SDL_WINDOW_HIDDEN|SDL_WINDOW_OPENGL);
+#endif
     if(!g_sdl_window){storage_log("SDL window: %s",SDL_GetError());return SDL_APP_FAILURE;}
+#ifndef __EMSCRIPTEN__
+    const int window_x=*reinterpret_cast<const int32_t*>(storage_config().data+0x54);
+    const int window_y=*reinterpret_cast<const int32_t*>(storage_config().data+0x58);
     SDL_SetWindowPosition(g_sdl_window,
         window_x==INT32_MIN?SDL_WINDOWPOS_CENTERED:window_x,
         window_y==INT32_MIN?SDL_WINDOWPOS_CENTERED:window_y);
     SDL_GetWindowPosition(g_sdl_window,&g_window_rect.left,&g_window_rect.top);
-    gfx_init(nullptr);
+#endif
+    if (!gfx_init(nullptr)) return SDL_APP_FAILURE;
     apply_display_mode(display_mode);
     gfx_ready(); // Startup preparation precedes App initialization; no Pause.
     storage_log("init: gfx ok");
@@ -288,7 +322,9 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
     // 471a82..471d72: recover/request before either frame scheduler.
     if (app_context()->next_state != 3 && !gfx_ready()) {
         deadline=last_clock=last_present=seconds();
+#ifndef __EMSCRIPTEN__
         wait_ms(10);
+#endif
         return SDL_APP_CONTINUE;
     }
     const bool controlled=compare_enabled();
@@ -300,8 +336,15 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
         // 472dd0: move the deadline past now, execute one logic step.
         if(now<last_clock)deadline=now;
         last_clock=now;
+#ifdef __EMSCRIPTEN__
+        // RAF timestamps can be slightly early. Keep the absolute deadline so
+        // 120/144 Hz displays still advance the 60 Hz game at its proper pace.
+        const double due=now+0.001;
+#else
         if((deadline-now)*1000.0>=1.5)wait_ms(1);
-        if(!(deadline<now)) {
+        const double due=now;
+#endif
+        if(!(deadline<due)) {
             // 472dd0 may return without running A; 471c6f still clears.
             app_context()->runtime_flags&=~0x10u;
             return SDL_APP_CONTINUE;
@@ -357,7 +400,10 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
 extern "C" void SDL_AppQuit(void*,SDL_AppResult) {
     if(initialized) {
         app_context_shutdown();compare_shutdown();stage_dispatchers_shutdown();
-        save_window_position();storage_config_save();sound_shutdown();thread_remove(fps_task);
+#ifndef __EMSCRIPTEN__
+        save_window_position();
+#endif
+        storage_config_save();sound_shutdown();thread_remove(fps_task);
         text_destroy(text_manager());game_data_shutdown();anm_shutdown();thread_manager_shutdown();
         input_devices_shutdown();gfx_shutdown();
     }
