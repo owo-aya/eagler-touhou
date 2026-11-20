@@ -1053,10 +1053,20 @@ static int32_t enemy_update(Enemy& e) {
 // 00424fe0: fan/ring order and speed layers are read directly from the ECL firing slot.
 static void bullet_fire(Enemy& e,int index) {
     const bool fixed=e.fire_target[index][2]>0.9f;
+    auto& slot=e.bullets[index];
+    // 433f5b / 433f9e: the coordinates remain in the slot after firing.
+    if(fixed) {
+        slot.x=e.fire_offset[index][0]+e.fire_target[index][0];
+        slot.y=e.fire_target[index][1]+e.fire_offset[index][1];
+        slot.z=0;
+    } else {
+        slot.x=e.x+e.fire_offset[index][0];
+        slot.y=e.y+e.fire_offset[index][1];
+        slot.z=e.z+e.fire_offset[index][2];
+    }
     // 434008 / 434028: only ECL601 brackets a batch with Enemy+6370.
     g_bullet_spawn_clearance_squared=*reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(&e)+0x6370);
-    fire_enemy_bullet_slot(e.bullets[index],(fixed?e.fire_target[index][0]:e.x)+e.fire_offset[index][0],
-                          (fixed?e.fire_target[index][1]:e.y)+e.fire_offset[index][1]);
+    fire_enemy_bullet_slot(slot);
     g_bullet_spawn_clearance_squared=0;
 }
 static int bullet_cancel_script(int type,int color) {
@@ -1067,10 +1077,10 @@ static int bullet_cancel_script(int type,int color) {
     static constexpr int scripts[]={260,263,266,275};
     return scripts[mode-7];
 }
-void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin_y) {
+void fire_enemy_bullet_slot(const bullet::Slot& slot) {
     const auto* raw=reinterpret_cast<const uint8_t*>(&slot);
     int count=*reinterpret_cast<const int16_t*>(raw+0x46c),layers=*reinterpret_cast<const int16_t*>(raw+0x46e),mode=*reinterpret_cast<const int16_t*>(raw+0x470);
-    const float dx=g_player->x-origin_x,dy=g_player->y-origin_y;
+    const float dx=g_player->x-slot.x,dy=g_player->y-slot.y;
     const float aim=dx==0 && dy==0?1.57079637f:std::atan2(dy,dx);
     const int type=int(slot.f000),color=int(slot.f004);const BulletType& def=kBulletTypes[type];
     // 424fe0 consumes one of the 2000 native slots before evaluating any RNG.
@@ -1117,8 +1127,8 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         }
         const float velocity_angle=angle;
         angle=bullet_turn_angle(bullet_turn_angle(angle));
+        float position[2]={slot.x,slot.y};
         const float radius=*reinterpret_cast<const float*>(raw+0x24);
-        float position[2]={origin_x,origin_y};
         if(radius!=0) {
             float offset[2];bullet_polar(angle,radius,offset);
             position[0]+=offset[0];position[1]+=offset[1];
@@ -1167,7 +1177,7 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         bullet_extra_start(b);anm_vm_update_self(vm);
     }
 finished:
-    if(slot.const474&0x20)sound_play_se_at(int(slot.const478),origin_x);
+    if(slot.const474&0x20)sound_play_se_at(int(slot.const478),slot.x);
 }
 int bullet_sprite_for_vm(const AnmVm* vm,int logical) {
     const auto* b=static_cast<const EnemyBullet*>(vm->callback_object);
@@ -1583,6 +1593,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             // 425c60: ET spawns at the bullet, carrying the four integer and
             // four float parameters as the new enemy's ECL variables.
             SpawnArgs args{};args.x=b.x;args.y=b.y;args.health=10000;
+            std::memcpy(&args.arg2,&b.z,sizeof(args.arg2)); // 426f65 keeps the bullet's Z bits.
             std::memcpy(args.vars,x.i,sizeof(x.i));
             std::memcpy(args.vars+4,x.f,sizeof(x.f));
             create_enemy(reinterpret_cast<const char*>(x.sub),args);
@@ -1626,6 +1637,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             // 425c60 consumes the following ET4000 as shot type/color data.
             const BulletExtra next=b.extras[b.cursor];
             bullet::Slot slot{};slot.f000=next.i[0];slot.f004=next.i[1];slot.type=-1;
+            slot.x=b.x;slot.y=b.y;slot.z=b.z; // 426700..426737
             const float dx=g_player->x-b.x,dy=g_player->y-b.y;
             slot.f014=x.f[0]<=-999990?b.angle:
                 x.f[0]>=999990 && x.f[0]<1999990?(dx==0 && dy==0?1.57079637f:std::atan2(dy,dx)):bullet_turn_angle(x.f[0]);
@@ -1636,7 +1648,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             *reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(x.i[3]);
             *reinterpret_cast<int16_t*>(raw+0x470)=int16_t(x.i[0]);
             *reinterpret_cast<int32_t*>(raw+0x480)=x.i[1];
-            fire_enemy_bullet_slot(slot,b.x,b.y);
+            fire_enemy_bullet_slot(slot);
             ++b.cursor;
             if(next.i[2]!=0)bullet_cancel(b,0);
             break;

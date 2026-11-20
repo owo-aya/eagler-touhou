@@ -496,7 +496,10 @@ void fire_extra(Laser& l,const Extra& x) {
     auto* raw=reinterpret_cast<uint8_t*>(&slot);*reinterpret_cast<int16_t*>(raw+0x46c)=int16_t(x.i[2]);*reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(x.i[3]);
     *reinterpret_cast<int16_t*>(raw+0x470)=int16_t(x.i[0]);*reinterpret_cast<int32_t*>(raw+0x480)=x.i[1];slot.type=-1;
     float offset[2];polar(l.angle,l.length,offset);
-    stage::fire_enemy_bullet_slot(slot,l.x+offset[0],l.y+offset[1]);
+    slot.x=l.kind==Type::Line?offset[0]+l.x:l.x+offset[0];
+    slot.y=l.kind==Type::Line?offset[1]+l.y:l.y+offset[1];
+    slot.z=0; // 449aa1 / 451001 explicitly replace the endpoint Z.
+    stage::fire_enemy_bullet_slot(slot);
     ++l.cursor;
     if(next.i[2]!=0)clear_one(l,0);
 }

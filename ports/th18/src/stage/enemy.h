@@ -29,7 +29,7 @@ struct EclThread;
 // ECL 创建敌机时传入的参数块（0x004369e0 在栈上填，0x0042d7d0 消费）。
 // 偏移已验证：
 //   0x00 float x, 0x04 float y          → enemy+0x12b4/+0x12b8
-//   0x08 int32                          → enemy+0x12bc
+//   0x08 Z 的原始 float 位             → enemy+0x12bc
 //   0x0c int32                          → enemy+0x621c
 //   0x10 int32                          → enemy+0x623c（0x0042d110 初始化的子对象）
 //   0x14 int32    >999 时 enemy 获得 0x40000000 标志（Boss/大敌机）
@@ -41,7 +41,7 @@ struct EclThread;
 struct SpawnArgs {
     float x;
     float y;
-    int32_t arg2;
+    int32_t arg2; // Raw Z bits; 42d7d0 copies them without numeric conversion.
     int32_t score;
     int32_t drop_kind;
     int32_t health;  // >999 → 大敌机生命标志
