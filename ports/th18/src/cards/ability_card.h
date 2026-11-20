@@ -20,15 +20,24 @@
 //   19 卸载/结束（基类空操作；Extend 0x409b70 置 +0x50 bit1）
 //   20 析构
 //
-// 该结构保存原版对象头（0x54 字节，带扩展数据的卡为 0x58/0x5c）。
+struct AbilityCard;
+struct CardManager;
+struct CardNode {
+    union {
+        AbilityCard* card;
+        CardManager* manager; // The list sentinel points back to its manager.
+    };
+    CardNode* next;
+    CardNode* previous;
+    CardNode* tail;
+};
+
+// 该结构保存原版 0x54 字节的公共对象头。派生卡按构造分支追加字段。
 struct AbilityCard {
     void* vtable;            // +0x00 AbilityCardInf::vftable 或派生类虚表
     int32_t id;              // +0x04 卡 id（CardId）
     int32_t slot_index;      // +0x08 加入序号 = manager.count + 1
-    AbilityCard* node_self;  // +0x0c 链表节点自指（原版 *(+0xc) = this）
-    AbilityCard* node_prev;  // +0x10
-    AbilityCard* node_next;  // +0x14
-    int32_t unk_18;          // +0x18 工厂清零
+    CardNode node;           // +0x0c 相邻链接指向嵌入节点，首节点的 previous 指向管理器表头
     int32_t unk_1c;          // +0x1c 工厂清零
     int32_t unk_20;          // +0x20
     int32_t unk_24;          // +0x24
