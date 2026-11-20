@@ -838,11 +838,12 @@ static bool segment_intersection(float ax,float ay,float bx,float by,
         if(bx<ax){left=bx;bottom=by;right=ax;top=ay;}
         float edge_left=cx,edge_bottom=cy,edge_right=dx,edge_top=dy;
         if(dx<cx){edge_left=dx;edge_bottom=dy;edge_right=cx;edge_top=cy;}
-        if(edge_right<left || edge_top<bottom || right<edge_left || top<edge_bottom)return false;
+        // 4039cd..4039f7: each JB also rejects an unordered bound comparison.
+        if(!(edge_right>=left && edge_top>=bottom && right>=edge_left && top>=edge_bottom))return false;
     } else if(((ay-cy)*(cx-dx)+(cx-ax)*(cy-dy))*
               ((by-cy)*(cx-dx)+(cx-bx)*(cy-dy))>0)return false;
-    const bool axis_sloped=std::fabs(bx-ax)>=0.01f;
-    const bool edge_sloped=std::fabs(dx-cx)>=0.01f;
+    const bool axis_sloped=!(std::fabs(bx-ax)<0.01f);
+    const bool edge_sloped=!(std::fabs(dx-cx)<0.01f);
     const float axis_slope=axis_sloped?(by-ay)/(bx-ax):0;
     const float axis_intercept=axis_sloped?ay-((by-ay)*ax)/(bx-ax):ax;
     const float edge_slope=edge_sloped?(dy-cy)/(dx-cx):0;
@@ -859,30 +860,46 @@ static bool segment_intersection(float ax,float ay,float bx,float by,
     return false;
 }
 
-// 439020 / 4391a0 (ECL637): Extra spell 6 emits its two enemy scripts at
-// the laser-axis boundary intersections. The native list includes every type.
-void spawn_extra_border_enemies(int effect) {
+// 404080 as called by both border emitters. Only XY is written, including
+// the one-crossing case; no output is touched when the finite axis misses.
+static bool border_intersections(const Object& object,float* near_point,float* far_point) {
     constexpr float corners[4][2]={{-192,0},{-192,448},{192,448},{192,0}};
+    const float angle=object.angle;
+    const float sn=float(std::sin(double(angle))),cs=float(std::cos(double(angle)));
+    const float dx=cs*1000.0f-sn*0.0f,dy=cs*0.0f+sn*1000.0f;
+    const float ax=object.x-dx,ay=object.y-dy,bx=object.x+dx,by=object.y+dy;
+    float points[2][2];int count=0;
+    for(int edge=0;edge<4 && count<2;++edge) {
+        const auto& from=corners[edge];const auto& to=corners[(edge+1)%4];
+        if(segment_intersection(ax,ay,bx,by,from[0],from[1],to[0],to[1],
+                                points[count][0],points[count][1]))++count;
+    }
+    if(count==0)return false;
+    int near_index=0,far_index=count-1;
+    if(count==2) {
+        const float first=(ax-points[0][0])*(ax-points[0][0])+(ay-points[0][1])*(ay-points[0][1]);
+        const float second=(ax-points[1][0])*(ax-points[1][0])+(ay-points[1][1])*(ay-points[1][1]);
+        // 4043d3 JBE selects the second point for ties and unordered distances.
+        if(!(second>first)){near_index=1;far_index=0;}
+    }
+    near_point[0]=points[near_index][0];near_point[1]=points[near_index][1];
+    far_point[0]=points[far_index][0];far_point[1]=points[far_index][1];
+    return true;
+}
+
+// 439020 / 4391a0 (ECL637): the native list includes every laser type.
+void spawn_extra_border_enemies(int effect) {
     for(Object* object=manager->head;object;object=object->next) {
-        const float vx=std::cos(object->angle),vy=std::sin(object->angle);
-        const float ax=object->x-vx*1000,ay=object->y-vy*1000;
-        const float bx=object->x+vx*1000,by=object->y+vy*1000;
-        float points[2][2];int count=0;
-        for(int edge=0;edge<4 && count<2;++edge) {
-            const auto& from=corners[edge];const auto& to=corners[(edge+1)%4];
-            if(segment_intersection(ax,ay,bx,by,from[0],from[1],to[0],to[1],
-                                         points[count][0],points[count][1]))++count;
-        }
-        if(count==0)continue;
-        int near_index=0,far_index=count-1;
-        if(count==2 &&
-           (ax-points[1][0])*(ax-points[1][0])+(ay-points[1][1])*(ay-points[1][1])<=
-           (ax-points[0][0])*(ax-points[0][0])+(ay-points[0][1])*(ay-points[0][1])) {
-            near_index=1;far_index=0;
-        }
-        const int selected=(points[far_index][1]-object->y)*vy+(points[far_index][0]-object->x)*vx>=1.0f?far_index:near_index;
+        float near_point[2],far_point[2],direction[2];
+        if(!border_intersections(*object,near_point,far_point))continue;
+        // 43a2b0 uses x87 FSINCOS here, separately from 404080's double trig.
+        polar(object->angle,1.0f,direction);
+        // G38 remains incomplete: the native dot and SpawnArgs also consume
+        // unwritten near/far/direction Z words from the original call stack.
+        const float* selected=(far_point[1]-object->y)*direction[1]+
+                              (far_point[0]-object->x)*direction[0]>=1.0f?far_point:near_point;
         stage::SpawnArgs args{};
-        args.x=points[selected][0];args.y=points[selected][1];args.health=10000;
+        args.x=selected[0];args.y=selected[1];args.health=10000;
         stage::create_enemy(effect==2?"BossCard6_et":"BossCard6_et2",args);
     }
 }
