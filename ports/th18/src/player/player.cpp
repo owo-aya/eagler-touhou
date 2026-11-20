@@ -312,9 +312,23 @@ bool status_add_power(GameStatusBlock* s, int32_t value) {
 void player_refresh_power_options() {
     player_options_rebuild(g_player);
 }
+namespace {
+void set_warp_state(Player* player, int side) {
+    // 409a60 is called for entry from either edge and with 0 on exit.
+    if ((player->script_clock_flags & 1u) == 0) {
+        player->script_clock_domain = 0;
+        player->script_clock_flags |= 1u;
+    }
+    player->script_offset = -1;
+    player->script_timer = 0;
+    player->script_value = 0.0f;
+    player->flags_4779c = (player->flags_4779c & ~0x180u) |
+                          ((static_cast<uint32_t>(side) << 7) & 0x180u);
+}
+}
+
 void player_start_warp(int side) {
-    g_player->flags_4779c=(g_player->flags_4779c&~0x180u)|(side==1?0x80u:0x100u);
-    g_player->script_offset=-1;g_player->script_timer=0;g_player->script_value=0;
+    set_warp_state(g_player, side);
 }
 void player_set_shop_active(bool active) {
     if(active)g_player->flags_4779c|=2u;else g_player->flags_4779c&=~2u;
@@ -658,7 +672,7 @@ void player_shot_update(Player* p) {
         // 45b170: border warp advances its timer before the 1/8/16 events.
         const bool left = (p->flags_4779c & kFlagScriptX) == 0x80;
         if(p->script_timer==0)player_set_shop_active(true);
-        put_i32(p,0x477ac,0);
+        p->script_clock_domain = 0;
         p->script_offset=p->script_timer;
         const float speed=stage::g_speed_scale;
         const bool unit=speed>0.99f && speed<1.01f;
@@ -668,12 +682,13 @@ void player_shot_update(Player* p) {
         int32_t vx = left ? -0x100 : 0x100;
         if (p->script_timer == 8) {
             vx = left ? 0xc000 : -0xc000;
+            // 45a600/45a660 reset the options' follow flags. The movement
+            // history advances once below, including the teleport frame.
             player_reset(p);
-            for(auto& point:p->trail){point[0]=p->x_sub;point[1]=p->y_sub;}
         }
         if (p->script_timer > 0xf) {
-            player_set_shop_active(false);p->flags_4779c&=~0x180u;
-            p->script_offset=-1;p->script_timer=0;p->script_value=0;
+            player_set_shop_active(false);
+            set_warp_state(p, 0);
             normal_move_velocity(p, dx, dy);
         } else {
             dx = vx;

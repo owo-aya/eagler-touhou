@@ -144,8 +144,8 @@ struct Player {
     int32_t script_offset;       // +0x477a0 上一帧脚本计时
     int32_t script_timer;        // +0x477a4 脚本移动计时
     float script_value;          // +0x477a8 脚本移动浮点计时
-    int32_t unk_477ac;           // +0x477ac
-    int32_t unk_477b0;           // +0x477b0
+    uint32_t script_clock_domain; // +0x477ac
+    uint32_t script_clock_flags;  // +0x477b0 bit0 = 脚本移动计时已初始化
     int32_t speed_normal;        // +0x477b4 通常移动速度（像素×128，SHT[0x10]）
     int32_t speed_focus;         // +0x477b8 聚焦移动速度（SHT[0x14]）
     int32_t speed_diag;          // +0x477bc 斜向移动速度（SHT[0x18]）

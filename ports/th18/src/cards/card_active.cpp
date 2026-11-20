@@ -243,7 +243,9 @@ void card_active_activate(AbilityCard* card) {
 void card_active_update(AbilityCard* card) {
     switch (card_id(card)) {
     case Warp:
-        card->flags_50 = (card->flags_50 & ~0x20u) | ((g_player->flags_4779c & 0x180) != 0 ? 0x20u : 0u);
+        // 40a180 retains the last visible state while the Player is absent.
+        if (g_player)
+            card->flags_50 = (card->flags_50 & ~0x20u) | ((g_player->flags_4779c & 0x180) != 0 ? 0x20u : 0u);
         break;
     case Kozuchi: {
         AnmVm* vm = visual_for(card);
