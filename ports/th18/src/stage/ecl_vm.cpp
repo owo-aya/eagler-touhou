@@ -276,14 +276,36 @@ static void motion_position(Enemy& e,int offset,const Motion& motion,float x,flo
 }
 static void position_evaluate(uint8_t* raw,float out[3]) {
     auto* q=reinterpret_cast<float*>(raw);auto* i=reinterpret_cast<int32_t*>(raw);
-    const int duration=i[20];i[15]=i[16];i[18]=0;
-    q[17]+=g_speed_scale>0.99f && g_speed_scale<1.01f?1.0f:g_speed_scale;i[16]=int32_t(q[17]);
-    const bool done=i[16]>=duration;
-    if(done){i[16]=duration;i[15]=duration-1;q[17]=float(duration);i[20]=0;i[19]|=1;}
+    if(i[20]>0) {
+        const int duration=i[20];
+        i[18]=0;
+        i[15]=i[16];
+        const float speed=g_speed_scale;
+        if(speed>0.99f && speed<1.01f) {
+            ++i[16];
+            q[17]+=1.0f;
+        } else {
+            q[17]+=speed;
+            i[16]=int32_t(q[17]);
+        }
+        if(i[16]>=duration) {
+            i[16]=duration;
+            i[15]=duration-1;
+            q[17]=float(duration);
+            i[20]=0;
+            i[19]|=1;
+        }
+    }
+    const int duration=i[20];
+    if(duration==0) {
+        // 439acb uses the global mode and leaves the cached position intact.
+        const int mode=i[24];
+        std::memcpy(out,q+(mode==7 || mode==17?3:6),3*sizeof(float));
+        return;
+    }
     for(int axis=0;axis<3;++axis) {
         const int mode=(i[25]&1)?i[21+axis]:i[24];
-        if(done)q[axis]=mode==7 || mode==17?q[3+axis]:q[6+axis];
-        else if(mode==7){q[3+axis]+=q[6+axis];q[axis]=q[3+axis];}
+        if(mode==7){q[3+axis]+=q[6+axis];q[axis]=q[3+axis];}
         else if(mode==17){q[3+axis]+=q[12+axis];q[12+axis]+=q[6+axis];q[axis]=q[3+axis];}
         else if(mode==8) {
             // 439c03 and 439dbc round the Hermite weights before multiplying the endpoints and tangents.
