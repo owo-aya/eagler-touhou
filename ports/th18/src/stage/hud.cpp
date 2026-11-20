@@ -406,7 +406,7 @@ void hud_create(int difficulty, int player) {
         anm_manage_vm(g_boss_marker,&g_boss_marker);
     }
     // 43aeeb..43b090: the first live stage or ItemLine's pending hint.
-    if ((g_status.current_stage == 1 && app_context()->stage_param == 0 &&
+    if ((g_status.current_stage == 1 && stage_session_parameter() == 0 &&
          g_status.continues == 0) || (g_stage->flags & 0x2000u) != 0) {
         AnmVm* hint = create(front, 0x39, false);
         const float line_y = *reinterpret_cast<const float*>(

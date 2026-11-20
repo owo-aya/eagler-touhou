@@ -38,4 +38,5 @@ StageSession* stage_session();
 bool stage_session_logic_enabled();
 uint32_t stage_load_flags(); // DAT_004cccc8, used by retained-resource destructors.
 uint32_t stage_session_flags();
+uint32_t stage_session_parameter();
 void stage_session_fps_window_end(); // 472970 clears session +b0 bit80 after sampling.

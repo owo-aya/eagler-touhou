@@ -14,6 +14,7 @@
 #include "core/thread.h"
 #include "presentation/anm.h"
 #include "platform/gfx.h"
+#include "platform/win32_app.h"
 #include "resources/anm_file.h"
 #include "resources/dat.h"
 #include "storage/storage.h"
@@ -3130,12 +3131,9 @@ static void open_menu(IngameMenuReason reason) {
     g_menu_reason=reason;
     g_pause_speed=stage::g_speed_scale;stage::g_speed_scale=1;
     stage_session_set_paused(true);g_pause_started=std::chrono::steady_clock::now();
-    sound_pause_se();if(g_status.spell_id<0) {
-        bgm_pause();
-        if(reason==IngameMenuReason::GameOver){g_game_over_track=bgm_current_track();g_game_over_position=bgm_position();bgm_play(17);}
-    }
+    sound_pause_se();if(g_status.spell_id<0) bgm_pause();
     if(msg_active())msg_set_paused(true);
-    if(reason!=IngameMenuReason::GameOver)stage::stage_set_pause_vm_visible(false);
+    stage::stage_set_pause_vm_visible(false);
     const int credits=g_continue_credits; // 4cccd0, initialized by 4428d9 and consumed at 45a38a.
     ingame_menu_open(g_ingame_menu,reason,credits,-1);
     if(reason==IngameMenuReason::PracticeClear) {
@@ -3145,7 +3143,28 @@ static void open_menu(IngameMenuReason reason) {
     } else anm_copy_game_region(ingame_menu_background(g_ingame_menu));
     if(reason==IngameMenuReason::Pause)stage_session_pause_shop();
 }
-void open_game_over() {open_menu(IngameMenuReason::GameOver);}
+void open_game_over() {
+    if(stage_session_parameter()==1) { // 458a45: the replay session returns directly.
+        app_context()->next_state=(app_context()->runtime_flags&0x800u)?2:4;
+        return;
+    }
+    g_menu_reason=IngameMenuReason::GameOver;
+    stage_session_set_paused(true);g_pause_started=std::chrono::steady_clock::now();
+    sound_pause_se();
+    sound_play_se(14);
+    const bool spell_practice=session().mode==GameMode::SpellPractice;
+    if(spell_practice)bgm_flush();else bgm_pause();
+    ingame_menu_open(g_ingame_menu,g_menu_reason,g_continue_credits,-1);
+    anm_copy_game_region(ingame_menu_background(g_ingame_menu));
+    if(!spell_practice) {
+        g_game_over_track=bgm_current_track();
+        g_game_over_position=bgm_position();
+        bgm_play(17);
+    }
+    g_pause_speed=stage::g_speed_scale;
+    stage::g_speed_scale=1;
+    platform_set_frame_wait_slot(1);
+}
 void open_replay_end() {
     if(replay_end_menu_opened())return; // 458900: an already-ended replay cannot reopen it.
     open_menu(IngameMenuReason::ReplayEnd);

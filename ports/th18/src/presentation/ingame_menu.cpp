@@ -351,8 +351,9 @@ void ingame_menu_open(IngameMenu* menu, IngameMenuReason reason,
        (replay_mode()==ReplayMode::Playback && (replay_info().mode_flags&3)==0))
         menu->background = create_vm(menu->text, 0x3b, &menu->background);
     menu->saved_frame_wait_slot=platform_frame_wait_slot();
-    platform_set_frame_wait_slot(reason==IngameMenuReason::Pause ||
-        reason==IngameMenuReason::ReplayEnd ? 0:1); // 4586d7/4588d1/458b9f/458de5
+    if(reason!=IngameMenuReason::GameOver)
+        platform_set_frame_wait_slot(reason==IngameMenuReason::Pause ||
+            reason==IngameMenuReason::ReplayEnd ? 0:1);
     menu->reason = reason;
     menu->credits = credits;
     menu->ranking_index = ranking_index;
@@ -383,7 +384,7 @@ void ingame_menu_open(IngameMenu* menu, IngameMenuReason reason,
     // tail that frame. GameOver opens later from Player A0x17 instead.
     if (reason == IngameMenuReason::Pause)
         menu->timer = 1;
-    if (reason == IngameMenuReason::Pause || reason == IngameMenuReason::GameOver)
+    if (reason == IngameMenuReason::Pause)
         sound_play_se(14);
 }
 

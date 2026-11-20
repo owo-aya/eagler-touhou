@@ -789,6 +789,8 @@ void sound_update() {
 void sound_pause_se() {
     g_se_request_count = 0;
     for (SePlayer& se : g_se) {
+        se.resume = false;
+        if (!se.buffer) continue;
         DWORD status;
         se.buffer->GetStatus(&status);
         se.resume = (status & DSBSTATUS_PLAYING) != 0;
@@ -798,7 +800,7 @@ void sound_pause_se() {
 
 void sound_resume_se() {
     for (int id = 0; id < 84; ++id)
-        if (g_se[id].resume)
+        if (g_se[id].buffer && g_se[id].resume)
             g_se[id].buffer->Play(0, 0, kSeDefinitions[id].play_flags);
 }
 

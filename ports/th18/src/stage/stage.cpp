@@ -511,6 +511,7 @@ bool stage_session_logic_enabled() {
 }
 uint32_t stage_load_flags(){return g_stage_load_flags;}
 uint32_t stage_session_flags(){return g_stage_session->flags;}
+uint32_t stage_session_parameter(){return g_stage_session->param;}
 void stage_session_fps_window_end() {
     if(g_stage_session!=nullptr)g_stage_session->flags&=~0x80u;
 }
