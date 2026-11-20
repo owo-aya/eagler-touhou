@@ -168,7 +168,7 @@ from threp import THReplay
 |---|---|---|
 | VS 2022 Build Tools | MSVC 14.44，x64 + **x86** cl 都有 | 阶段①本机源码构建（Win32/x86 目标） |
 | Windows SDK | 10.0.26100.0 | |
-| Emscripten SDK | 7.0.0，主项目 `toolchains/emsdk/` | 已编译 wasm32 数值库和移植模块。命令见 [移植开发](porting.md)。本机 LLVM 工具带 Low 标签，数值构建目录及其 `temp/` 已单独设为编译器可写。 |
+| Emscripten SDK | 7.0.0，主项目 `toolchains/emsdk/` | Web 构建使用 `toolchains/sdl/SDL3-3.4.2-src/` 中的官方 SDL 源码。本机 LLVM 工具带 Low 标签，Wasm 构建目录及其 `temp/` 已单独设为编译器可写。见 [浏览器版构建与运行](porting.md#浏览器版)。 |
 | CMake + Ninja | 4.4.1 / 1.13.2（WinLibs 版） | |
 | MinGW-w64 GCC | 16.1 UCRT | 编 thtk 用的就是它；`libgomp-1.dll` 等运行库在其 bin 目录（已在系统 PATH） |
 | Node.js / npm | 24.18.1 / 11.16 | 上游 Launcher 构建要求 ≥22.18 |

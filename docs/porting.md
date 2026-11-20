@@ -10,6 +10,23 @@
 
 [项目规则](../AGENTS.md)继续适用。用户已授权按“开发、自己测试、修复、下一项”推进；测试优先走源码和命令行接口，需要人工操作时交给用户，非必要不使用 computer use。
 
+## 浏览器版
+
+从本工作树根目录运行这两条命令。已有构建时，只需第二条。
+
+```bat
+ports\th18\portable\build-web.cmd
+ports\th18\portable\serve-web.cmd
+```
+
+服务只监听本机。打开 [东方虹龙洞](http://127.0.0.1:8180/)，点击“开始游戏”后才读取素材、绘制游戏和启用游戏音频。标题、难度和选人用方向键选择、Z 确认。一面用方向键移动，Z 射击，Shift 低速，X 符卡，Esc 暂停或继续。
+
+`build-web.cmd` 使用主项目 `toolchains/` 下的 Emscripten 7.0.0、`sdl/SDL3-3.4.2-src/` 和 `freetype/freetype-2.15.0/`，将整作链接为 `ports/th18/build/web/th18.mjs` 和 `th18.wasm`。SDL 在浏览器动画帧回调中驱动游戏，键盘事件由画布进入 SDL 和原按键映射。WebGL 2 使用 GLES 3 着色器，上传时把原版像素转换为对应的 RGBA8、RGBA4 或 RGB565。
+
+`portable/web/serve.py` 为 Wasm 线程设置跨源隔离响应头，并从主项目 `toolchains/game18/` 提供本机的 `th18.dat`、`thbgm.dat` 和字体。页面将这些资源挂入内存目录 `/game`，本次页面中的设置、存档和录像写入 `/user`，刷新页面即清空。
+
+已在静音的无窗口 Chromium 用页面键盘从标题进入一面，核对了移动、射击、低速、符卡、暂停和同局恢复。`game.mjs` 的 `gameState()` 可读取菜单、自机、关卡帧和混音状态。
+
 ## SDL 构建与开发操作
 
 官方 SDL3 3.4.2 VC 开发包放在主项目 `toolchains/sdl/SDL3-3.4.2/`，FreeType 2.15.0 源码放在 `toolchains/freetype/freetype-2.15.0/`。`ports/th18/portable/build-sdl.cmd` 从 Git common-dir 定位依赖，构建到本工作树 `ports/th18/build/sdl/`；`run-sdl.cmd` 使用主项目的原版素材和本工作树独立用户目录，并通过 `prepare-fonts.ps1` 导入本机字体及字体平滑设置。使用控制器直接启动前也执行一次此脚本。字体放在忽略的 `toolchains/game18/fonts/`，不随源码分发。原生入口继续使用 `build.cmd`／`run.cmd`。
@@ -45,8 +62,6 @@ SDL 与原生目标均已构建。SDL 虚拟手柄已走通标题、选人、进
 emcmake cmake -S ports/th18/src/numeric -B ports/th18/build/wasm-numeric -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-pthread
 cmake --build ports/th18/build/wasm-numeric --target th18_x87
 ```
-
-SDL 应用入口、输入、标题、核心任务、文件读写、ANM、背景和共用相机均已编译为 wasm32 对象，并与数值库完成可重定位链接。完整浏览器版的链接与运行仍待完成。
 
 `AppWorker` 与 ANM 递归锁已使用标准线程设施，加载线程入口保留原 CRT 控制字 `0x027f`；标题、关卡、结尾和帮助页仍按原时点交给主线程上传纹理。SDL 用户录像枚举保留原文件名匹配和 50 个用户槽，原始 `ReimuN.rpy` 已经由实际菜单载入播放。存档目录使用可移植目录创建，Windows 原版存档导入仍仅在 Windows 上执行。
 
