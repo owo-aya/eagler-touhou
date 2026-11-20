@@ -67,7 +67,7 @@ float wrap(float a) {
 float aim(float x,float y){const float dx=g_player->x-x,dy=g_player->y-y;return dx==0 && dy==0?pi*0.5f:std::atan2(dy,dx);}
 void position_vm(AnmVm* vm,float x,float y,float z=0){vm->pos_x=x;vm->pos_y=y;vm->pos_z=z;}
 AnmVm* new_vm(Laser* l,int callback) {
-    auto* vm=anm_vm_alloc(static_cast<AnmResource*>(manager->bullet_anm));
+    auto* vm=anm_vm_alloc_raw(static_cast<AnmResource*>(manager->bullet_anm));
     vm->sprite_callback=callback;
     if(callback!=0)vm->callback_object=l;
     return vm;

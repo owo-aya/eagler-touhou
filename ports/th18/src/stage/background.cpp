@@ -206,7 +206,7 @@ void run_script(Background& bg) {
             BackgroundOverlay& overlay = bg.overlays[i[0]];
             if (i[1] >= 0) {
                 if (overlay.vm != nullptr) anm_vm_free(overlay.vm);
-                overlay.vm = anm_vm_alloc(bg.anm);
+                overlay.vm = anm_vm_alloc_raw(bg.anm);
                 anm_vm_bind_script(overlay.vm, bg.anm, i[1]);
                 overlay.vm->parent = nullptr;
                 overlay.vm->root = nullptr;

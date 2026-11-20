@@ -1128,7 +1128,7 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         if(g_bullet_spawn_clearance_squared>0 && px*px+py*py<g_bullet_spawn_clearance_squared) {
             recycle_enemy_bullet(g_enemy_bullets.begin());continue;
         }
-        AnmVm* vm=anm_vm_alloc(g_bullet_anm);b.vm=vm;
+        AnmVm* vm=anm_vm_alloc_raw(g_bullet_anm);b.vm=vm;
         b.radius=def.radius;b.type=type;b.color=color;
         b.collision_height=def.radius;
         b.collision_flags=(b.collision_flags&0xfffffff3u)|2u;

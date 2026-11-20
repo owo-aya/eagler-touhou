@@ -147,14 +147,14 @@ void app_begin_stage_loading() {
     auto* transition = new LoadingTransition{};
     AnmResource* resource = anm_get(8, "effect.anm");
     for (int i = 0; i < 4; ++i) {
-        transition->panels[i] = anm_vm_alloc(resource);
+        transition->panels[i] = anm_vm_alloc_raw(resource);
         // 406ad0 copies the already advanced -1-frame template before ticking.
         anm_vm_bind_script(transition->panels[i], resource, 3 + i);
         anm_vm_update(transition->panels[i]);
         transition->panels[i]->extra_x = 320.0f;
         transition->panels[i]->extra_y = 240.0f;
     }
-    transition->pattern = anm_vm_alloc(resource);
+    transition->pattern = anm_vm_alloc_raw(resource);
     anm_vm_bind_script(transition->pattern, resource, 194);
     anm_vm_update(transition->pattern);
     transition->logic = thread_create(update_transition);
