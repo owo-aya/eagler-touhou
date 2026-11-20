@@ -1090,7 +1090,13 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
             if(mode==4||mode==5)ring+=3.14159265f/float(count);
             angle=(ring+float(n)*6.28318531f/float(count))+(slot.f018*layer+slot.f014);break;
         }
-        case 6:case 8:angle+=rng_float_pm1()*slot.f018;if(mode==8)speed=slot.f01c+rng_float01()*(*reinterpret_cast<const float*>(&slot.i020));break;
+        case 6:case 8: {
+            // 4253f8 / 4254a5 round the product before ADDSS adds the base angle.
+            const volatile float offset=rng_float_pm1()*slot.f018;
+            angle+=offset;
+            if(mode==8)speed=slot.f01c+rng_float01()*(*reinterpret_cast<const float*>(&slot.i020));
+            break;
+        }
         case 7:angle=float(n)*6.28318531f/float(count)+slot.f018*layer+slot.f014;speed=slot.f01c+rng_float01()*(*reinterpret_cast<const float*>(&slot.i020));break;
         case 9:case 10: {
             float ring=float(n)*6.28318531f/float(count);
