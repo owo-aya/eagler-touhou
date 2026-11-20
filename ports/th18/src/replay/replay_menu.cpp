@@ -2,7 +2,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <ctime>
 #include <vector>
 
 #include "core/input.h"
@@ -11,6 +10,7 @@
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "replay/replay.h"
+#include "replay/replay_date.h"
 
 enum class ReplayPage { Enter, Slots, Stages, Name, Starting, Leaving };
 
@@ -138,9 +138,8 @@ void draw_row(const ReplayMenu* menu, int slot, const ReplayInfo* info,
                          "User  -------- --/--/-- --:-- ------  ------- --- ---%%"), slot + 1);
         return;
     }
-    const __time32_t date = static_cast<__time32_t>(info->date);
-    tm time;
-    _gmtime32_s(&time, &date);
+    // 457d8c / 4681cf / 46ac8e use the full replay timestamp with _localtime64.
+    const std::tm time = replay_local_time(info->date);
     const char* name = menu->page == ReplayPage::Name ? "        " : info->name;
     const bool spell = (info->mode_flags & 2) != 0;
     if (in_game) {

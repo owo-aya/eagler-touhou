@@ -1,4 +1,5 @@
 #include "replay/replay.h"
+#include "replay/replay_date.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -670,8 +671,7 @@ bool replay_save(int32_t slot, const char* name) {
 
     const char* players[] = {"Reimu ", "Marisa", "Sakuya", "Sanae "};
     const char* difficulties[] = {"Easy   ", "Normal ", "Hard   ", "Lunatic", "Extra  "};
-    const std::time_t date = static_cast<std::time_t>(g_info.date);
-    const std::tm* utc = std::gmtime(&date);
+    const std::tm local = replay_local_time(g_info.date); // 4623e7
     char stage_text[64];
     if (g_info.last_stage >= 8)
         std::snprintf(stage_text, sizeof(stage_text), "%s", first_stage == 7 ? "Extra Stage Clear" : "Stage All Clear");
@@ -687,7 +687,7 @@ bool replay_save(int32_t slot, const char* name) {
         "\x83\x8a\x83\x76\x83\x8c\x83\x43\x83\x74\x83\x40\x83\x43\x83\x8b\x8f\xee\x95\xf1\r\n"
         "Version 1.00a\r\nName %s\r\nDate %02d/%02d/%02d %02d:%02d\r\n"
         "Chara %s\r\nRank %s\r\n%s\r\nScore %u\r\nSlow Rate %2.2f\r\n",
-        g_info.name, utc->tm_year % 100, utc->tm_mon + 1, utc->tm_mday, utc->tm_hour, utc->tm_min,
+        g_info.name, local.tm_year % 100, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min,
         players[g_info.player + g_info.shot], difficulties[g_info.difficulty], stage_text,
         g_info.score, g_info.slow_rate);
     append_user(file, 0, text);
