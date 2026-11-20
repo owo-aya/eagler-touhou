@@ -225,21 +225,8 @@ void card_manager_handle_input() {
     if (g_cards.special && combat && (input.pressed & ACTION_CARD)) {
         card_active_activate(g_cards.special);
     }
-    if (input.pressed & ACTION_CARD_CYCLE) {
-        int selected = g_instance_count;
-        for (int i = 0; i < g_instance_count; ++i)
-            if (g_instances[i] == g_cards.special) selected = i;
-        for (int n = 0; n < g_instance_count; ++n) {
-            selected = selected == 0 ? g_instance_count - 1 : selected - 1;
-            AbilityCard* card = g_instances[selected];
-            if ((card->flags_50 & 8) == 0) continue;
-            if (card == g_cards.special) break;
-            g_cards.special = card;
-            stage::hud_select_card();
-            sound_play_se(78);
-            break;
-        }
-    }
+    if ((input.pressed & ACTION_CARD_CYCLE) && card_manager_select_id(-1))
+        sound_play_se(78);
 }
 
 void card_manager_on_player_move() { card_options_move_all(); }
@@ -395,14 +382,25 @@ void card_manager_on_drops(const float* position, int* drop_counts) {
 
 int32_t card_manager_selected_id() { return g_cards.special ? g_cards.special->id : -1; }
 
-void card_manager_select_id(int32_t id) {
-    for (int i = 0; i < g_instance_count; ++i) {
-        if (g_instances[i]->id == id && (g_instances[i]->flags_50 & 8)) {
-            g_cards.special = g_instances[i];
-            if (g_task) stage::hud_select_card();
-            return;
+bool card_manager_select_id(int32_t id) {
+    // 408b00: explicit IDs start at the first card, cycling starts before
+    // the selected card. Both walk backwards and wrap at the list head.
+    CardNode* node = g_cards.list.next;
+    if (id == -1)
+        node = g_cards.special ? g_cards.special->node.previous : nullptr;
+    for (int remaining = g_cards.count; remaining > 0; --remaining) {
+        if (!node || node == &g_cards.list)
+            node = &g_instances[g_instance_count - 1]->node;
+        AbilityCard* card = node->card;
+        if (id >= 0 ? card->id == id : (card->flags_50 & 8u) != 0) {
+            if (id < 0 && card == g_cards.special) return false;
+            g_cards.special = card;
+            stage::hud_select_card();
+            return true;
         }
+        node = node->previous;
     }
+    return false;
 }
 
 int32_t card_manager_value(int32_t index) {

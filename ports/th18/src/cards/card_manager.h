@@ -87,6 +87,6 @@ void card_manager_options_reset();
 void card_manager_player_update();
 void card_manager_on_drops(const float* position, int* drop_counts);
 int32_t card_manager_selected_id();
-void card_manager_select_id(int32_t id);
+bool card_manager_select_id(int32_t id);
 int32_t card_manager_value(int32_t index);
 void card_manager_set_value(int32_t index, int32_t value);
