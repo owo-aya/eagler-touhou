@@ -25,6 +25,7 @@
 #include "stage/stage.h"
 #include "stage/session.h"
 #include "stage/hud.h"
+#include "stage/extra_effects.h"
 #include "projectiles/laser.h"
 #include "replay/replay.h"
 #include "dev/compare.h"
@@ -983,6 +984,7 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
         // 460791..4607e4 publishes the initialized VM before the hit animation writes.
         anm_queue_add(spark);
         anm_manage_vm(spark,nullptr);
+        register_effect(spark);
         spark->rot_z = a.motion.angle;
         spark->flags2 |= 4u;
         auto* block = reinterpret_cast<uint8_t*>(spark)+0x90;
@@ -1904,30 +1906,41 @@ void player_tick_timer(Player* p, int offset) {
     put_f32(p,offset+8,time);
     put_i32(p,offset+4,unit?get_i32(p,offset+4)+1:int(time));
 }
-void player_hit_effect(Player* p, int script) {
+AnmVm* player_hit_effect(Player* p, int script) {
     AnmResource* resource=anm_get(8,"effect.anm");
+    anm_lock();
     AnmVm* vm=anm_vm_alloc(resource);
     anm_vm_bind_script(vm,resource,script);
     vm->flags3|=0x1000u;
     // These scripts use layer 20's game origin; the renderer supplies 224/16.
     vm->extra_x=p->x; vm->extra_y=p->y; vm->extra_z=p->z;
     vm->rot_z=0;
-    anm_vm_update(vm);
-    anm_queue_add(vm); anm_manage_vm(vm,nullptr);
+    anm_vm_update_self(vm);
+    vm->node_flags=0;
+    anm_queue_add(vm);
+    anm_unlock();
+    anm_manage_vm(vm,nullptr);
+    return vm;
 }
 void player_confirm_death(Player* p) {
-    player_hit_effect(p,28);
+    const int slot=reserve_effect_slot();
+    if(slot>=0)store_effect(slot,player_hit_effect(p,28));
     --g_status.lives;
-    if (g_status.lives>=0)
+    if (g_status.lives>=0) {
+        stage::hud_refresh_lives();
         g_status.unk_07c=std::clamp(g_status.unk_084,0,g_status.unk_088);
+        // 45d1f9 and 45d217 both notify the HUD with the replenished stock.
+        if(stage::g_stage)stage::hud_refresh_bombs();
+        stage::hud_refresh_bombs();
+    }
     p->state=2; player_state_timer(p,0); player_invulnerability(p,180);
     anm_vm_bind_script(player_anm_vm(p),player_anm(p),0);
     anm_vm_update(player_anm_vm(p));
     // 488be0(handle,1) schedules the exit label; A22 advances it once this tick.
     for (int i=0;i<4;++i) {
         put_i32(p,0x670+i*0xf0,0);
-        for (AnmVm** slot : {&g_option_vm[i],&g_option_max_vm[i]})
-            if (*slot) { anm_set_label(*slot,1); anm_manage_vm(*slot,nullptr); }
+        for (AnmVm* vm : {g_option_vm[i],g_option_max_vm[i]})
+            if (vm) anm_set_label(vm,1);
     }
     p->unk_476f8=0;
     for (int i=0;i<12;++i) {
@@ -1935,7 +1948,7 @@ void player_confirm_death(Player* p) {
         put_i32(p,offset,0);
         for (int j=0;j<2;++j) {
             auto** slot=reinterpret_cast<AnmVm**>(reinterpret_cast<uint8_t*>(p)+offset+0xb0+j*4);
-            if (*slot) { anm_set_label(*slot,1); anm_manage_vm(*slot,nullptr); *slot=nullptr; }
+            if (*slot) anm_set_label(*slot,1);
         }
     }
     spell_on_sun_card();
@@ -2061,7 +2074,9 @@ void player_update(Player* p) {
     case 2:
         if (p->timer_state==3) {
             status_sub_power(&g_status,g_status.power_step);
-            const float angle=std::atan2(-224.0f,-p->x);
+            const float dx=0.0f-p->x;
+            const float dy=(p->y-224.0f)-p->y; // 45cb20 takes the difference from the supplied target.
+            const float angle=dx==0.0f && dy==0.0f?kPiF*0.5f:float(std::atan2(double(dy),double(dx)));
             for (int i=0;i<7;++i)
                 stage::spawn_item(1,&p->x,float(i)*kPiF/28.0f+angle-kPiF/8.0f,3.0f,0);
             g_status.money-=std::min(g_status.money/3,100);

@@ -675,6 +675,7 @@ void effect_manager_load() {
     g_bullet_anm = anm_get(7, "bullet.anm");
     g_effect_anm = anm_get(8, "effect.anm");
     g_effect_resources_ready = 1;
+    effect_slots_create();
 }
 
 bool effect_manager_ready() {
@@ -1238,7 +1239,8 @@ void laser_cancel_animation(float x,float y,float z,int type,int color,bool rect
     if(script>=0) {
         auto* vm=anm_vm_alloc(g_bullet_anm);vm->extra_x=x;vm->extra_y=y;vm->extra_z=z;
         anm_vm_bind_script(vm,g_bullet_anm,script);vm->flags3|=0x1000u;vm->rot_z=0;
-        anm_vm_update_self(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
+        anm_vm_update_self(vm);anm_queue_add(vm);anm_manage_vm(vm,nullptr);
+        if(rectangle)register_effect(vm);
     }
 }
 void player_graze(float x,float y) {
@@ -1375,7 +1377,8 @@ static float enemy_death_effect(Enemy& e) {
         vm->draw_layer=3;vm->flags3=(vm->flags3&~0x200000u)|0x101000u;
         vm->extra_x=e.x;vm->extra_y=e.y;vm->extra_z=e.z;
         vm->rot_z=angle;
-        anm_vm_update(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
+        anm_vm_update_self(vm);anm_queue_add(vm);anm_manage_vm(vm,nullptr);
+        register_effect(vm);
     }
     return angle;
 }
@@ -2231,24 +2234,44 @@ static int32_t enemy_exec(void* host) {
         if(slot==0){e.flag|=0x100000;e.primary_anm_index=e.anm_index;e.primary_anm_script=e.primary_base_script=script;e.primary_anim_state=0;}
         break;
     }
-    case 307:case 308:case 338: {
-        // 430d30 case5 -> 488770: no Enemy position, original script layer,
-        // one initial update, then prepend to the ordinary ANM queue.
-        AnmResource* resource=enemy_anm_resource(e,arg_int(e,0));
-        AnmVm* vm=anm_vm_alloc(resource);
-        anm_vm_bind_script(vm,resource,arg_int(e,1));
-        vm->flags3|=0x1000u;
-        if(op!=308) {
-            vm->extra_x=e.x+(op==338?arg_float(e,2):0);
-            vm->extra_y=e.y+(op==338?arg_float(e,3):0);
-            vm->extra_z=e.z;
+    case 307:case 308:case 314:case 315:case 338:case 339: {
+        float x=e.x,y=e.y,angle=0.0f;
+        if(op==338) {
+            y+=arg_float(e,3);
+            x+=arg_float(e,2);
+            angle=arg_float(e,4);
         }
-        vm->rot_z=op==338?arg_float(e,4):0.0f;
-        anm_vm_update(vm);
-        vm->node_flags=2;
+        int file,script;
+        if(op==308 || op==339) {
+            file=arg_int(e,0);script=arg_int(e,1);
+        } else {
+            script=arg_int(e,1);file=arg_int(e,0);
+        }
+        AnmResource* resource=enemy_anm_resource(e,file);
+        anm_lock();
+        AnmVm* vm=anm_vm_alloc(resource);
+        anm_vm_bind_script(vm,resource,script);
+        vm->flags3|=0x1000u;
+        if(op!=308 && op!=339) {
+            vm->extra_x=x;vm->extra_y=y;vm->extra_z=e.z;
+        } else {
+            vm->extra_x=vm->extra_y=vm->extra_z=0;
+        }
+        vm->rot_z=angle;
+        anm_vm_update_self(vm);
+        vm->node_flags=op==314?0u:2u;
         anm_queue_add(vm);
-        g_cancel_effects.push_back(vm);
-        anm_manage_vm(vm,&g_cancel_effects.back());
+        anm_unlock();
+        anm_manage_vm(vm,nullptr);
+        if(op==315) {
+            vm->extra_x=e.x;vm->extra_y=e.y;vm->extra_z=e.z;
+            vm->rot_z=arg_float(e,2);vm->flags2|=4u;
+        }
+        register_effect(vm);
+        if(op==339) {
+            // 43149c/4314c3 re-read the count after each additional update.
+            for(int i=0;i<arg_int(e,2);++i)anm_vm_update_self(vm);
+        }
         break;
     }
     case 313:enemy_set_animation(e,arg_int(e,0),e.primary_base_script+5,e.anm_index);break;

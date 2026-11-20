@@ -36,6 +36,7 @@
 #include "stage/session.h"
 #include "stage/ecl_format.h"
 #include "stage/ecl_vm.h"
+#include "stage/extra_effects.h"
 #include "stage/hud.h"
 #include "stage/background.h"
 #include "storage/storage.h"
@@ -859,7 +860,7 @@ void stage_dispatchers_init() {
     QueryPerformanceFrequency(&g_play_time_frequency);
     QueryPerformanceCounter(&g_play_time_origin);
 }
-void stage_dispatchers_shutdown() {stage_replay_input_destroy();}
+void stage_dispatchers_shutdown() {stage_replay_input_destroy();effect_slots_destroy();}
 
 void stage_replay_input_create() {
     Thread* task=thread_create(battle_input_dispatch);task->flags&=~2u;
@@ -1058,6 +1059,7 @@ void stage_session_start(StageSession* s) {
     stage::pickups_start();
     laser::manager->task_logic->flags |= 2;
     laser::manager->task_render->flags |= 2;
+    effect_slots_start();
     stage::pickup_popups_start();
     spell_manager()->logic->flags |= 2;
     spell_manager()->render->flags |= 2;
