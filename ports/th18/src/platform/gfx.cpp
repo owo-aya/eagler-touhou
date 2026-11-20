@@ -4,7 +4,7 @@
 
 #include "platform/gfx.h"
 #include "presentation/anm.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 #include "stage/stage.h"
 #include "stage/background.h"
 #include "storage/storage.h"

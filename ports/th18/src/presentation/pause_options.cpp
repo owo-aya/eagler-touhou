@@ -7,7 +7,7 @@
 #include "core/thread.h"
 #include "platform/gfx.h"
 #include "platform/input.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "stage/stage.h"
@@ -16,8 +16,9 @@
 namespace {
 
 constexpr int kMappingIndices[] = {0,1,2,8,9,3};
+// th18.cfg retains the original virtual-key numbers on every platform.
 constexpr uint16_t kDefaultKeys[3][6] = {
-    {0,1,5,2,3,10}, {0,1,2,3,4,5}, {'Z','X',VK_SHIFT,'C','D',VK_ESCAPE}};
+    {0,1,5,2,3,10}, {0,1,2,3,4,5}, {'Z','X',0x10,'C','D',0x1b}};
 constexpr int kBankOffsets[] = {0x18,4,0x2c};
 constexpr char const* kDeviceNames[] = {"XInput","DirectInput","KeyBoard"};
 constexpr char const* kXInputNames[] = {"A","B","X","Y","LB","RB","LT","RT",
@@ -43,12 +44,12 @@ const char* key_name(uint16_t key, char* buffer) {
         buffer[1] = '\0';
         return buffer;
     }
-    if (key >= VK_NUMPAD0 && key <= VK_NUMPAD9) {
-        std::sprintf(buffer, "Num%d", key - VK_NUMPAD0);
+    if (key >= 0x60 && key <= 0x69) {
+        std::sprintf(buffer, "Num%d", key - 0x60);
         return buffer;
     }
-    if (key >= VK_F1 && key <= VK_F24) {
-        std::sprintf(buffer, "F%d", key - VK_F1 + 1);
+    if (key >= 0x70 && key <= 0x87) {
+        std::sprintf(buffer, "F%d", key - 0x70 + 1);
         return buffer;
     }
     switch (key) {

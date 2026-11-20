@@ -1,6 +1,5 @@
 #include "core/thread.h"
 
-#include <cstdlib>
 #include <mutex>
 
 // 线程管理器（原版 DAT_004cf294，malloc 0x58）。两个升序链表：
@@ -15,9 +14,8 @@ struct ThreadManager {
 
 static ThreadManager g_tm;
 static std::recursive_mutex g_lock;
-static uint8_t g_lock_depth;
-static void lock_tasks() { g_lock.lock(); ++g_lock_depth; }
-static void unlock_tasks() { g_lock.unlock(); --g_lock_depth; }
+static void lock_tasks() { g_lock.lock(); }
+static void unlock_tasks() { g_lock.unlock(); }
 
 static void link_sorted(Thread** head, Thread* t) {
     Thread* prev = nullptr;
@@ -55,7 +53,7 @@ static void unlink(Thread** head, Thread* t) {
 }
 
 Thread* thread_create(ThreadStatus (*step)(void* ctx)) {
-    Thread* t = static_cast<Thread*>(std::malloc(sizeof(Thread)));
+    Thread* t = new Thread;
     t->priority = 0;
     t->flags = 3;  // Native creation followed by ordinary caller enable.
     t->step = step;
@@ -69,7 +67,7 @@ Thread* thread_create(ThreadStatus (*step)(void* ctx)) {
 }
 
 void thread_destroy(Thread* t) {
-    std::free(t);
+    delete t;
 }
 
 void thread_set_priority(Thread* t, int32_t priority) {
@@ -137,7 +135,7 @@ int32_t thread_run_logic() {
             case THREAD_DONE:
                 unlink(&g_tm.logic_head, t);
                 t->step = nullptr;
-                if (t->flags & 1) std::free(t);
+                if (t->flags & 1) thread_destroy(t);
                 break;
             case THREAD_QUIT: unlock_tasks(); return 1;
             case THREAD_STOP_ZERO:
@@ -173,7 +171,7 @@ int32_t thread_run_render() {
             case THREAD_DONE:
                 unlink(&g_tm.render_head, t);
                 t->step = nullptr;
-                if (t->flags & 1) std::free(t);
+                if (t->flags & 1) thread_destroy(t);
                 break;
             case THREAD_QUIT: unlock_tasks(); return 1;
             case THREAD_STOP_ZERO: unlock_tasks(); return 0;
@@ -205,13 +203,12 @@ void thread_remove(Thread* t) {
     unlink(head, t);
     t->step = nullptr;
     if (t->flags & 1) {
-        std::free(t);
+        thread_destroy(t);
     }
     unlock_tasks();
 }
 
 void thread_manager_init() {
-    g_lock_depth = 0;
     g_tm.logic_head = nullptr;
     g_tm.render_head = nullptr;
     g_tm.next = nullptr;

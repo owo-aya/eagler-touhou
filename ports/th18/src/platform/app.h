@@ -1,8 +1,9 @@
 #pragma once
-#include <windows.h>
 
-// Win32 入口、窗口创建与原版帧调度主循环。
-int platform_run(HINSTANCE hinst);
+// Shared application state; the native executable owns its Windows entry.
+#ifndef TH18_SDL
+int platform_run(void* instance);
+#endif
 float platform_frame_fps();
 // Original 56ad00: menu/loading=0, active scene=1, session frame five=2.
 void platform_set_frame_wait_slot(int slot);

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cwchar>
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 #include "presentation/anm.h"
@@ -38,7 +39,7 @@ constexpr uint32_t kVmAsciiOffset = 0x00c;
 constexpr uint32_t kVmAsciiAltOffset = 0x618;
 constexpr int kTextAnmIndex = 2;            // anm_get(2, "ascii.anm")
 
-TextManager* g_text_manager = nullptr;
+std::atomic<TextManager*> g_text_manager{nullptr};
 AnmVm* g_loading_vm = nullptr;
 Thread* g_text_tasks[5];
 
@@ -254,7 +255,7 @@ void text_update_task(TextManager* text) {
 }
 
 void text_loading_start(float x, float y) {
-    uint8_t* base = reinterpret_cast<uint8_t*>(g_text_manager);
+    uint8_t* base = reinterpret_cast<uint8_t*>(text_manager());
     // 42cb90 leaves the active loading handle alone until 42cb60 releases it.
     if (load<AnmVm*>(base, kLoadingVmOffset) != nullptr) return;
     AnmResource* ascii = load<AnmResource*>(base, kAsciiAnmOffset);
@@ -278,7 +279,7 @@ void text_loading_stop() {
         anm_manage_vm(g_loading_vm, nullptr);
         g_loading_vm = nullptr;
     }
-    store<AnmVm*>(reinterpret_cast<uint8_t*>(g_text_manager), kLoadingVmOffset, nullptr);
+    store<AnmVm*>(reinterpret_cast<uint8_t*>(text_manager()), kLoadingVmOffset, nullptr);
 }
 
 // sub_419cb0: printf 风格入队。原版对样式 6/7/10 会再用副色排一行（样式转 8/9/11），
@@ -450,37 +451,37 @@ void text_render(TextManager* text, uint32_t group) {
 }
 // 入队前的属性设置：直接写 TextManager 的全局字段（原版 HUD 每帧这么写）。
 void text_set_color(uint32_t argb) {
-    store<uint32_t>(reinterpret_cast<uint8_t*>(g_text_manager), kColorOffset, argb);
+    store<uint32_t>(reinterpret_cast<uint8_t*>(text_manager()), kColorOffset, argb);
 }
 
 void text_set_group(uint32_t group) {
-    store<uint32_t>(reinterpret_cast<uint8_t*>(g_text_manager), kAuxOffset + 8, group);
+    store<uint32_t>(reinterpret_cast<uint8_t*>(text_manager()), kAuxOffset + 8, group);
 }
 
 void text_set_life(int frames) {
-    store<int32_t>(reinterpret_cast<uint8_t*>(g_text_manager), kLifeOffset, frames);
+    store<int32_t>(reinterpret_cast<uint8_t*>(text_manager()), kLifeOffset, frames);
 }
 
 void text_set_size(float scale_x, float scale_y) {
-    uint8_t* base = reinterpret_cast<uint8_t*>(g_text_manager);
+    uint8_t* base = reinterpret_cast<uint8_t*>(text_manager());
     store<float>(base, kSizeXOffset, scale_x);
     store<float>(base, kSizeYOffset, scale_y);
 }
 
 void text_set_style(uint32_t style) {
-    store<uint32_t>(reinterpret_cast<uint8_t*>(g_text_manager), kStyleOffset, style);
+    store<uint32_t>(reinterpret_cast<uint8_t*>(text_manager()), kStyleOffset, style);
 }
 
 void text_set_secondary_color(uint32_t argb) {
-    store<uint32_t>(reinterpret_cast<uint8_t*>(g_text_manager), kColor2Offset, argb);
+    store<uint32_t>(reinterpret_cast<uint8_t*>(text_manager()), kColor2Offset, argb);
 }
 
 void text_set_shadow(bool enabled) {
-    store<uint32_t>(reinterpret_cast<uint8_t*>(g_text_manager), kAuxOffset, enabled ? 1u : 0u);
+    store<uint32_t>(reinterpret_cast<uint8_t*>(text_manager()), kAuxOffset, enabled ? 1u : 0u);
 }
 
 void text_set_alignment(int horizontal, int vertical) {
-    uint8_t* base = reinterpret_cast<uint8_t*>(g_text_manager);
+    uint8_t* base = reinterpret_cast<uint8_t*>(text_manager());
     store<int32_t>(base, kFrameOffset, horizontal);
     store<int32_t>(base, kFrameOffset + 4, vertical);
 }

@@ -312,7 +312,7 @@ void load_tracks() {
 }
 
 // sub_48aba0: 打开 thbgm.dat（工作目录已由 platform 切到游戏目录）。
-void open_dat() {g_bgm.file=std::fopen("thbgm.dat","rb");}
+void open_dat() {g_bgm.file=file_open("thbgm.dat","rb");}
 
 // sub_48a5a0：配置百分比与过程衰减分别参与计算；正常播放传 0。
 // 原版逐步使用单精度，乘积向零截断之后才减 5000；只有配置恰为 0 特判。
@@ -446,7 +446,7 @@ void register_bgm_slot(int slot,int track) {
     if((storage_config().data[0x50]&0x10)==0 || !g_audio_ready)return;
     std::free(g_bgm.preloaded[slot]);g_bgm.preloaded[slot]=nullptr;
     const BgmFmtEntry& entry=g_bgm.tracks[track];
-    std::FILE* file=std::fopen("thbgm.dat","rb");
+    std::FILE* file=file_open("thbgm.dat","rb");
     g_bgm.preloaded[slot]=static_cast<uint8_t*>(std::malloc(entry.preload_size));
     std::fseek(file,entry.track_offset,SEEK_SET);
     std::fread(g_bgm.preloaded[slot],1,entry.preload_size,file);

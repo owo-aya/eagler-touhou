@@ -1,11 +1,6 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <timeapi.h>
-#ifdef TH18_SDL
-#define SDL_MAIN_HANDLED
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -19,7 +14,7 @@
 #include "dev/compare.h"
 #include "platform/gfx.h"
 #include "platform/input.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 #include "presentation/sound.h"
 #include "presentation/anm.h"
 #include "presentation/text.h"
@@ -47,9 +42,6 @@ static ThreadStatus app_logic_step(void* ctx) {
 }
 
 static HWND g_window;
-#ifdef TH18_SDL
-static SDL_Window* g_sdl_window;
-#endif
 static bool g_quit_requested;
 static int g_exit_code;
 static int g_display_mode=3;
@@ -95,30 +87,6 @@ static void apply_display_mode(int mode) {
         }
     }
 
-#ifdef TH18_SDL
-    if(g_display_mode>=3 && g_display_mode<=7) {
-        int x,y;SDL_GetWindowPosition(g_sdl_window,&x,&y);
-        g_window_rect.left=x;g_window_rect.top=y;
-    }
-    if(mode<3) {
-        SDL_DisplayMode fullscreen{};
-        SDL_GetClosestFullscreenDisplayMode(SDL_GetDisplayForWindow(g_sdl_window),
-            client_width,client_height,60,false,&fullscreen);
-        SDL_SetWindowFullscreenMode(g_sdl_window,&fullscreen);
-        SDL_SetWindowFullscreen(g_sdl_window,true);
-    } else if(mode<8) {
-        SDL_SetWindowFullscreen(g_sdl_window,false);
-        SDL_SetWindowSize(g_sdl_window,client_width,client_height);
-        SDL_SetWindowPosition(g_sdl_window,g_window_rect.left,g_window_rect.top);
-    } else {
-        SDL_SetWindowFullscreenMode(g_sdl_window,nullptr);
-        SDL_SetWindowFullscreen(g_sdl_window,true);
-    }
-    SDL_ShowWindow(g_sdl_window);
-    SDL_SyncWindow(g_sdl_window);
-    // SDL owns fullscreen and the OpenGL drawable's size.
-    gfx_set_display_mode(false,backbuffer_width,backbuffer_height);
-#else
     if(g_display_mode>=3 && g_display_mode<=7)GetWindowRect(g_window,&g_window_rect);
     if(mode<3) {
         SetWindowLongW(g_window,GWL_STYLE,0x90000000u);
@@ -141,7 +109,6 @@ static void apply_display_mode(int mode) {
         SetWindowPos(g_window,nullptr,0,0,client_width,client_height,SWP_SHOWWINDOW|SWP_NOZORDER);
     }
     gfx_set_display_mode(mode<3,backbuffer_width,backbuffer_height);
-#endif
     g_backbuffer_height=backbuffer_height;
     g_display_mode=mode;
     storage_config().data[0x47]=static_cast<uint8_t>(mode);
@@ -169,20 +136,12 @@ ThreadStatus draw_fps(void*) {
 }
 
 void save_window_position() {
-#ifdef TH18_SDL
-    if(g_display_mode>=3 && g_display_mode<=7 && !(SDL_GetWindowFlags(g_sdl_window)&SDL_WINDOW_MINIMIZED)) {
-        int x,y;SDL_GetWindowPosition(g_sdl_window,&x,&y);
-        *reinterpret_cast<int32_t*>(storage_config().data+0x54)=x;
-        *reinterpret_cast<int32_t*>(storage_config().data+0x58)=y;
-    }
-#else
     // 最小化时GetWindowRect会返回(-32000,-32000)，不能存为下次启动位置。
     if(g_display_mode>2 && !IsIconic(g_window)) {
         GetWindowRect(g_window,&g_window_rect);
         *reinterpret_cast<int32_t*>(storage_config().data+0x54)=g_window_rect.left;
         *reinterpret_cast<int32_t*>(storage_config().data+0x58)=g_window_rect.top;
     }
-#endif
 }
 
 // exe 所在目录（不带末尾反斜杠）。
@@ -220,7 +179,6 @@ void resolve_dirs(char* game_dir, size_t game_cap, char* user_dir, size_t user_c
     LocalFree(argv);
 }
 
-#ifndef TH18_SDL
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_ACTIVATEAPP:
@@ -237,67 +195,34 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
 }
-#endif
 
 bool pump_events() {
-#ifdef TH18_SDL
-    SDL_Event event;
-    while(SDL_PollEvent(&event)) {
-        switch(event.type) {
-        case SDL_EVENT_QUIT:
-        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-            if((app_context()->runtime_flags&0x180)==0)app_context()->runtime_flags|=0x80;
-            break;
-        case SDL_EVENT_WINDOW_FOCUS_GAINED:input_set_application_active(true);break;
-        case SDL_EVENT_WINDOW_FOCUS_LOST:input_set_application_active(false);break;
-        case SDL_EVENT_JOYSTICK_ADDED:
-        case SDL_EVENT_JOYSTICK_REMOVED:input_devices_refresh();break;
-        }
-    }
-#else
     MSG msg;
     while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
         if(msg.message==WM_QUIT){g_exit_code=int(msg.wParam);g_quit_requested=true;break;}
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
-#endif
     return !g_quit_requested;
 }
 
 void wait_ms(unsigned milliseconds) {
-#ifdef TH18_SDL
-    SDL_Delay(milliseconds);
-#else
     Sleep(milliseconds);
-#endif
 }
 
 }  // namespace
 
-int platform_run(HINSTANCE hinst) {
+int platform_run(void* instance) {
+    const HINSTANCE hinst=static_cast<HINSTANCE>(instance);
     compare_parse_command_line();
-#ifdef TH18_SDL
-    SDL_SetMainReady();
-    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
-    if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))return 1;
-#endif
     timeBeginPeriod(1);
     // 4726ef/4726ff: establish the clock before window/resource initialization.
-#ifdef TH18_SDL
-    const uint64_t freq=SDL_GetPerformanceFrequency(),origin=SDL_GetPerformanceCounter();
-#else
     LARGE_INTEGER freq,origin;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&origin);
-#endif
     double clock_offset=0;
     const auto seconds=[&]() {
-#ifdef TH18_SDL
-        const double elapsed=double(SDL_GetPerformanceCounter()-origin)/double(freq);
-#else
         LARGE_INTEGER value;QueryPerformanceCounter(&value);
         const double elapsed=double(value.QuadPart-origin.QuadPart)/double(freq.QuadPart);
-#endif
         if(elapsed<clock_offset)clock_offset=elapsed; // 473414..473459.
         return elapsed-clock_offset;
     };
@@ -319,7 +244,6 @@ int platform_run(HINSTANCE hinst) {
         return 0;
     }
 
-#ifndef TH18_SDL
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_HREDRAW | CS_VREDRAW;
@@ -331,10 +255,6 @@ int platform_run(HINSTANCE hinst) {
 
     DEVMODEW desktop{};desktop.dmSize=sizeof(desktop);EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&desktop);
     g_desktop_width=desktop.dmPelsWidth;g_desktop_height=desktop.dmPelsHeight;
-#else
-    const SDL_DisplayMode* desktop=SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    g_desktop_width=desktop->w;g_desktop_height=desktop->h;
-#endif
     const int display_mode=storage_config().data[0x47];
     if(display_mode>=8) {
         auto& scale=storage_config().data[0x4e];
@@ -347,25 +267,9 @@ int platform_run(HINSTANCE hinst) {
     }
     const int window_x=*reinterpret_cast<const int32_t*>(storage_config().data+0x54);
     const int window_y=*reinterpret_cast<const int32_t*>(storage_config().data+0x58);
-#ifdef TH18_SDL
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,3);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,0);
-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE,0);
-    g_sdl_window=SDL_CreateWindow("TH18 - SDL OpenGL",640,480,SDL_WINDOW_HIDDEN|SDL_WINDOW_OPENGL);
-    if(!g_sdl_window){storage_log("SDL window: %s",SDL_GetError());SDL_Quit();return 1;}
-    SDL_SetWindowPosition(g_sdl_window,
-        window_x==INT32_MIN?SDL_WINDOWPOS_CENTERED:window_x,
-        window_y==INT32_MIN?SDL_WINDOWPOS_CENTERED:window_y);
-    HWND hwnd=static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(g_sdl_window),
-        SDL_PROP_WINDOW_WIN32_HWND_POINTER,nullptr));
-#else
     RECT rc{0,0,640,480};AdjustWindowRectEx(&rc,0x00cb0000,FALSE,0);
     HWND hwnd=CreateWindowExW(0,L"TH18",L"东方虹龙洞",0x00cb0000,window_x,window_y,
         rc.right-rc.left,rc.bottom-rc.top,nullptr,nullptr,hinst,nullptr);
-#endif
     g_window=hwnd;GetWindowRect(hwnd,&g_window_rect);
 
     gfx_init(hwnd);
@@ -374,9 +278,6 @@ int platform_run(HINSTANCE hinst) {
     storage_log("init: gfx ok");
     input_reset();
     input_devices_init(); // 471893 ignores 475050's return value.
-#ifdef TH18_SDL
-    input_set_application_active((SDL_GetWindowFlags(g_sdl_window)&SDL_WINDOW_INPUT_FOCUS)!=0);
-#endif
     thread_manager_init();
     app_context_init();
     stage_dispatchers_init();
@@ -429,9 +330,6 @@ int platform_run(HINSTANCE hinst) {
                 dat_close();
                 input_devices_shutdown();
                 gfx_shutdown();
-#ifdef TH18_SDL
-                SDL_DestroyWindow(g_sdl_window);SDL_Quit();
-#endif
                 timeEndPeriod(1);
                 return g_exit_code;
         }
@@ -492,9 +390,6 @@ int platform_run(HINSTANCE hinst) {
                 dat_close();
                 input_devices_shutdown();
                 gfx_shutdown();
-#ifdef TH18_SDL
-                SDL_DestroyWindow(g_sdl_window);SDL_Quit();
-#endif
                 timeEndPeriod(1);
                 return rc == 0 ? 0 : 1;
             }
@@ -574,7 +469,3 @@ int platform_run(HINSTANCE hinst) {
         }
     }
 }
-
-#ifdef TH18_SDL
-SDL_Window* platform_sdl_window() {return g_sdl_window;}
-#endif

@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -59,7 +60,7 @@ struct AnmResource {
     AnmSpriteEntry* sprites;     // +0x11c 原版 0x44 字节/项，共享直接索引表
     void** segment_textures;     // +0x120 每段一个平台纹理句柄
     AnmSegment* segments;        // +0x124 段信息（原版 0x18 字节/段；本层用 AnmSegment）
-    volatile int32_t upload_state; // +0x128 0 = 空闲；加载线程与等待线程通过它同步
+    std::atomic<int32_t> upload_state; // +0x128 0 = idle; publishes completed textures and templates.
     AnmScriptEntry* scripts;     // +0x12c 本层已解析的脚本表
     uint8_t  pad_130[4];         // +0x130
     uint32_t ref_count;          // +0x134
@@ -239,6 +240,13 @@ struct AnmPrimitiveVertex {
     uint32_t color;
 };
 
+struct AnmResourceTable {
+    std::atomic<AnmResource*>* slots;
+
+    AnmResource* operator[](int index) const { return slots[index].load(); }
+    void publish(int index, AnmResource* resource) { slots[index].store(resource); }
+};
+
 // 全局 ANM 管理器（原版 DAT_0051f65c 是包含它的大对象，字段按字节偏移给出）。
 struct AnmManager {
     uint8_t  pad_000[0x20];
@@ -254,7 +262,7 @@ struct AnmManager {
     void*    queue_head2;        // +0x6f8 第二队列（背景/前景层）
     void*    queue_tail2;        // +0x6fc
     uint8_t  pad_700[0x3120024];  // 到资源表
-    AnmResource** resources;     // +0x312072c 资源表（idx 索引）
+    AnmResourceTable resources; // +0x312072c
     uint8_t  pad_rend[0x310];     // +0x3120730
     uint32_t texture_factor;     // +0x3120e00 缓存的 TEXTUREFACTOR
     uint32_t cached_texture;     // +0x3120e04 缓存的 SetTexture
@@ -293,7 +301,6 @@ void anm_mark_resource_vms(int index); // 488da0: mark matching anm/table indice
 // sub_4865b0: 解析 ANM 文件。
 int32_t anm_load_file(AnmResource* res, const char* name);
 // sub_486920: 推进一段贴图上传。
-void anm_upload_step(AnmManager* mgr, AnmResource* res);
 // 4860c0 / 4858e0：在既有动态贴图中载入DAT图片，并填充透明边缘RGB。
 void anm_load_image(AnmResource* res, uint32_t segment_index, const void* data, size_t size);
 

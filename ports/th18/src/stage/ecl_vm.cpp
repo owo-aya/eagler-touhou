@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <atomic>
 #include <chrono>
 #include <thread>
 #include <intrin.h>
@@ -91,7 +92,7 @@ static float g_bullet_spawn_clearance_squared;
 static std::list<AnmVm*> g_cancel_effects;
 static AnmResource* g_bullet_anm;
 static AnmResource* g_effect_anm;
-static volatile int g_effect_resources_ready; // EffectManager +203c.
+static std::atomic<int> g_effect_resources_ready; // EffectManager +203c.
 static void bullets_update();
 static Thread* g_bullet_logic;
 static Thread* g_bullet_render;

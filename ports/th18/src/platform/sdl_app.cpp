@@ -1,0 +1,367 @@
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <string>
+
+#include "core/app.h"
+#include "core/frame.h"
+#include "core/frame_input.h"
+#include "core/input.h"
+#include "core/thread.h"
+#include "dev/compare.h"
+#include "platform/gfx.h"
+#include "platform/input.h"
+#include "platform/app.h"
+#include "presentation/sound.h"
+#include "presentation/anm.h"
+#include "presentation/text.h"
+#include "resources/dat.h"
+#include "replay/replay.h"
+#include "storage/storage.h"
+#include "gameplay/score_data.h"
+#include "stage/stage.h"
+#include "stage/session.h"
+
+static float g_frame_fps=0.0f;
+// Title's worker publishes +20d0 while Present/Sleep can block the main thread.
+static std::atomic<int> g_frame_wait_slot{0};
+void platform_set_frame_wait_slot(int slot) {g_frame_wait_slot.store(slot,std::memory_order_relaxed);}
+int platform_frame_wait_slot() {return g_frame_wait_slot.load(std::memory_order_relaxed);}
+float platform_frame_fps() {return g_frame_fps;}
+
+static ThreadStatus app_logic_step(void* ctx) {
+    // 453460: A1 runs again on every replay A0x23 rescan, including input.
+    sound_update();
+    input_update(compare_enabled() && !compare_device_input() ? compare_input() : input_sample_device());
+    frame_update(input_frame());
+    if (!compare_service_loading()) return THREAD_STOP_ZERO;
+    return app_context_step(ctx);
+}
+
+static SDL_Window* g_sdl_window;
+static std::atomic<bool> close_requested;
+static int g_display_mode=3;
+static int g_desktop_width,g_desktop_height;
+static int g_backbuffer_height;
+static float g_display_scale=1.0f;
+static GfxRect g_window_rect;
+static int g_requested_display_mode=-1; // 456ec8: request for the outer loop.
+
+int platform_display_mode() {return g_requested_display_mode>=0?g_requested_display_mode:g_display_mode;}
+float platform_display_scale() {return g_display_scale;}
+
+static void apply_display_mode(int mode) {
+    // 4734e0: client size and D3D backbuffer size are separate, especially in DBD.
+    static constexpr int widths[]={640,960,1280,640,960,1280,1920,2560};
+    static constexpr int heights[]={480,720,960,480,720,960,1440,1920};
+    int client_width,client_height,backbuffer_width,backbuffer_height;
+    if(mode<8) {
+        client_width=widths[mode];client_height=heights[mode];
+        g_display_scale=(mode==0 || mode==3)?1.0f:(mode==1 || mode==4)?1.5f:2.0f;
+        backbuffer_width=int(640*g_display_scale);backbuffer_height=int(480*g_display_scale);
+    } else {
+        client_width=g_desktop_width;client_height=g_desktop_height;
+        const int base_width=int(640*g_display_scale),base_height=int(480*g_display_scale);
+        const float aspect=float(g_desktop_width)/float(g_desktop_height);
+        if(mode==9) {
+            if(aspect>=float(base_width)/float(base_height)) {
+                backbuffer_height=base_height;backbuffer_width=int(aspect*float(base_height));
+            } else {
+                backbuffer_width=base_width;backbuffer_height=int(float(g_desktop_height)/float(g_desktop_width)*float(base_width));
+            }
+        } else if(aspect>=float(base_width)/float(base_height)) {
+            int height=base_height;const int half=height/2;
+            while(height+half<g_desktop_height)height+=half;
+            backbuffer_height=int(float(g_desktop_height)/float(height)*float(base_height));
+            backbuffer_width=int(float(backbuffer_height)*aspect);
+        } else {
+            int width=base_width;const int half=width/2;
+            while(width+half<g_desktop_width)width+=half;
+            // 4737f7 reads the preceding 56ac9c value on this original branch.
+            backbuffer_width=int(float(g_desktop_width)/float(width)*float(base_height));
+            backbuffer_height=int(float(g_backbuffer_height)*(float(g_desktop_height)/float(g_desktop_width)));
+        }
+    }
+
+    if(g_display_mode>=3 && g_display_mode<=7) {
+        int x,y;SDL_GetWindowPosition(g_sdl_window,&x,&y);
+        g_window_rect.left=x;g_window_rect.top=y;
+    }
+    if(mode<3) {
+        SDL_DisplayMode fullscreen{};
+        SDL_GetClosestFullscreenDisplayMode(SDL_GetDisplayForWindow(g_sdl_window),
+            client_width,client_height,60,false,&fullscreen);
+        SDL_SetWindowFullscreenMode(g_sdl_window,&fullscreen);
+        SDL_SetWindowFullscreen(g_sdl_window,true);
+    } else if(mode<8) {
+        SDL_SetWindowFullscreen(g_sdl_window,false);
+        SDL_SetWindowSize(g_sdl_window,client_width,client_height);
+        SDL_SetWindowPosition(g_sdl_window,g_window_rect.left,g_window_rect.top);
+    } else {
+        SDL_SetWindowFullscreenMode(g_sdl_window,nullptr);
+        SDL_SetWindowFullscreen(g_sdl_window,true);
+    }
+    SDL_ShowWindow(g_sdl_window);
+    SDL_SyncWindow(g_sdl_window);
+    // SDL owns fullscreen and the OpenGL drawable's size.
+    gfx_set_display_mode(false,backbuffer_width,backbuffer_height);
+    g_backbuffer_height=backbuffer_height;
+    g_display_mode=mode;
+    storage_config().data[0x47]=static_cast<uint8_t>(mode);
+    SDL_GetWindowPosition(g_sdl_window,&g_window_rect.left,&g_window_rect.top);
+}
+void platform_set_display_mode(int mode) {
+    // 456ec8 writes the platform request, not an in-A-queue device reset.
+    g_requested_display_mode=mode;
+}
+
+namespace {
+
+ThreadStatus draw_fps(void*) {
+    // 43a340 at B0x52, before the final ASCII pass; 41a110 selects style 1.
+    // 43a343 reads requested state (4cd5e8); 43a368 also requires the text owner.
+    if(app_context()->next_state==4 || app_context()->next_state==0xf || text_manager()==nullptr)
+        return THREAD_CONTINUE;
+    text_set_group(0);text_set_life(0);text_set_style(1);
+    text_set_alignment(1,1);text_set_size(2,2);
+    text_set_color(g_frame_fps<30?0xff5050ffu:g_frame_fps<40?0xffa0a0ffu:0xffffffffu);
+    const TextPos position{588*2.0f,470*2.0f,0};
+    text_draw_fmt(text_manager(),&position,"%2.1ffps",double(g_frame_fps)+0.05);
+    text_set_color(0xffffffffu);text_set_size(1,1);text_set_style(0);
+    return THREAD_CONTINUE;
+}
+
+void save_window_position() {
+    if(g_display_mode>=3 && g_display_mode<=7 && !(SDL_GetWindowFlags(g_sdl_window)&SDL_WINDOW_MINIMIZED)) {
+        int x,y;SDL_GetWindowPosition(g_sdl_window,&x,&y);
+        *reinterpret_cast<int32_t*>(storage_config().data+0x54)=x;
+        *reinterpret_cast<int32_t*>(storage_config().data+0x58)=y;
+    }
+}
+
+void resolve_dirs(int argc,char** argv) {
+    std::string game_dir=SDL_GetBasePath(),user_dir=game_dir;
+    for(int i=1;i+1<argc;++i) {
+        if(std::strcmp(argv[i],"--game-dir")==0)game_dir=argv[++i];
+        else if(std::strcmp(argv[i],"--user-dir")==0)user_dir=argv[++i];
+    }
+    auto game_path=std::filesystem::u8path(game_dir);
+    if(game_path.is_relative())game_path=std::filesystem::u8path(SDL_GetBasePath())/game_path;
+    const auto utf8=game_path.u8string();
+    storage_set_game_dir(reinterpret_cast<const char*>(utf8.c_str()));
+    storage_set_user_dir(user_dir.c_str());
+    std::error_code error;
+    std::filesystem::current_path(game_path,error);
+}
+
+} // namespace
+
+extern "C" SDL_AppResult SDL_AppEvent(void*,SDL_Event* event) {
+    switch(event->type) {
+    case SDL_EVENT_QUIT:
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+        close_requested = true;
+        break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:input_set_application_active(true);break;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:input_set_application_active(false);break;
+    case SDL_EVENT_JOYSTICK_ADDED:
+    case SDL_EVENT_JOYSTICK_REMOVED:input_devices_refresh();break;
+    }
+    return SDL_APP_CONTINUE;
+}
+
+namespace {
+void wait_ms(unsigned milliseconds) {
+    SDL_Delay(milliseconds);
+}
+
+uint64_t frequency,origin;
+double clock_offset,deadline,last_clock,last_present,fps_start;
+uint32_t fps_frames;
+Thread* fps_task;
+int draw_cycle=-4;
+bool initialized;
+constexpr double step=1.0/LOGIC_FPS;
+double seconds() {
+    const double elapsed=double(SDL_GetPerformanceCounter()-origin)/double(frequency);
+    if(elapsed<clock_offset)clock_offset=elapsed;
+    return elapsed-clock_offset;
+}
+}
+
+extern "C" SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
+    *state=nullptr;
+    compare_parse_command_line();
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");
+    if(!SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD))return SDL_APP_FAILURE;
+    // 4726ef/4726ff: establish the clock before window/resource initialization.
+    frequency=SDL_GetPerformanceFrequency();origin=SDL_GetPerformanceCounter();
+    resolve_dirs(argc,argv);
+    storage_config_init();
+    score_init();
+
+    // 原版 FUN_00471270 启动时打开 th18.dat（FUN_0046eb80）。
+    char dat_path[600];
+    std::snprintf(dat_path,sizeof(dat_path),"%s/th18.dat",storage_game_dir());
+    if (!dat_open(dat_path)) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"TH18","Cannot open th18.dat",nullptr);
+        return SDL_APP_FAILURE;
+    }
+
+    const SDL_DisplayMode* desktop=SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    g_desktop_width=desktop->w;g_desktop_height=desktop->h;
+    const int display_mode=storage_config().data[0x47];
+    if(display_mode>=8) {
+        auto& scale=storage_config().data[0x4e];
+        if(g_desktop_width>=2560 && g_desktop_height>=1920)scale=4;
+        else if(g_desktop_width>=1920 && g_desktop_height>=1440)scale=3;
+        else if(g_desktop_width>=1280 && g_desktop_height>=960)scale=2;
+        else if(g_desktop_width>=960 && g_desktop_height>=720)scale=1;
+        else scale=0;
+        g_display_scale=scale==0?1.0f:scale==1?1.5f:2.0f;
+    }
+    const int window_x=*reinterpret_cast<const int32_t*>(storage_config().data+0x54);
+    const int window_y=*reinterpret_cast<const int32_t*>(storage_config().data+0x58);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,3);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,0);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE,0);
+    g_sdl_window=SDL_CreateWindow("TH18 - SDL OpenGL",640,480,SDL_WINDOW_HIDDEN|SDL_WINDOW_OPENGL);
+    if(!g_sdl_window){storage_log("SDL window: %s",SDL_GetError());return SDL_APP_FAILURE;}
+    SDL_SetWindowPosition(g_sdl_window,
+        window_x==INT32_MIN?SDL_WINDOWPOS_CENTERED:window_x,
+        window_y==INT32_MIN?SDL_WINDOWPOS_CENTERED:window_y);
+    SDL_GetWindowPosition(g_sdl_window,&g_window_rect.left,&g_window_rect.top);
+    gfx_init(nullptr);
+    apply_display_mode(display_mode);
+    gfx_ready(); // Startup preparation precedes App initialization; no Pause.
+    storage_log("init: gfx ok");
+    input_reset();
+    input_devices_init(); // 471893 ignores 475050's return value.
+    input_set_application_active((SDL_GetWindowFlags(g_sdl_window)&SDL_WINDOW_INPUT_FOCUS)!=0);
+    thread_manager_init();
+    app_context_init();
+    stage_dispatchers_init();
+
+    // 原版 FUN_00471270：malloc 0x39724b8 建游戏数据对象（DAT_0051f65c）；
+    // FUN_00453460 每帧还会推进文字系统（DAT_004cf2ac）与 BGM（CSound）。
+    game_data_init();
+    storage_log("init: game_data ok");
+    // 4719c0 and 4719d8 are separate samples, both preceding App/FPS creation.
+    deadline=seconds();last_clock=deadline;
+    last_present=seconds();
+    // 453719..453736 clears the entire FPS object, including its +10 origin.
+    g_frame_fps=0;
+    fps_task=thread_create(draw_fps);fps_task->flags|=2;
+    thread_set_priority(fps_task,0x52);thread_enqueue_render(fps_task);
+    storage_log("init: text ok");
+    sound_init();
+    sound_set_se_enabled(storage_config().data[0x46]!=0);
+    sound_set_se_volume(storage_config().data[0x4b]);
+    storage_log("init: sound ok");
+
+    // 原版 FUN_00453db0：app 主线程进入 A 队列，优先级 1，flags bit1 置位启用。
+    Thread* app_thread = thread_create(app_logic_step);
+    thread_set_priority(app_thread, 1);
+    thread_set_ctx(app_thread, app_context());
+    thread_set_enabled(app_thread, true);
+    thread_enqueue_logic(app_thread);
+
+    initialized=true;
+    return SDL_APP_CONTINUE;
+}
+
+extern "C" SDL_AppResult SDL_AppIterate(void*) {
+    if (close_requested.exchange(false) && !(app_context()->runtime_flags & 0x180))
+        app_context()->runtime_flags |= 0x80;
+    if(g_requested_display_mode>=0) {
+        const int mode=g_requested_display_mode;
+        g_requested_display_mode=-1;
+        apply_display_mode(mode);
+    }
+    // 471a82..471d72: recover/request before either frame scheduler.
+    if (app_context()->next_state != 3 && !gfx_ready()) {
+        deadline=last_clock=last_present=seconds();
+        wait_ms(10);
+        return SDL_APP_CONTINUE;
+    }
+    const bool controlled=compare_enabled();
+    const auto& cfg=storage_config();
+    const int skip=cfg.data[0x48];
+    const bool interval_one=!controlled && gfx_present_interval_one() && skip==0;
+    double now=seconds();
+    if(!compare_unpaced() && !interval_one) {
+        // 472dd0: move the deadline past now, execute one logic step.
+        if(now<last_clock)deadline=now;
+        last_clock=now;
+        if((deadline-now)*1000.0>=1.5)wait_ms(1);
+        if(!(deadline<now)) {
+            // 472dd0 may return without running A; 471c6f still clears.
+            app_context()->runtime_flags&=~0x10u;
+            return SDL_APP_CONTINUE;
+        }
+        do {deadline+=step;}while(deadline<now);
+    }
+    {
+        if (!compare_wait_frame()) return SDL_APP_SUCCESS;
+        compare_visual_rng_logic();
+        // 471ada / 472e80 / 472fd9: flush and select camera 2 before A.
+        gfx_select_camera(2);
+        int32_t rc = thread_run_logic();
+        compare_end_frame();
+        if(rc<=0)return rc==0?SDL_APP_SUCCESS:SDL_APP_FAILURE;
+        ++draw_cycle;
+        if(draw_cycle>skip && gfx_begin()) {
+            gfx_clear();
+            thread_run_render();
+            gfx_end();
+            draw_cycle=0;
+            if(interval_one) {
+                // 472fd0: setting 1 sleeps only the budget preceding vblank.
+                now=seconds();
+                const double elapsed=now-last_present;
+                if(cfg.data[0x4d]==1 && elapsed>0 && elapsed<step) {
+                    const int delay=int((last_present+step-now)*1000.0-3.5);
+                    if(delay>0)wait_ms(delay);
+                }
+            }
+            anm_process_copy_requests(); // 472d18/472f57/473124: all three Present branches.
+            gfx_present();
+            if(interval_one)last_present=seconds();
+            // 4728a0 counts the logical frames represented by a presentation.
+            const double sampled=seconds();
+            if(sampled<fps_start)fps_start=sampled;
+            const double elapsed=sampled-fps_start;
+            if(elapsed>=1.0) {
+                fps_start+=elapsed; // 4728e7: advance by the measured window.
+                g_frame_fps=float(double(fps_frames)/elapsed);
+                replay_sample_slow_rate(g_frame_fps);
+                stage_session_fps_window_end();
+                fps_frames=0;
+            }
+            fps_frames+=skip+1;
+        }
+        // 471c19 / 471c6f: after this normal iteration, including skipped
+        // presentations. A pending/failed device recovery never reaches it.
+        app_context()->runtime_flags &= ~0x10u;
+    }
+    return SDL_APP_CONTINUE;
+}
+
+extern "C" void SDL_AppQuit(void*,SDL_AppResult) {
+    if(initialized) {
+        app_context_shutdown();compare_shutdown();stage_dispatchers_shutdown();
+        save_window_position();storage_config_save();sound_shutdown();thread_remove(fps_task);
+        text_destroy(text_manager());game_data_shutdown();anm_shutdown();thread_manager_shutdown();
+        input_devices_shutdown();gfx_shutdown();
+    }
+    dat_close();
+    SDL_DestroyWindow(g_sdl_window);SDL_Quit();
+}
+SDL_Window* platform_sdl_window() {return g_sdl_window;}

@@ -6,10 +6,12 @@
 #include <cstring>
 #include <vector>
 #include <filesystem>
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(TH18_SDL)
 #include <windows.h>
-#else
+#endif
+#ifdef TH18_SDL
 #include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_stdinc.h>
 #endif
 
 #include "cards/card_info.h"
@@ -31,7 +33,11 @@ bool g_score_loaded;
 
 #ifdef _WIN32
 void original_user_path(char* buf, size_t cap, const char* name) {
+#ifdef TH18_SDL
+    std::snprintf(buf,cap,"%s/ShanghaiAlice/th18/%s",SDL_getenv("APPDATA"),name);
+#else
     std::snprintf(buf,cap,"%s/ShanghaiAlice/th18/%s",std::getenv("APPDATA"),name);
+#endif
 }
 #endif
 
@@ -172,7 +178,7 @@ const char* storage_game_dir() { return g_game_dir; }
 
 void storage_set_user_dir(const char* dir) {
     char base[520];
-#ifdef _WIN32
+#ifndef TH18_SDL
     GetModuleFileNameA(nullptr, base, sizeof(base));
     *std::strrchr(base, '\\') = '\0';
 #else
@@ -184,11 +190,16 @@ void storage_set_user_dir(const char* dir) {
         std::snprintf(g_user_dir, sizeof(g_user_dir), "%s", dir);
     else
         std::snprintf(g_user_dir, sizeof(g_user_dir), "%s/%s", base, dir);
-    std::error_code error;
-    std::filesystem::create_directories(g_user_dir,error);
     char replay_dir[600];
     storage_user_path(replay_dir, sizeof(replay_dir), "replay");
+#ifdef TH18_SDL
+    SDL_CreateDirectory(g_user_dir);
+    SDL_CreateDirectory(replay_dir);
+#else
+    std::error_code error;
+    std::filesystem::create_directories(g_user_dir,error);
     std::filesystem::create_directories(replay_dir,error);
+#endif
 }
 
 const char* storage_user_dir() { return g_user_dir; }
@@ -360,7 +371,7 @@ void storage_log(const char* fmt, ...) {
     va_start(args, fmt);
     std::vsnprintf(line, sizeof(line), fmt, args);
     va_end(args);
-    FILE* fp = std::fopen(storage_user_path(path, sizeof(path), "log.txt"), "a");
+    FILE* fp = file_open(storage_user_path(path, sizeof(path), "log.txt"), "a");
     if (fp == nullptr)
         return;
     std::fprintf(fp, "%s\n", line);

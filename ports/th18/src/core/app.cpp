@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 
 #include "core/app.h"
@@ -14,12 +15,17 @@
 #include "presentation/anm.h"
 #include "presentation/text.h"
 #include "platform/gfx.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 #include "stage/background.h"
 #include "stage/session.h"
 #include "storage/storage.h"
 
 static AppContext g_app;
+// Only reset the context before workers start or after all of them have joined.
+static void reset_app_context() {
+    std::destroy_at(&g_app);
+    std::construct_at(&g_app);
+}
 static AppWorker g_worker;
 static std::recursive_mutex g_worker_lock;
 
@@ -193,7 +199,7 @@ AppContext* app_context() {
 
 void app_context_init() {
     anm_manager();
-    g_app = AppContext{};
+    reset_app_context();
     // 原版 FUN_00453db0 启动时把当前状态置 0xfffffffe，首帧请求状态 0 触发 case 0 建标题。
     g_app.state = 0xfffffffeu;
 }
@@ -241,7 +247,7 @@ void app_context_shutdown() {
     destroy_transition();
     trophy_shutdown();
     card_manager_shutdown();
-    g_app = AppContext{};
+    reset_app_context();
 }
 
 void app_advance_stage(int32_t next_stage) {
@@ -412,6 +418,7 @@ static uint32_t app_state_machine(AppContext* app) {
 ThreadStatus app_context_step(void* ctx) {
     // The platform A1 wrapper samples sound and input before this state step.
     anm_pump_resources();
+    title_finish_menu_loading();
     AppContext* app = static_cast<AppContext*>(ctx);
     if ((app->runtime_flags & 0x180) == 0x80 && !app_worker_busy()) app->next_state = 3;
     if (app->update_mode == 2) {

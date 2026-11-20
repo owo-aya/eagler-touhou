@@ -24,7 +24,7 @@
 #include "core/input.h"
 #include "core/rng.h"
 #include "core/x87.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 #include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "presentation/text.h"

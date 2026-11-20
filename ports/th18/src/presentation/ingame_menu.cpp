@@ -10,7 +10,7 @@
 #include "core/thread.h"
 #include "gameplay/score_data.h"
 #include "player/player.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 #include "presentation/anm.h"
 #include "presentation/pause_pages.h"
 #include "presentation/sound.h"

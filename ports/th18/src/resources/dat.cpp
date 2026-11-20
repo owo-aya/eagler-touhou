@@ -4,6 +4,9 @@
 #include <cstring>
 #include <cctype>
 #include <mutex>
+#if defined(_WIN32) && defined(TH18_SDL)
+#include <filesystem>
+#endif
 
 // th14 加密参数表（原版 0x4c5360，12 字节/项）：
 // 序号 = 条目名所有字节之和 & 7（sub_46ed10 计算方式与 thtk 一致）。
@@ -29,9 +32,17 @@ static const CryptParam kCryptParams[8] = {
 static DatFile g_dat;
 static std::recursive_mutex g_file_lock;
 
-static std::FILE* file_open_read(const char* path)
-{
-    return std::fopen(path,"rb");
+std::FILE* file_open(const char* path,const char* mode) {
+#if defined(_WIN32) && defined(TH18_SDL)
+    const std::wstring wide_mode(mode, mode + std::strlen(mode));
+    return _wfopen(std::filesystem::u8path(path).c_str(), wide_mode.c_str());
+#else
+    return std::fopen(path,mode);
+#endif
+}
+
+static std::FILE* file_open_read(const char* path) {
+    return file_open(path,"rb");
 }
 
 static bool file_seek(std::FILE* handle, int64_t offset, int origin)
@@ -540,7 +551,7 @@ bool file_exists(const char* path)
 
 bool file_write(const char* path, const void* data, size_t size)
 {
-    std::FILE* handle = std::fopen(path,"wb");
+    std::FILE* handle = file_open(path,"wb");
     if (!handle)
         return false;
     const bool ok = std::fwrite(data,1,size,handle)==size;
@@ -550,5 +561,9 @@ bool file_write(const char* path, const void* data, size_t size)
 
 bool file_delete(const char* path)
 {
+#if defined(_WIN32) && defined(TH18_SDL)
+    return _wremove(std::filesystem::u8path(path).c_str())==0;
+#else
     return std::remove(path)==0;
+#endif
 }

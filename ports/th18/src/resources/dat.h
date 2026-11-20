@@ -55,6 +55,8 @@ const DatEntry* dat_entry(int index);
 // sub_402060: 全游戏统一读入口；external=1 时绕开 DAT 直接读磁盘。
 // 返回 malloc 的缓冲（调用者 free）。
 void* file_read(const char* path, size_t* out_size, bool external);
+// SDL paths are UTF-8, including when the desktop C runtime uses wide paths.
+std::FILE* file_open(const char* path, const char* mode);
 bool file_exists(const char* path);
 bool file_write(const char* path, const void* data, size_t size);
 bool file_delete(const char* path);

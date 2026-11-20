@@ -1,4 +1,5 @@
 #include <SDL3/SDL.h>
+#include <atomic>
 #include <cstring>
 #include <initializer_list>
 
@@ -8,7 +9,8 @@
 #include "storage/storage.h"
 
 namespace {
-bool active;
+std::atomic<bool> active;
+std::atomic<bool> refresh_requested;
 int device;
 SDL_Gamepad* gamepads[4]{};
 SDL_Joystick* joystick;
@@ -94,13 +96,11 @@ uint32_t gamepad_buttons(SDL_Gamepad* pad) {
     if(SDL_GetGamepadButton(pad,SDL_GAMEPAD_BUTTON_DPAD_RIGHT)||SDL_GetGamepadAxis(pad,SDL_GAMEPAD_AXIS_LEFTX)>7848)bits|=8;
     return bits;
 }
-}
 
-int input_devices_init() {input_devices_refresh();return 0;}
-void input_set_application_active(bool value) {active=value;}
-int input_device_kind() {return device;}
-
-void input_devices_refresh() {
+// Only the main thread opens, samples and closes these handles. Title loading
+// and hotplug callbacks request a rescan before the next device read.
+void refresh_devices_if_requested() {
+    if (!refresh_requested.exchange(false)) return;
     for(auto& pad:gamepads)if(pad&&!SDL_GamepadConnected(pad)){SDL_CloseGamepad(pad);pad=nullptr;}
     if(joystick&&!SDL_JoystickConnected(joystick)){SDL_CloseJoystick(joystick);joystick=nullptr;}
     int count=0;auto* ids=SDL_GetJoysticks(&count);
@@ -112,6 +112,17 @@ void input_devices_refresh() {
     }
     SDL_free(ids);
 }
+} // namespace
+
+int input_devices_init() {
+    input_devices_refresh();
+    refresh_devices_if_requested();
+    return 0;
+}
+void input_set_application_active(bool value) {active=value;}
+int input_device_kind() {return device;}
+void input_devices_refresh() {refresh_requested.store(true);}
+
 void input_devices_shutdown() {
     for(auto& pad:gamepads)if(pad){SDL_CloseGamepad(pad);pad=nullptr;}
     if(joystick){SDL_CloseJoystick(joystick);joystick=nullptr;}
@@ -142,6 +153,7 @@ int input_read_keyboard(uint8_t* keys) {
 }
 
 int input_sample_config_button() {
+    refresh_devices_if_requested();
     for(auto key:config_keys)if(key_down(key)){device=2;return key;}
     uint32_t held=0;for(auto* pad:gamepads)if(pad)held|=gamepad_buttons(pad);
     for(int i=0;i<12;++i)if(held&buttons[i]){device=0;return i;}
@@ -177,6 +189,7 @@ uint32_t input_sample_device() {
         SDL_SetJoystickVirtualAxis(developer_gamepad,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,(held&0x20000)?32767:-32768);
         SDL_UpdateJoysticks();
     }
+    refresh_devices_if_requested();
     const auto* mappings=reinterpret_cast<const int16_t*>(storage_config().data+4);
     uint32_t bits=0;
     for(auto* pad:gamepads)if(pad){const auto held=gamepad_buttons(pad);bits|=(held&15)<<4;

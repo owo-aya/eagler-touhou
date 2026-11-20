@@ -47,7 +47,6 @@ namespace {
 constexpr int kResourceSlots = 33;
 std::recursive_mutex g_anm_lock;
 bool g_anm_lock_enabled;
-uint8_t g_anm_lock_depth;
 AnmVm* g_independent_head;
 AnmVm* g_independent_tail;
 
@@ -474,18 +473,15 @@ void build_scripts(AnmResource* res)
 AnmResource* load_resource(int index, const char* name)
 {
     storage_log("anm: load %s idx=%d", name, index);
-    AnmManager* manager = anm_manager();
-    storage_log("anm: manager ok");
-    AnmResource* res = static_cast<AnmResource*>(calloc(1, sizeof(AnmResource)));
+    AnmResource* res = new AnmResource{};
     res->index = static_cast<uint32_t>(index);
     std::strcpy(reinterpret_cast<char*>(res->name), name);
     storage_log("anm: res ok name_off=%d", static_cast<int>(offsetof(AnmResource, name)));
-    manager->resources[index] = res;
-
-    if (anm_load_file(res, name) != 0) {
-        std::free(res); // 4867e0 leaves the published slot unchanged on CPU-load failure.
+    anm_manager()->resources.publish(index, res); // 486849, before CPU parsing.
+    // 486870 returns null without clearing the slot. Keep its empty shell
+    // alive for the existing-slot branch and reclaim it with the slot.
+    if (anm_load_file(res, name) != 0)
         return nullptr;
-    }
     storage_log("anm: load_file ok segs=%u sprites=%u scripts=%u", res->segment_count,
                 res->sprite_count, res->script_count);
     return res;
@@ -518,7 +514,7 @@ AnmManager* anm_manager()
 
     g_anm_lock_enabled = true;
     g_manager = static_cast<AnmManager*>(calloc(1, sizeof(AnmManager)));
-    g_manager->resources = static_cast<AnmResource**>(calloc(kResourceSlots, sizeof(AnmResource*)));
+    g_manager->resources.slots = new std::atomic<AnmResource*>[kResourceSlots]{};
     for(auto& request:g_manager->copy_requests)request.resource_index=-1; // 483b29..483b3e.
     g_manager->queue_id = 1;
     g_manager->color_r = 0x80;
@@ -618,7 +614,7 @@ AnmResource* anm_get(int index, const char* name)
         return res;
     res = load_resource(index, name);
     if (res == nullptr) return nullptr;
-    res->upload_state = 1;
+    res->upload_state = 1; // CPU payload is ready for A1.
     while (!(app_context()->runtime_flags & 0x180)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (res->upload_state == 0) break;
@@ -626,9 +622,8 @@ AnmResource* anm_get(int index, const char* name)
     return res;
 }
 
-void anm_upload_step(AnmManager* manager, AnmResource* res)
+static void anm_upload_step(AnmResource* res, uint32_t segment)
 {
-    const uint32_t segment = res->upload_state - 1;
     if(gfx_upload_anm_segment(res->segments[segment],res->segment_textures[segment])<0) {res->upload_state=0;return;} // 4869c1, no Session failure.
     build_segment_sprites(res, segment);
     if (segment + 1 == res->segment_count) {
@@ -642,24 +637,26 @@ void anm_upload_step(AnmManager* manager, AnmResource* res)
 void anm_pump_resources() {
     for (int i = 0; i < kResourceSlots; ++i) {
         AnmResource* resource = g_manager->resources[i];
-        if (resource && resource->upload_state != 0) {
-            anm_upload_step(g_manager, resource);
+        if (resource == nullptr) continue;
+        const int32_t state = resource->upload_state;
+        if (state > 0) {
+            anm_upload_step(resource, state - 1);
             break;
         }
     }
 }
 
 void anm_lock() {
-    if (g_anm_lock_enabled) { g_anm_lock.lock(); ++g_anm_lock_depth; }
+    if (g_anm_lock_enabled) g_anm_lock.lock();
 }
 void anm_unlock() {
-    if (g_anm_lock_enabled) { g_anm_lock.unlock(); --g_anm_lock_depth; }
+    if (g_anm_lock_enabled) g_anm_lock.unlock();
 }
 void anm_shutdown() {
     while (g_manager->queue_head) anm_vm_free(static_cast<AnmVm*>(g_manager->queue_head));
     while (g_manager->queue_head2) anm_vm_free(static_cast<AnmVm*>(g_manager->queue_head2));
     for (int i = 0; i < kResourceSlots; ++i) anm_release_resource(i);
-    std::free(g_manager->resources);
+    delete[] g_manager->resources.slots;
     std::free(g_manager);
     g_manager = nullptr;
     g_anm_lock_enabled = false;
@@ -3542,10 +3539,13 @@ bool anm_execute_script(AnmVm* vm)
 void anm_mark_resource_vms(int index)
 {
     // 488da0 marks both queues; A0b/A22 retire them in their normal traversal.
+    const AnmResource* resource = anm_manager()->resources[index];
+    if (resource == nullptr) return;
+    const int32_t resource_id = static_cast<int32_t>(resource->index);
     for (void* head : {anm_manager()->queue_head, anm_manager()->queue_head2})
         for (auto* vm = static_cast<AnmVm*>(head); vm != nullptr;
              vm = static_cast<AnmVm*>(vm->node_next))
-            if (vm->anm_index == index || vm->anm_table_index == index)
+            if (vm->anm_index == resource_id || vm->anm_table_index == resource_id)
                 vm->flags3 = (vm->flags3 & ~0x100u) | 0x80u;
 }
 
@@ -3553,7 +3553,8 @@ void anm_release_resource(int index)
 {
     AnmResource* resource = anm_manager()->resources[index];
     if (resource == nullptr) return; // 486fe0: fixed-slot release includes empty slots.
-    anm_mark_resource_vms(index);
+    if (resource->file_data != nullptr) // 486ff1 checks the CPU payload before 488da0.
+        anm_mark_resource_vms(index);
     for (uint32_t i = 0; i < resource->segment_count; ++i)
         if (resource->segment_textures[i])
             gfx_release_texture(resource->segment_textures[i]);
@@ -3564,8 +3565,8 @@ void anm_release_resource(int index)
     std::free(resource->segments);
     std::free(resource->vms);
     std::free(resource->file_data);
-    std::free(resource);
-    anm_manager()->resources[index] = nullptr;
+    anm_manager()->resources.publish(index, nullptr);
+    delete resource;
 }
 
 void anm_delete_independent(int resource_index)

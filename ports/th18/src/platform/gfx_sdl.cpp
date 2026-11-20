@@ -1,5 +1,5 @@
 #include "platform/gfx.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 #include "platform/texture_pixels.h"
 #include "presentation/anm.h"
 #include "resources/anm_file.h"
@@ -56,7 +56,7 @@ struct Texture {
 struct Depth {GLuint id;int references=1;};
 SDL_GLContext context;
 void* window_handle;
-HMODULE d3dx_math;
+SDL_SharedObject* d3dx_math;
 Texture *scene,*sample,*bound_texture;
 Depth* depth_surface;
 GLuint program,vertices,vertex_array;
@@ -236,7 +236,7 @@ bool gfx_init(void* hwnd) {
     pGenBuffers(1,&vertices);pGenVertexArrays(1,&vertex_array);
     glDisable(GL_DITHER);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_PACK_ALIGNMENT,1);
     // CPU D3DX matrix routines remain until their original rounding is ported.
-    d3dx_math=LoadLibraryA("d3dx9_43.dll");
+    d3dx_math=SDL_LoadObject("d3dx9_43.dll");
     x87_set_control(0x007f); // Original D3D CreateDevice changes the main thread's x87 control.
     create_scene();reset_state();
     return true;
@@ -256,7 +256,7 @@ bool gfx_ready() {
 }
 void gfx_shutdown() {
     release_scene();pDeleteBuffers(1,&vertices);pDeleteVertexArrays(1,&vertex_array);pDeleteProgram(program);
-    FreeLibrary(d3dx_math);SDL_GL_DestroyContext(context);
+    SDL_UnloadObject(d3dx_math);SDL_GL_DestroyContext(context);
 }
 bool gfx_begin() {
     if(reset_pending)return false;

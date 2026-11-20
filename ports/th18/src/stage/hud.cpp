@@ -11,7 +11,7 @@
 #include "core/game_session.h"
 #include "core/app.h"
 #include "player/player.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 #include "presentation/anm.h"
 #include "presentation/text.h"
 #include "presentation/sound.h"

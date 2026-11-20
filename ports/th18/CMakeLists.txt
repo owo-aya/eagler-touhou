@@ -15,14 +15,12 @@ if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
 endif()
 
 set(TH18_SOURCES
-    src/main.cpp
     src/dev/compare.cpp
     src/core/app.cpp
     src/core/frame.cpp
     src/core/input.cpp
     src/core/rng.cpp
     src/core/thread.cpp
-    src/platform/win32_app.cpp
     src/platform/gfx_common.cpp
     src/platform/texture_pixels.cpp
     src/resources/dat.cpp
@@ -78,9 +76,11 @@ if(TH18_PLATFORM STREQUAL "sdl")
     set(FT_DISABLE_HVF ON)
     add_subdirectory("${FREETYPE_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/freetype" EXCLUDE_FROM_ALL)
     target_compile_options(freetype PRIVATE "$<$<C_COMPILER_ID:MSVC>:/utf-8>")
-    list(APPEND TH18_SOURCES src/platform/sdl_input.cpp src/platform/gfx_sdl.cpp src/platform/audio_sdl.cpp src/platform/text_freetype.cpp)
+    list(APPEND TH18_SOURCES src/platform/sdl_main.cpp src/platform/sdl_app.cpp
+        src/platform/sdl_input.cpp src/platform/gfx_sdl.cpp src/platform/audio_sdl.cpp src/platform/text_freetype.cpp)
 else()
-    list(APPEND TH18_SOURCES src/platform/input.cpp src/platform/gfx.cpp src/platform/texture.cpp src/platform/audio_native.cpp src/platform/text_native.cpp)
+    list(APPEND TH18_SOURCES src/main.cpp src/platform/win32_app.cpp
+        src/platform/input.cpp src/platform/gfx.cpp src/platform/texture.cpp src/platform/audio_native.cpp src/platform/text_native.cpp)
 endif()
 
 add_executable(th18 WIN32 ${TH18_SOURCES})

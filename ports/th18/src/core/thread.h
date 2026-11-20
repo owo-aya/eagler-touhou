@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 
 // 原版线程对象（ThreadInf，大小 0x28，RTTI vtable 0x4b49c4，构造函数 FUN_00402af0）。
@@ -27,7 +28,7 @@ enum ThreadStatus : int32_t {
 
 struct Thread {
     int32_t priority;
-    volatile uint32_t flags;
+    std::atomic<uint32_t> flags;
     ThreadStatus (*step)(void* ctx);
     void (*on_enqueue)(void);
     void (*on_paused)(void* ctx);

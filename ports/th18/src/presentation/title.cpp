@@ -1,6 +1,7 @@
 #include "presentation/title.h"
-#include "platform/win32_app.h"
+#include "platform/app.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -35,17 +36,27 @@
 struct TitleScene {
     AppWorker worker;
     AnmResource* signature_resource;
-    volatile int signature_ready;
-    volatile int text_ready;
+    std::atomic<int> signature_ready;
+    std::atomic<int> text_ready;
     AnmVm* signature;
     Thread* logic_thread;
     Thread* render_thread;
-    volatile int frames;
-    volatile bool ready;
+    std::atomic<int> frames;
+    std::atomic<bool> ready;
+    bool signature_retired;
+};
+
+enum class TitleMenuLoad {
+    Pending,
+    Ready,
+    FailedToTitle,
+    FailedToExit,
+    Dispatched
 };
 
 struct TitleMenu {
     AppWorker worker;
+    std::atomic<TitleMenuLoad> load_result;
     TitleScene* scene;
     AnmResource* anm;
     AnmResource* anm_v;
@@ -1335,11 +1346,11 @@ ThreadStatus title_menu_logic_step(void* ctx)
     }
     if (menu->state == 0) {
         menu->render_thread->flags |= 2; // 464ed0 enables B4b on its first state dispatch.
-        if (menu->scene->frames < 0xb4)
-            return THREAD_CONTINUE;
         text_loading_stop();
-        anm_vm_free(menu->scene->signature);
-        menu->scene->signature = nullptr;
+        if (menu->scene != nullptr) {
+            anm_vm_free(menu->scene->signature);
+            menu->scene->signature = nullptr;
+        }
         if (app->demo_playback) {
             // 464ed0 case 0: demo returns to main, restoring the title rank.
             app->demo_playback = false;
@@ -1530,7 +1541,7 @@ ThreadStatus title_menu_render_step(void* ctx)
 } // namespace
 
 static AppWorker g_front_worker;
-static volatile bool g_front_ready;
+static std::atomic<bool> g_front_ready;
 static unsigned front_worker(void*) {
     anm_get(5, "front.anm"); // 43a870 passes the string at 4b65b4.
     g_front_ready = true;
@@ -1562,21 +1573,27 @@ static unsigned title_worker(void* context) {
     return 0;
 }
 static unsigned menu_worker(void* context) {
+    auto* menu = static_cast<TitleMenu*>(context);
     if (!compare_load_enter()) {
+        menu->load_result = TitleMenuLoad::Dispatched;
         compare_load_leave();
         return 0;
     }
-    auto* menu = static_cast<TitleMenu*>(context);
     menu->anm = anm_get(16, "title.anm");
-    menu->anm_v = anm_get(17, "title_v.anm");
-    input_devices_refresh();
-    app_context()->extra_ending_view = -1;
-    if (menu->scene != nullptr) {
-        while (menu->scene->frames < 180 && !(app_context()->runtime_flags & 0x180)) std::this_thread::sleep_for(std::chrono::milliseconds(16));
-        anm_release_resource(1);
+    if (menu->anm != nullptr) menu->anm_v = anm_get(17, "title_v.anm");
+    if (menu->anm == nullptr || menu->anm_v == nullptr) {
+        storage_log("title: failed to load %s", menu->anm == nullptr ? "title.anm" : "title_v.anm");
+        menu->load_result = (app_context()->runtime_flags & 0x800u) != 0
+            ? TitleMenuLoad::FailedToTitle : TitleMenuLoad::FailedToExit; // 464c8d–464c9e
+    } else {
+        input_devices_refresh();
+        app_context()->extra_ending_view = -1;
+        if (menu->scene != nullptr) {
+            while (menu->scene->frames < 180 && !(app_context()->runtime_flags & 0x180))
+                std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+        menu->load_result = TitleMenuLoad::Ready;
     }
-    menu->logic_thread->flags |= 2;
-    platform_set_frame_wait_slot(1); // 464c6e: publish menu pacing after enabling A8.
     menu->worker.working = 0;
     menu->worker.done = 1;
     compare_load_leave();
@@ -1608,6 +1625,7 @@ void title_scene_destroy(TitleScene* scene)
     thread_remove(scene->logic_thread);
     thread_remove(scene->render_thread);
     anm_vm_free(scene->signature);
+    if (!scene->signature_retired) anm_release_resource(1);
     delete scene;
 }
 
@@ -1619,9 +1637,29 @@ void title_compare_state(uint32_t& state, uint32_t& substate) {
 
 bool title_compare_loading() {
     auto* menu = static_cast<TitleMenu*>(app_context()->title_menu);
-    if (menu == nullptr || (menu->logic_thread->flags & 2u) != 0) return false;
+    if (menu == nullptr || menu->load_result != TitleMenuLoad::Pending) return false;
     auto* scene = static_cast<TitleScene*>(app_context()->title_obj);
     return scene == nullptr || scene->frames >= 180;
+}
+
+void title_finish_menu_loading() {
+    auto* menu = static_cast<TitleMenu*>(app_context()->title_menu);
+    if (menu == nullptr) return;
+    const TitleMenuLoad result = menu->load_result;
+    if (result == TitleMenuLoad::Pending || result == TitleMenuLoad::Dispatched) return;
+    menu->load_result = TitleMenuLoad::Dispatched;
+    if (result != TitleMenuLoad::Ready) {
+        app_context()->next_state = result == TitleMenuLoad::FailedToTitle ? 2u : 3u;
+        return;
+    }
+    if (menu->scene != nullptr && !menu->scene->signature_retired) {
+        // 464b80 retires the signature before publishing A8. SDL textures
+        // belong to the main thread, so A1 completes this part of loading.
+        anm_release_resource(1);
+        menu->scene->signature_retired = true;
+    }
+    thread_set_enabled(menu->logic_thread, true);
+    platform_set_frame_wait_slot(1); // 464c6e
 }
 
 TitleMenu* title_menu_create()
