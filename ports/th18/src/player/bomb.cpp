@@ -73,21 +73,15 @@ AnmVm* create_vm(int script, const float* pos, AnmVm** owner) {
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000;
     position_vm(vm, pos);
+    vm->rot_z = 0.0f;
     anm_vm_update_self(vm);
+    vm->node_flags = 0;
     anm_queue_add(vm);
     // 488350 -> A22. An earlier Bomb's fading VM keeps its own lifetime when
     // its handle slot is reused; deleting it must not clear the replacement.
     if (owner && *owner) anm_manage_vm(*owner, nullptr);
     anm_manage_vm(vm, owner);
     return vm;
-}
-
-void invulnerable(int frames) {
-    g_player->invuln = frames;
-    g_player->invuln_value = static_cast<float>(frames);
-    g_player->anim_id = frames - 1;
-    g_player->flags_47780 = 0;
-    g_player->flags_47784 |= 1;
 }
 
 // 420f80: world position through +5bc, without screen origin or coordinate scale.
@@ -166,7 +160,7 @@ stage::Enemy* nearest_enemy(float x, float y) {
 }
 
 void update_reimu() {
-    invulnerable(40);
+    player_invulnerability(g_player, 40);
     if (g_secondary) position_vm(g_secondary, &g_player->x);
     if (g_timer != g_previous_timer && g_timer == 0) {
         // 421a07: advance and wrap the single-precision phase after each orb.
@@ -267,7 +261,7 @@ void update_reimu() {
 }
 
 void update_marisa() {
-    invulnerable(40);
+    player_invulnerability(g_player, 40);
     if (!g_primary) {
         if (g_secondary) anm_set_label(g_secondary, 1);
         g_active = false;
@@ -333,7 +327,7 @@ void update_sakuya() {
 }
 
 void update_sanae() {
-    invulnerable(40);
+    player_invulnerability(g_player, 40);
     if (!g_primary) {
         if (g_secondary) anm_set_label(g_secondary, 1);
         g_active = false;
@@ -405,6 +399,7 @@ void bomb_begin_run(int player) {
     g_player_id = player;
     g_active = g_card_active = false;
     g_spell_penalty = false;
+    g_enhanced = false; // 41ff69, constructor of the per-stage Bomb owner.
     g_primary = g_secondary = nullptr;
     std::memset(g_orbs, 0, sizeof(g_orbs));
     g_task = thread_create(update);
@@ -448,65 +443,73 @@ bool bomb_available() {
            stage::g_enemy_manager && stage::g_enemy_manager->count != 0;
 }
 
-static void start_bomb() {
+static void start_bomb(bool consume_bomb) {
     g_active = true;
-    // 4203bc/410ed3 latch Bomb+68 before the character activation callback.
-    if (spell_active_after_grace()) g_spell_penalty = true;
-    g_enhanced = card_manager_owned(MagicScroll);
-    card_passive_clear_damage_events();
-    ++stage::g_enemy_manager->field40;
-    stage::g_enemy_manager->field44 = 0;
     g_time = 0;
     g_timer = 0;
     g_previous_timer = -1;
-    g_angle = -kPi / 2;
-    std::memcpy(g_pos, &g_player->x, sizeof(g_pos));
+    if (consume_bomb) status_sub_bomb(&g_status);
+    // 4203bc/410ed3 latch Bomb+68 before the character activation callback.
+    if (spell_active_after_grace()) g_spell_penalty = true;
     sound_play_se_at(44, g_player->x);
+    std::memcpy(g_pos, &g_player->x, sizeof(g_pos));
     switch (g_player_id) {
     case 0:
         sound_play_se(49);
         spell_on_sun_card(); // 421450..42147e: activation event, not every tick.
+        ++stage::g_enemy_manager->field40;
+        // 421489 replaces the orb array. Fading VMs stay in the ANM queue.
+        for (ReimuOrb& orb : g_orbs) {
+            if (orb.vm) anm_manage_vm(orb.vm, nullptr);
+            orb = {};
+        }
         create_vm(37, g_pos, &g_secondary);
         break;
     case 1:
+        g_angle = -kPi / 2;
         sound_play_se(49);
         create_vm(g_enhanced ? 29 : 22, g_pos, &g_primary);
         spell_on_sun_card(); // 42061e..42064c
+        player_invulnerability(g_player, 120);
+        ++stage::g_enemy_manager->field40;
         stage_bomb_shake(3, 60, g_enhanced ? 420 : 240, 30);
         create_vm(36, g_pos, &g_secondary);
         g_player->flags_4779c |= 4;
-        invulnerable(120);
         break;
     case 2: {
-        sound_play_se(51);
         const float pos[] = {0, 0, 0};
         spell_on_sun_card(); // 422621..42266c
+        ++stage::g_enemy_manager->field40;
+        player_invulnerability(g_player, g_enhanced ? 300 : 180);
         create_vm(g_enhanced ? 25 : 22, pos, &g_primary);
         create_vm(g_enhanced ? 24 : 21, g_pos, &g_secondary);
-        invulnerable(g_enhanced ? 300 : 180);
+        sound_play_se(51);
         break;
     }
     case 3:
+        g_angle = -kPi / 2;
         sound_play_se(30);
         create_vm(g_enhanced ? 21 : 17, g_pos, &g_primary);
         create_vm(25, g_pos, &g_secondary);
-        invulnerable(110);
+        player_invulnerability(g_player, 110);
         spell_on_sun_card(); // 42316a..4231b6
+        ++stage::g_enemy_manager->field40;
         stage_bomb_shake(3, 60, 240, 30);
         break;
     }
+    card_passive_clear_damage_events();
+    stage::g_enemy_manager->field44 = 0;
 }
 
 bool bomb_try_activate() {
     if (!bomb_available() || g_card_active) return false;
-    g_status.unk_07c = std::min(g_status.unk_07c - 1, g_status.unk_088);
-    start_bomb();
+    start_bomb(true);
     return true;
 }
 
 bool bomb_activate_from_card() {
     if (!g_task || g_active || g_card_active) return false;
-    start_bomb();
+    start_bomb(false);
     return true;
 }
 
@@ -521,3 +524,4 @@ void bomb_marisa_hit(const float* pos) {
 int bomb_elapsed_frames() { return g_timer; }
 bool bomb_spell_penalty() { return g_spell_penalty; }
 void bomb_set_card_active(bool active) { g_card_active = active; }
+void bomb_enable_magic_scroll() { g_enhanced = true; }

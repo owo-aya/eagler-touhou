@@ -38,6 +38,8 @@ void input_update(uint32_t raw_bits);
 const InputState& input_state();
 FrameInput input_frame();
 void input_battle_update(uint32_t raw_bits);
+void input_battle_set_held(uint32_t held); // 462940: auto-focus modifies held after edges/history.
+void input_battle_latch_previous(); // 462abe: latch held even when the next frame is EOF/FFFF.
 void input_battle_reset();
 void input_battle_clear();
 const InputState& input_battle_state();

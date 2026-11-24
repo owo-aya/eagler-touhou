@@ -20,6 +20,8 @@
 #include "stage/stage.h"
 
 namespace laser {
+static bool segment_intersection(float ax,float ay,float bx,float by,
+                                 float cx,float cy,float dx,float dy,float& x,float& y);
 namespace {
 constexpr float pi=3.14159265358979323846f;
 struct Path {
@@ -50,7 +52,7 @@ struct Laser : Object {
     uint32_t effects;Extra effect[32];float effect_time[32];
     float accel_x,accel_y,turn_angle,turn_speed,reflection_speed;int turn_count;
     int cursor,jump_count,type,color;
-    float outside,delay,immune,state_time,graze_time,age;
+    float outside,delay,immune,age;
     std::vector<CurveNode> nodes;
     std::vector<CurveVertex> vertices;
     BeamData* beam;
@@ -66,7 +68,7 @@ float wrap(float a) {
 float aim(float x,float y){const float dx=g_player->x-x,dy=g_player->y-y;return dx==0 && dy==0?pi*0.5f:std::atan2(dy,dx);}
 void position_vm(AnmVm* vm,float x,float y,float z=0){vm->pos_x=x;vm->pos_y=y;vm->pos_z=z;}
 AnmVm* new_vm(Laser* l,int callback) {
-    auto* vm=anm_vm_alloc(static_cast<AnmResource*>(manager->bullet_anm));
+    auto* vm=anm_vm_alloc_raw(static_cast<AnmResource*>(manager->bullet_anm));
     vm->sprite_callback=callback;
     if(callback!=0)vm->callback_object=l;
     return vm;
@@ -114,7 +116,7 @@ Extra* extras(Laser& l) {
 }
 int transform_se(const Laser& l){return l.kind==Type::Line?l.line.transform_se:l.kind==Type::Infinite?l.infinite.transform_se:l.curve.transform_se;}
 void transform_sound(const Laser& l){const int se=transform_se(l);if(se>=0)sound_play_se(se);}
-void fire_extra(Laser& l,const Extra& x,const Extra& next);
+void fire_extra(Laser& l,const Extra& x);
 
 // 452c90 keeps both trig results in x87 until after the radius multiplication.
 // Shared by Line/Curve motion construction and the axis cancellation callbacks.
@@ -156,7 +158,7 @@ void line_extras(Laser& l) {
             case 0x400:l.state=3;break;
             case 0x800:sound_play_se_at(x.i[0],l.x);break;
             case 0x1000:l.effects|=0x1000;break;
-            case 0x2000:fire_extra(l,x,l.line.extras[l.cursor++]);break;
+            case 0x2000:fire_extra(l,x);break;
             case 0x8000:l.label=x.i[0];break;
             case 0x10000:
                 // 4494f0: the first encounter jumps even when the count is one.
@@ -177,21 +179,33 @@ void line_extras(Laser& l) {
             const Extra& x=l.effect[bit];float& time=l.effect_time[bit];bool end=false;
             if(flag==4) {
                 if(time>=x.i[0])end=true;
-                else {l.speed+=x.f[0]*stage::g_speed_scale;l.vx+=l.accel_x*stage::g_speed_scale;l.vy+=l.accel_y*stage::g_speed_scale;if(l.vx!=0||l.vy!=0)l.angle=std::atan2(l.vy,l.vx);time+=stage::g_speed_scale;}
+                else {
+                    l.speed+=x.f[0]*stage::g_speed_scale;
+                    l.vx+=l.accel_x*stage::g_speed_scale;l.vy+=l.accel_y*stage::g_speed_scale;
+                    if(std::fabs(l.vx)>0.0001f || std::fabs(l.vy)>0.0001f)
+                        l.angle=float(std::atan2(double(l.vy),double(l.vx)));
+                    time+=timer_step;
+                }
             } else if(flag==0x10 && x.i[2]==0) {
                 // 44a1f0: multiply/divide/subtract in that order; turns keep the raw angle.
                 if(time<x.i[0]) {const float v=l.speed-(time*l.speed)/float(x.i[0]);polar(l.angle,v,&l.vx);time+=timer_step;}
                 else {transform_sound(l);l.angle+=l.turn_angle;l.speed=l.turn_speed;polar(l.angle,l.speed,&l.vx);time=0;end=++l.turn_count>=x.i[1];if(!end)time+=timer_step;}
             } else if(flag==0x40) {
-                const float c=std::cos(l.angle),s=std::sin(l.angle),tx=l.x+c*l.length,ty=l.y+s*l.length;
+                float tip[2];polar(l.angle,l.length,tip);
+                const float tx=l.x+tip[0],ty=l.y+tip[1];
                 const bool edges[]={ty<0 && (x.i[1]&1),ty>448 && (x.i[1]&2),tx<-192 && (x.i[1]&4),tx>192 && (x.i[1]&8)};
+                constexpr float boundary[4][4]={{-256,0,256,0},{-256,448,256,448},
+                                                {-192,-192,-192,640},{192,-192,192,640}};
                 for(int edge=0;edge<4;++edge)if(edges[edge]) {
-                    LineArgs a=l.line;a.offset=0;a.speed=l.reflection_speed;a.pos[2]=0;
-                    if(edge<2){const float y=edge==0?0.0f:448.0f;a.pos[0]=l.x+c*(y-l.y)/s;a.pos[1]=y;a.angle=-l.angle;}
-                    else{const float xx=edge==2?-192.0f:192.0f;a.pos[0]=xx;a.pos[1]=l.y+s*(xx-l.x)/c;a.angle=wrap(-l.angle-pi);}
-                    if((x.i[1]&0x10)==0)create_laser(0,&a);end=true;
+                    end=true;
+                    if(x.i[1]&0x10)continue;
+                    const auto& side=boundary[edge];
+                    segment_intersection(side[0],side[1],side[2],side[3],tx,ty,l.x,l.y,l.line.pos[0],l.line.pos[1]);
+                    l.line.pos[2]=0;l.line.angle=edge<2?-l.angle:wrap(-l.angle-pi);
+                    l.line.speed=l.reflection_speed;l.line.offset=0;
+                    create_laser(0,&l.line);
                 }
-            } else if(flag==0x80000000u) {if(int(time)<1)end=true;else time-=stage::g_speed_scale;}
+            } else if(flag==0x80000000u) {if(int(time)<1)end=true;else time-=timer_step;}
             if(end){l.effects&=~flag;if(flag==0x40)transform_sound(l);completed=true;}
         }
         if(had_effects && l.immune!=0)--l.immune;
@@ -276,23 +290,53 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
     return count;
 }
 
+// 403bc0 intersects the laser axis with a perpendicular through the player.
+void graze_axis(float x,float y,float angle) {
+    float axis[2],normal[2];
+    polar(angle,10.0f,axis);
+    polar(wrap(angle+pi*0.5f),10.0f,normal);
+    if(std::fabs(axis[0])<0.01f) {
+        const float slope=normal[1]/normal[0];
+        const float intercept=g_player->y-slope*g_player->x;
+        stage::player_graze(x,slope*x+intercept);
+    } else {
+        const float slope=axis[1]/axis[0];
+        const float intercept=y-slope*x;
+        if(std::fabs(normal[0])<0.01f) {
+            stage::player_graze(g_player->x,slope*g_player->x+intercept);
+        } else {
+            const float normal_slope=normal[1]/normal[0];
+            const float delta=(g_player->y-normal_slope*g_player->x)-intercept;
+            const float divisor=slope-normal_slope;
+            stage::player_graze(delta/divisor,(delta*slope)/divisor+intercept);
+        }
+    }
+}
+
+void advance_graze_clock(Object& l) {
+    l.graze_clock_source=0;
+    l.graze_previous=l.graze_current;
+    const float speed=stage::g_speed_scale;
+    if(speed>0.99f && speed<1.01f){++l.graze_current;l.graze_fraction+=1;}
+    else {l.graze_fraction+=speed;l.graze_current=int(l.graze_fraction);}
+}
+
 void axis_collision(Laser& l,bool query) {
     if(l.kind==Type::Infinite && l.state!=4 && l.state!=2)return;
     if(l.length<=16 || (l.kind==Type::Line && l.width<=3))return;
-    const float fraction=l.kind==Type::Infinite?0.9f:(l.line.flags&2)?1.0f:0.8f;
-    const float start=l.kind==Type::Line && (l.line.flags&2)==0?l.length*0.1f:0;
-    const float c=std::cos(l.angle),s=std::sin(l.angle);
-    const float dx=g_player->x-l.x-c*start,dy=g_player->y-l.y-s*start;
-    const float along=c*dx+s*dy;
-    const float width=l.width<32?l.width*0.5f:l.kind==Type::Line?(l.width-16)*0.5f:l.width-(l.width+16)/3;
-    // 403bc0 projects onto the infinite axis, including graze points beyond an end.
-    const float px=l.x+c*(start+along);
-    const float py=l.y+s*(start+along);
-    const int collision=player_collision_line(l.x+c*start,l.y+s*start,l.angle,l.length*fraction,width,query);
+    float x=l.x,y=l.y,length=l.length;
+    if(l.kind==Type::Infinite)length*=0.9f;
+    else if((l.line.flags&2)==0) {
+        float offset[2];polar(l.angle,l.length/10.0f,offset);
+        x+=offset[0];y+=offset[1];length=(length*4.0f)/5.0f;
+    }
+    const float width=l.width<32?l.width*0.5f:
+        l.kind==Type::Line?l.width-(l.width+16)*0.5f:l.width-(l.width+16)/3;
+    const int collision=player_collision_line(x,y,l.angle,length,width,query);
     if(collision==1)cancel_axis(l,g_player->x,g_player->y,32,32,0,0,true,1);
     else if(collision==2) {
-        if(int(l.graze_time)%3==0)stage::player_graze(px,py);
-        l.graze_time+=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
+        if(l.graze_current%3==0)graze_axis(x,y,l.angle);
+        advance_graze_clock(l);
     }
 }
 
@@ -300,53 +344,85 @@ bool update_line(Laser& l) {
     line_extras(l);
     if(l.length<l.line.max_length)l.length=std::min(l.length+l.speed*stage::g_speed_scale,l.line.max_length);
     else {
-        l.traveled+=l.speed*stage::g_speed_scale;l.x+=l.vx*stage::g_speed_scale;l.y+=l.vy*stage::g_speed_scale;
+        l.traveled+=l.speed*stage::g_speed_scale;
+        l.x+=l.vx*stage::g_speed_scale;l.y+=l.vy*stage::g_speed_scale;l.z+=l.vz*stage::g_speed_scale;
         if(l.line.end_travel>0 && l.traveled+l.length>l.line.end_travel) {
             l.length=l.line.max_length=l.line.end_travel-l.traveled;if(l.length<=0)return true;
         }
     }
-    const float tx=l.x+std::cos(l.angle)*l.length,ty=l.y+std::sin(l.angle)*l.length;
-    const bool out0=l.x<=-192-l.width||l.x>=192+l.width||l.y<=-l.width||l.y>=448+l.width;
-    const bool out1=tx<=-192-l.width||tx>=192+l.width||ty<=-l.width||ty>=448+l.width;
-    if(int(l.outside)<1 && int(l.delay)<1 && out0 && out1)return true;
+    if(int(l.outside)<1 && int(l.delay)<1) {
+        float tip[2];polar(l.angle,l.length,tip);
+        const auto inside=[&](float x,float y) {
+            return x+l.width>-192 && x-l.width<192 && y+l.width>0 && y-l.width<448;
+        };
+        if(!inside(l.x,l.y) && !inside(l.x+tip[0],l.y+tip[1]))return true;
+    }
     const float timer_step=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
     if(int(l.outside)>0)l.outside-=timer_step;if(int(l.delay)>0)l.delay-=timer_step;
+    axis_collision(l,false);
+    l.body->flags2|=8u;
     l.body->scale_x=l.width/l.body->sprite_h;l.body->scale_y=l.length/l.body->sprite_w;
-    anm_vm_update(l.body);anm_vm_update(l.tip);if(l.traveled==0)anm_vm_update(l.start);
-    axis_collision(l,false);return false;
+    anm_vm_update_self(l.body);
+    if(l.traveled==0)anm_vm_update_self(l.start);
+    anm_vm_update_self(l.tip);
+    return false;
+}
+
+void reset_laser_clock(Object& l) {
+    if (!(l.wave_flags&1u)) {l.field24=0;l.wave_flags|=1u;}
+    l.wave0=-1;l.wave1=0;l.wave_frac=0;
+}
+
+void add_axis_offset(Laser& l,float angle,float distance) {
+    if(distance!=0) {
+        float offset[2];polar(angle,distance,offset);
+        l.x+=offset[0];l.y+=offset[1];
+    }
 }
 
 bool update_infinite(Laser& l) {
     auto& a=l.infinite;
     while(l.cursor<24) {
-        const Extra x=a.extras[l.cursor++];if(x.type==0){--l.cursor;break;}
+        const Extra& x=a.extras[l.cursor];
+        if(x.type==0 || (x.async==0 && l.effects!=0))break;
+        ++l.cursor;
         if(x.type==0x80)l.immune=float(x.i[0]);
         else if(x.type==0x400)l.state=3;
         else if(x.type==0x100000)l.body->flags2=(l.body->flags2&~0x1e0u)|(x.i[0]==0?0:0x20);
+    }
+    if(l.effects!=0) {
+        if(l.effects&0x80000000u) {
+            float& wait=l.effect_time[31];
+            if(int(wait)<=0)l.effects&=~0x80000000u;
+            else wait-=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
+        }
+        if(l.immune!=0)--l.immune;
     }
     if(l.length<a.max_length)l.length=std::min(l.length+l.speed*stage::g_speed_scale,a.max_length);
     l.angle=wrap(l.angle+a.angle_step*stage::g_speed_scale);
     l.x=a.origin[0];l.y=a.origin[1];l.z=a.origin[2];
     // 44cae0 replaces the origin with the boss position before adding local offsets.
     if(a.flags&1) {auto* boss=stage::find_enemy(stage::g_enemy_manager->boss_id[0]);if(boss){l.x=boss->x;l.y=boss->y;l.z=boss->z;}}
-    l.x+=a.position_step[0]*stage::g_speed_scale+std::cos(l.angle)*a.axis_offset;
-    l.y+=a.position_step[1]*stage::g_speed_scale+std::sin(l.angle)*a.axis_offset;l.z+=a.position_step[2]*stage::g_speed_scale;
+    l.x+=a.position_step[0]*stage::g_speed_scale;
+    l.y+=a.position_step[1]*stage::g_speed_scale;
+    l.z+=a.position_step[2]*stage::g_speed_scale;
+    add_axis_offset(l,l.angle,a.axis_offset);
     switch(l.state) {
-    case 3:if(l.state_time>=a.delay){l.state_time=0;l.state=4;}break;
+    case 3:if(l.wave1>=a.delay){reset_laser_clock(l);l.state=4;}break;
     case 4:
-        if(l.state_time<a.expand){l.width=l.state_time*a.max_width/a.expand;break;}
-        l.state_time=0;l.state=2;l.width=a.max_width;
+        if(l.wave1<a.expand){l.width=l.wave_frac*a.max_width/a.expand;break;}
+        reset_laser_clock(l);l.state=2;l.width=a.max_width;
         [[fallthrough]];
     case 2:
-        if(l.state_time<a.hold)break;
-        l.state_time=0;l.state=5;
+        if(l.wave1<a.hold)break;
+        reset_laser_clock(l);l.state=5;
         [[fallthrough]];
-    case 5:if(l.state_time>=a.shrink)return true;else l.width=a.max_width-l.state_time*a.max_width/a.shrink;break;
+    case 5:if(l.wave1>=a.shrink)return true;else l.width=a.max_width-l.wave_frac*a.max_width/a.shrink;break;
     }
     if(l.state==4 || l.state==2)axis_collision(l,false);
+    l.body->flags2|=8u;
     l.body->scale_x=l.width/l.body->sprite_h;l.body->scale_y=l.length/l.body->sprite_w;
-    anm_vm_update(l.body);if(l.traveled==0)anm_vm_update(l.start);
-    l.state_time+=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
+    anm_vm_update_self(l.body);if(l.traveled==0)anm_vm_update_self(l.start);
     return false;
 }
 
@@ -403,7 +479,8 @@ void append_path(Laser& l,const Extra& x) {
         tail->direction[0]=std::cos(tail->angle);tail->direction[1]=std::sin(tail->angle);
     }
 }
-void fire_extra(Laser& l,const Extra& x,const Extra& next) {
+void fire_extra(Laser& l,const Extra& x) {
+    const Extra next=extras(l)[l.cursor];
     bullet::Slot slot{};slot.f000=next.i[0];slot.f004=next.i[1];
     slot.f014=x.f[0]<=-999990?l.angle:x.f[0]>=999990?aim(l.x,l.y):x.f[0];slot.f018=x.f[1];
     slot.f01c=x.f[2]<=-999990?l.speed:x.f[2];std::memcpy(&slot.i020,&x.f[3],4);
@@ -411,7 +488,12 @@ void fire_extra(Laser& l,const Extra& x,const Extra& next) {
     std::memcpy(reinterpret_cast<uint8_t*>(&slot)+0x28,saved,24*sizeof(Extra));
     auto* raw=reinterpret_cast<uint8_t*>(&slot);*reinterpret_cast<int16_t*>(raw+0x46c)=int16_t(x.i[2]);*reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(x.i[3]);
     *reinterpret_cast<int16_t*>(raw+0x470)=int16_t(x.i[0]);*reinterpret_cast<int32_t*>(raw+0x480)=x.i[1];slot.type=-1;
-    stage::fire_enemy_bullet_slot(slot,l.x+std::cos(l.angle)*l.length,l.y+std::sin(l.angle)*l.length);
+    float offset[2];polar(l.angle,l.length,offset);
+    slot.x=l.kind==Type::Line?offset[0]+l.x:l.x+offset[0];
+    slot.y=l.kind==Type::Line?offset[1]+l.y:l.y+offset[1];
+    slot.z=0; // 449aa1 / 451001 explicitly replace the endpoint Z.
+    stage::fire_enemy_bullet_slot(slot);
+    ++l.cursor;
     if(next.i[2]!=0)clear_one(l,0);
 }
 void curve_extras(Laser& l) {
@@ -438,7 +520,7 @@ void curve_extras(Laser& l) {
             case 0x400:l.state=3;break;
             case 0x800:sound_play_se_at(x.i[0],l.x);break;
             case 0x1000:l.effects|=0x1000;break;
-            case 0x2000:fire_extra(l,x,l.curve.extras[l.cursor++]);break;
+            case 0x2000:fire_extra(l,x);break;
             case 0x8000:l.label=x.i[0];break;
             case 0x10000:l.cursor=x.i[0];break;
             case 0x100000:l.body->flags2=(l.body->flags2&~0x1e0u)|(x.i[0]==0?0:0x20);break;
@@ -450,8 +532,8 @@ void curve_extras(Laser& l) {
         for(int bit=0;bit<32;++bit) {
             const uint32_t flag=1u<<bit;if((l.effects&flag)==0)continue;
             const Extra& x=l.effect[bit];float& t=l.effect_time[bit];bool end=false;
-            if(flag==0x100){t-=stage::g_speed_scale;if(t<1)end=true;}
-            else if(flag==0x80000000u){if(int(t)<1)end=true;else t-=stage::g_speed_scale;}
+            if(flag==0x100){t-=timer_step;if(int(t)<=0)end=true;}
+            else if(flag==0x80000000u){if(int(t)<1)end=true;else t-=timer_step;}
             else if(flag==0x10 && x.i[2]==0) {
                 // 451290 uses the same stop/turn arithmetic as Line's 44a1f0.
                 if(t<x.i[0]){const float speed=l.speed-(t*l.speed)/float(x.i[0]);polar(l.angle,speed,&l.vx);t+=timer_step;}
@@ -500,7 +582,8 @@ int cancel_curve(Laser& l,float x,float y,float a,float b,float angle,int kind,b
     if(count==int(hit.size())){l.flags=(l.flags&~4u)|2;return count;}
     size_t prefix=0;while(prefix<hit.size() && hit[prefix])++prefix;
     if(prefix!=0) {
-        l.age-=float(prefix)*stage::g_speed_scale;
+        const float age_step=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
+        l.age-=float(prefix)*age_step;
         if(!rectangle){l.nodes.erase(l.nodes.begin(),l.nodes.begin()+prefix);l.curve.node_count=int(l.nodes.size());return count;}
         hit.erase(hit.begin(),hit.begin()+prefix);l.nodes.resize(hit.size());
         if(hit.size()<4){l.flags=(l.flags&~4u)|2;return count;}
@@ -522,14 +605,15 @@ void curve_collision(Laser& l,bool query) {
     float distance=0,graze_x=0,graze_y=0;bool grazed=false;
     for(size_t i=0;i+1<l.nodes.size();++i) {
         const auto n=l.nodes[i];distance+=n.length;if(distance<16)continue;
-        const float c=std::cos(n.angle),s=std::sin(n.angle),px=n.x+c*n.length*0.5f,py=n.y+s*n.length*0.5f;
+        float offset[2];polar(n.angle,n.length*0.5f,offset);
+        const float px=n.x+offset[0],py=n.y+offset[1];
         // 44f9e4 passes the half-segment offset point, not the stored path node.
         const int collision=player_collision_line(px,py,n.angle,n.length,l.width*0.5f,query);
         if(collision==1)cancel_curve(l,g_player->x,g_player->y,32,32,0,0,true,1);
-        else if(collision==2 && !grazed && int(l.graze_time)%3==0){graze_x=px;graze_y=py;grazed=true;}
+        else if(collision==2 && !grazed && l.graze_current%3==0){graze_x=px;graze_y=py;grazed=true;}
     }
     if(grazed)stage::player_graze(graze_x,graze_y);
-    l.graze_time+=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
+    advance_graze_clock(l);
 }
 bool update_curve(Laser& l) {
     curve_extras(l);if((l.flags&0x10)==0)curve_geometry(l);
@@ -620,13 +704,15 @@ void create_laser(int32_t type,const void* args) {
     if(manager->count>0x1ff)return;
     auto* l=new Laser{};l->kind=static_cast<Type>(type);
     // 448170: every derived object starts its common clock at -1 / 0 / 0.
-    l->wave0=-1;l->wave_flags=1;
+    reset_laser_clock(*l);
     l->prev=manager->tail;manager->tail->next=l;manager->tail=l;++manager->count;
     // 448940..448956: wrap the increment, then apply the signed lower bound.
     ++manager->field79c;
     if(static_cast<int32_t>(manager->field79c)<0x10000)manager->field79c=0x10000;
     l->label=int32_t(manager->field79c);
-    if(l->kind!=Type::Beam){l->outside=30;l->delay=3;}
+    if(l->kind!=Type::Beam){
+        l->outside=30;l->delay=3;l->graze_previous=-1;l->graze_clock_flags=1;
+    }
     if(l->kind==Type::Line) {
         l->line=*static_cast<const LineArgs*>(args);auto& a=l->line;l->type=a.type;l->color=a.color;l->cursor=a.cursor;
         compare_laser_birth(l,&a);
@@ -656,7 +742,8 @@ void create_laser(int32_t type,const void* args) {
     } else if(l->kind==Type::Infinite) {
         l->infinite=*static_cast<const InfiniteArgs*>(args);auto& a=l->infinite;
         l->type=a.type;l->color=a.color;l->cursor=a.cursor;l->angle=a.angle;l->length=a.start_length;l->width=2;l->speed=a.growth;l->state=3;l->field14=1;l->label=a.label;
-        l->x=a.origin[0]+std::cos(a.angle)*a.axis_offset;l->y=a.origin[1]+std::sin(a.angle)*a.axis_offset;l->z=a.origin[2];
+        l->x=a.origin[0];l->y=a.origin[1];l->z=a.origin[2];
+        add_axis_offset(*l,a.angle,a.axis_offset);
         // 44c870 uses the same raw-body/template-start initialization order.
         l->body=new_vm(l,2);
         anm_vm_set_script(l->body,static_cast<AnmResource*>(manager->bullet_anm),kBulletTypes[l->type].script);
@@ -680,7 +767,7 @@ void compare_lines() {
         if(l.kind!=Type::Line)continue;
         // Line has no Infinite state clock. Its private elapsed clock (+48)
         // advances with the manager's +20 clock on every surviving update.
-        const float timers[]={l.outside,l.delay,l.immune,0,l.graze_time,l.wave_frac};
+        const float timers[]={l.outside,l.delay,l.immune,0,l.graze_fraction,l.wave_frac};
         compare_laser_line(n,&l.line,l.cursor,l.effects,timers);
     }
 }
@@ -732,8 +819,8 @@ void set_angle_step(int id,float v){if(auto* l=static_cast<Laser*>(find(id))){if
 void clear_tag(int label){for(Object* n=find(label);n;n=find(label)){clear_one(*static_cast<Laser*>(n),0);n->label=0;}}
 void set_beam_flag(int id,int v){if(auto* l=static_cast<Laser*>(find(id)))if(l->kind==Type::Beam)l->beam->args.flags=(l->beam->args.flags&~1u)|(v&1);}
 
-// 4038a0, as used by 404080: intersect the finite laser axis with one edge.
-static bool extra_border_intersection(float ax,float ay,float bx,float by,
+// 4038a0 is shared by Line reflection and the Extra edge emitter.
+static bool segment_intersection(float ax,float ay,float bx,float by,
                                       float cx,float cy,float dx,float dy,
                                       float& x,float& y) {
     const float side_c=(cy-ay)*(ax-bx)+(ax-cx)*(ay-by);
@@ -744,11 +831,12 @@ static bool extra_border_intersection(float ax,float ay,float bx,float by,
         if(bx<ax){left=bx;bottom=by;right=ax;top=ay;}
         float edge_left=cx,edge_bottom=cy,edge_right=dx,edge_top=dy;
         if(dx<cx){edge_left=dx;edge_bottom=dy;edge_right=cx;edge_top=cy;}
-        if(edge_right<left || edge_top<bottom || right<edge_left || top<edge_bottom)return false;
+        // 4039cd..4039f7: each JB also rejects an unordered bound comparison.
+        if(!(edge_right>=left && edge_top>=bottom && right>=edge_left && top>=edge_bottom))return false;
     } else if(((ay-cy)*(cx-dx)+(cx-ax)*(cy-dy))*
               ((by-cy)*(cx-dx)+(cx-bx)*(cy-dy))>0)return false;
-    const bool axis_sloped=std::fabs(bx-ax)>=0.01f;
-    const bool edge_sloped=std::fabs(dx-cx)>=0.01f;
+    const bool axis_sloped=!(std::fabs(bx-ax)<0.01f);
+    const bool edge_sloped=!(std::fabs(dx-cx)<0.01f);
     const float axis_slope=axis_sloped?(by-ay)/(bx-ax):0;
     const float axis_intercept=axis_sloped?ay-((by-ay)*ax)/(bx-ax):ax;
     const float edge_slope=edge_sloped?(dy-cy)/(dx-cx):0;
@@ -765,30 +853,46 @@ static bool extra_border_intersection(float ax,float ay,float bx,float by,
     return false;
 }
 
-// 439020 / 4391a0 (ECL637): Extra spell 6 emits its two enemy scripts at
-// the laser-axis boundary intersections. The native list includes every type.
-void spawn_extra_border_enemies(int effect) {
+// 404080 as called by both border emitters. Only XY is written, including
+// the one-crossing case; no output is touched when the finite axis misses.
+static bool border_intersections(const Object& object,float* near_point,float* far_point) {
     constexpr float corners[4][2]={{-192,0},{-192,448},{192,448},{192,0}};
+    const float angle=object.angle;
+    const float sn=float(std::sin(double(angle))),cs=float(std::cos(double(angle)));
+    const float dx=cs*1000.0f-sn*0.0f,dy=cs*0.0f+sn*1000.0f;
+    const float ax=object.x-dx,ay=object.y-dy,bx=object.x+dx,by=object.y+dy;
+    float points[2][2];int count=0;
+    for(int edge=0;edge<4 && count<2;++edge) {
+        const auto& from=corners[edge];const auto& to=corners[(edge+1)%4];
+        if(segment_intersection(ax,ay,bx,by,from[0],from[1],to[0],to[1],
+                                points[count][0],points[count][1]))++count;
+    }
+    if(count==0)return false;
+    int near_index=0,far_index=count-1;
+    if(count==2) {
+        const float first=(ax-points[0][0])*(ax-points[0][0])+(ay-points[0][1])*(ay-points[0][1]);
+        const float second=(ax-points[1][0])*(ax-points[1][0])+(ay-points[1][1])*(ay-points[1][1]);
+        // 4043d3 JBE selects the second point for ties and unordered distances.
+        if(!(second>first)){near_index=1;far_index=0;}
+    }
+    near_point[0]=points[near_index][0];near_point[1]=points[near_index][1];
+    far_point[0]=points[far_index][0];far_point[1]=points[far_index][1];
+    return true;
+}
+
+// 439020 / 4391a0 (ECL637): the native list includes every laser type.
+void spawn_extra_border_enemies(int effect) {
     for(Object* object=manager->head;object;object=object->next) {
-        const float vx=std::cos(object->angle),vy=std::sin(object->angle);
-        const float ax=object->x-vx*1000,ay=object->y-vy*1000;
-        const float bx=object->x+vx*1000,by=object->y+vy*1000;
-        float points[2][2];int count=0;
-        for(int edge=0;edge<4 && count<2;++edge) {
-            const auto& from=corners[edge];const auto& to=corners[(edge+1)%4];
-            if(extra_border_intersection(ax,ay,bx,by,from[0],from[1],to[0],to[1],
-                                         points[count][0],points[count][1]))++count;
-        }
-        if(count==0)continue;
-        int near_index=0,far_index=count-1;
-        if(count==2 &&
-           (ax-points[1][0])*(ax-points[1][0])+(ay-points[1][1])*(ay-points[1][1])<=
-           (ax-points[0][0])*(ax-points[0][0])+(ay-points[0][1])*(ay-points[0][1])) {
-            near_index=1;far_index=0;
-        }
-        const int selected=(points[far_index][1]-object->y)*vy+(points[far_index][0]-object->x)*vx>=1.0f?far_index:near_index;
+        float near_point[2],far_point[2],direction[2];
+        if(!border_intersections(*object,near_point,far_point))continue;
+        // 43a2b0 uses x87 FSINCOS here, separately from 404080's double trig.
+        polar(object->angle,1.0f,direction);
+        // G38 remains incomplete: the native dot and SpawnArgs also consume
+        // unwritten near/far/direction Z words from the original call stack.
+        const float* selected=(far_point[1]-object->y)*direction[1]+
+                              (far_point[0]-object->x)*direction[0]>=1.0f?far_point:near_point;
         stage::SpawnArgs args{};
-        args.x=points[selected][0];args.y=points[selected][1];args.health=10000;
+        args.x=selected[0];args.y=selected[1];args.health=10000;
         stage::create_enemy(effect==2?"BossCard6_et":"BossCard6_et2",args);
     }
 }
@@ -803,10 +907,19 @@ Manager* create_manager() {
     thread_set_priority(m->task_render,0x24);thread_set_ctx(m->task_render,m);thread_enqueue_render(m->task_render);
     m->tail=reinterpret_cast<Object*>(&m->root_vtable);return m;
 }
+void reset_manager(Manager* m) {
+    for(Object* n=m->head;n;) {
+        Object* next=n->next;
+        n->prev->next=next;
+        if(next)next->prev=n->prev;
+        free_laser(static_cast<Laser*>(n));
+        n=next;
+    }
+    m->head=nullptr;m->count=0;m->tail=reinterpret_cast<Object*>(&m->root_vtable);
+}
 void destroy_manager(Manager* m) {
     thread_remove(m->task_logic);thread_remove(m->task_render);
-    for(Object* n=m->head;n;){Object* next=n->next;free_laser(static_cast<Laser*>(n));n=next;}
-    m->head=nullptr;m->count=0;m->tail=reinterpret_cast<Object*>(&m->root_vtable);
+    reset_manager(m);
     manager=nullptr;delete m;
 }
 int32_t update(Manager* m) {
@@ -837,9 +950,14 @@ int32_t update(Manager* m) {
     }return 1;
 }
 ThreadStatus update_task(void* ctx) {
-    if(!stage_session_started())return THREAD_CONTINUE;
     const uint32_t flags=stage_session_flags();
-    if((flags&0x405)==0 && !stage::shop_active()) {const float speed=stage::g_speed_scale;if(flags&2)stage::g_speed_scale=0;update(static_cast<Manager*>(ctx));stage::g_speed_scale=speed;}
+    if(flags&0x405u)return THREAD_CONTINUE;
+    if(flags&2u) {
+        const float speed=stage::g_speed_scale;
+        stage::g_speed_scale=0;
+        update(static_cast<Manager*>(ctx));
+        stage::g_speed_scale=speed;
+    } else if(!stage::shop_active())update(static_cast<Manager*>(ctx));
     return THREAD_CONTINUE;
 }
 ThreadStatus render_task(void* ctx) {

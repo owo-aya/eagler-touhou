@@ -26,7 +26,6 @@ AbilityCard* g_instances[256];
 int g_instance_count;
 CardId g_equipped[256];
 int g_count;
-bool g_player_attached;
 
 // 0x411460各构造分支的实际分配量；0..55是能力卡，56是装备空槽。
 constexpr uint8_t kCardBytes[57] = {
@@ -39,15 +38,10 @@ constexpr uint8_t kCardBytes[57] = {
 constexpr int kActiveLimit[13] = {999,2400,3600,2700,1800,1200,18000,7200,600,1500,0,1200,5400};
 
 void unlink_instance(AbilityCard* card) {
-    if (card->node_prev)
-        card->node_prev->node_next = card->node_next;
-    if (card->node_next)
-        card->node_next->node_prev = card->node_prev;
-    if (g_cards.list.first == card)
-        g_cards.list.first = card->node_next;
-    if (g_cards.list.last == card)
-        g_cards.list.last = card->node_prev;
-    card->node_prev = card->node_next = nullptr;
+    CardNode& node = card->node;
+    if (node.next) node.next->previous = node.previous;
+    if (node.previous) node.previous->next = node.next;
+    node.next = node.previous = nullptr;
 }
 
 void destroy_instance(AbilityCard* card) {
@@ -59,44 +53,46 @@ void destroy_instance(AbilityCard* card) {
     std::free(card);
 }
 
-AbilityCard* install_instance(CardId id, uint32_t flags) {
-    AbilityCard* card = static_cast<AbilityCard*>(std::calloc(1, kCardBytes[id]));
-    card->id = id;
-    card->slot_index = g_instance_count + 1;
-    card->node_self = card;
-    card->node_prev = g_cards.list.last;
-    card->info = card_info_by_id(id);
-    card->unk_20 = card->unk_34 = -1;
-    card->flags_30 = card->flags_44 = 1;
+AbilityCard* construct_card(CardId id, uint32_t flags) {
+    auto* card = static_cast<AbilityCard*>(std::malloc(kCardBytes[id]));
+    std::memset(card, 0, 0x54); // 411460 clears the common base before the subtype initializes its fields.
+    auto* raw = reinterpret_cast<uint8_t*>(card);
+    const bool active = id >= Warp && id <= Riceball && id != Magatama;
+    const bool option = (id >= ReimuOp && id <= NueOp) || id == Magatama;
+    const bool sustained = (id >= Kozuchi && id <= Sun) || id == Bassdrum || id == Psyco;
     uint32_t kind = 4;
-    if (card->info->category == 0) {
+    if (active) {
         kind = 8;
         card->param_48 = kActiveLimit[id - Warp];
-    } else if (card->info->category == 1) {
+        card->unk_34 = -1;
+        card->flags_44 = 1;
+    } else if (option) {
         kind = 0x44;
-    } else {
-        if ((id >= Extend && id <= Mokou) || id == Narumi || id == Pache)
-            kind = 2;
-        if (id == PowerMax)
-            kind = 6;
+    } else if ((id >= Extend && id <= Mokou) || id == Narumi || id == Pache) {
+        kind = 2;
+    } else if (id == PowerMax) {
+        kind = 6;
     }
+    if (sustained || id == OptionBR) {
+        card->unk_20 = -1;
+        card->flags_30 = 1;
+    }
+    if (option || sustained || id == Lily || id == SpeedQueen || id == Mukade)
+        card->extra_54 = 0;
+    if (id == SpeedQueen || id == Magatama || id == Mukade)
+        card->extra_58 = 0;
+    if (id == AutoBomb || id == Rokumon)
+        std::memset(raw + 0x58, 0, 8); // The active state at +54 is first reset by slot19.
+    if (id == OptionBR) {
+        for (int slot = 0; slot < 4; ++slot)
+            raw[0x64 + slot * 0x14] &= 0xfeu;
+        std::memset(raw + 0xa4, 0, 16);
+    }
+    if (id == Moon) raw[0xb0] &= 0xfeu;
+    card->id = id;
+    card->slot_index = g_cards.count + 1;
+    card->node.card = card;
     card->flags_50 = kind | (flags & 1u);
-    if (card_passive_acquire(card, flags)) {
-        std::free(card);
-        return nullptr;
-    }
-    if (card->flags_50 & 8) { ++g_cards.count_kind8; g_cards.special = card; }
-    else if (card->flags_50 & 0x40) ++g_cards.count_kind40;
-    else ++g_cards.count_other;
-    if (g_cards.list.last)
-        g_cards.list.last->node_next = card;
-    else
-        g_cards.list.first = card;
-    g_cards.list.last = card;
-    g_instances[g_instance_count++] = card;
-    g_cards.count = g_instance_count;
-    g_cards.owned[id] = 1;
-    if (id != Null) g_equipped[g_count++] = id;
     return card;
 }
 
@@ -105,7 +101,6 @@ ThreadStatus update(void*) {
     if (!stage_session_logic_enabled()) return THREAD_CONTINUE;
     if (!g_cards.resources_ready) return THREAD_CONTINUE;
     for (int i = 0; i < g_instance_count; ++i) {
-        card_options_update(g_instances[i]);
         card_passive_update(g_instances[i]);
         card_active_update(g_instances[i]);
     }
@@ -142,8 +137,9 @@ void start_run_tasks() {
 } // namespace
 
 CardManager* card_manager_create() {
+    g_cards = {};
     g_cards.flags_0 = 2;
-    g_cards.deck_bank = 0;
+    g_cards.list.manager = &g_cards;
     g_ability = anm_get(30, "ability.anm");
     g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
     g_cards.anm_abcard = static_cast<int32_t>(reinterpret_cast<uintptr_t>(anm_get(31, "abcard.anm")));
@@ -175,7 +171,6 @@ void card_manager_begin_playback() {
     // 462d20 clears the instances. Only the replay branch replaces that deck.
     g_ability = anm_get(0x1e, "ability.anm");
     g_cards.anm_ability = static_cast<int32_t>(reinterpret_cast<uintptr_t>(g_ability));
-    g_player_attached = true;
 }
 
 void card_manager_reset_initial() {
@@ -223,11 +218,6 @@ void card_manager_shutdown() {
     g_cards.thread_a = g_cards.thread_b = nullptr;
 }
 
-void card_manager_on_player_move() {
-    for (int i = 0; i < g_instance_count; ++i)
-        card_options_player_move(g_instances[i]);
-}
-
 void card_manager_handle_input() {
     const InputState& input = input_battle_state();
     const bool combat = stage::g_stage && stage::g_enemy_manager && stage::g_enemy_manager->count != 0 &&
@@ -235,22 +225,11 @@ void card_manager_handle_input() {
     if (g_cards.special && combat && (input.pressed & ACTION_CARD)) {
         card_active_activate(g_cards.special);
     }
-    if (input.pressed & ACTION_CARD_CYCLE) {
-        int selected = g_instance_count;
-        for (int i = 0; i < g_instance_count; ++i)
-            if (g_instances[i] == g_cards.special) selected = i;
-        for (int n = 0; n < g_instance_count; ++n) {
-            selected = selected == 0 ? g_instance_count - 1 : selected - 1;
-            AbilityCard* card = g_instances[selected];
-            if ((card->flags_50 & 8) == 0) continue;
-            if (card == g_cards.special) break;
-            g_cards.special = card;
-            stage::hud_select_card();
-            sound_play_se(78);
-            break;
-        }
-    }
+    if ((input.pressed & ACTION_CARD_CYCLE) && card_manager_select_id(-1))
+        sound_play_se(78);
 }
+
+void card_manager_on_player_move() { card_options_move_all(); }
 
 void card_manager_on_shoot(int timer_a, int timer_b) {
     for (int i = 0; i < g_instance_count; ++i)
@@ -305,6 +284,7 @@ void card_manager_clear_cards() {
         destroy_instance(g_instances[i]);
     g_instance_count = g_count = 0;
     g_cards.list = {};
+    g_cards.list.manager = &g_cards;
     g_cards.count = g_cards.count_kind8 = g_cards.count_kind40 = g_cards.count_other = 0;
     g_cards.special = nullptr;
     g_cards.lily_multiplier = 1.0f;
@@ -317,14 +297,33 @@ void card_manager_clear_cards() {
 }
 
 int32_t card_manager_acquire(CardId id, uint32_t flags) {
-    if (g_instance_count > 255) return -1; // 原411460的实际持卡上限。
+    if (g_cards.count >= 256 || static_cast<uint32_t>(id) > Null) return -1;
     if (id == Blank) card_manager_clear_cards();
-    AbilityCard* card = install_instance(id, flags);
-    // 411460 creates run-local instances; 418de0 belongs to purchase/clear callers.
-    // 00411460 returns before 00408d00 for consumed items and skips it for
-    // flags == 1 (initial equipment). Buying a card preserves the active HUD.
-    if (card && flags != CardAdd_NoImmediate && g_task) stage::hud_refresh_cards(false);
-    return g_instance_count;
+    AbilityCard* card = construct_card(id, flags);
+    if (card_passive_acquire(card, flags)) {
+        destroy_instance(card);
+        return g_cards.count;
+    }
+    // 412d3c..412d91: the HUD sees the newly linked card and category count
+    // while the public total still describes the previous deck.
+    g_cards.owned[id] = 1;
+    CardNode* last = &g_cards.list;
+    while (last->next) last = last->next;
+    last->next = &card->node;
+    card->node.previous = last;
+    g_instances[g_instance_count++] = card;
+    if (id != Null) g_equipped[g_count++] = id;
+    if (card->flags_50 & 8) {
+        g_cards.special = card;
+        ++g_cards.count_kind8;
+    } else if (card->flags_50 & 0x40) {
+        ++g_cards.count_kind40;
+    } else {
+        ++g_cards.count_other;
+    }
+    card->info = card_info_by_id(id);
+    if (flags != CardAdd_NoImmediate) stage::hud_refresh_cards(false);
+    return ++g_cards.count;
 }
 
 void card_manager_restore_deck(int bank) {
@@ -342,31 +341,13 @@ void card_manager_on_shot(AttackObject* shot) {
         card_passive_on_shot(g_instances[i], shot);
 }
 
-void card_manager_player_reset() {
-    g_player_attached = true;
-    for (int i = 0; i < g_instance_count; ++i) {
-        card_options_reset(g_instances[i]);
-        card_passive_player_reset(g_instances[i]);
-    }
-}
-
-void card_manager_detach_player() {
-    g_player_attached = false;
-    for (int i = 0; i < g_instance_count; ++i) {
-        card_options_reset(g_instances[i]);
-        card_passive_detach_player(g_instances[i]);
-        card_active_detach_player(g_instances[i]);
-    }
-    anm_delete_independent(0x1e);
-}
-
 void card_manager_stage_start() {
     g_cards.lily_multiplier = 1.0f;
     for (int i = 0; i < g_instance_count; ++i) {
         AbilityCard* card = g_instances[i];
         card_active_stage_start(card);
         card_passive_reset(card);
-        if (card->flags_50 & 0x40) card->flags_50 &= ~2u;
+        card_options_stage_start(card);
         if (card->id == MagicScroll) g_cards.lily_multiplier = 0.8f;
     }
     for (int i = 0; i < g_instance_count; ++i)
@@ -387,8 +368,11 @@ void card_manager_options_reset() {
 }
 
 void card_manager_player_update() {
-    for (int i = 0; i < g_instance_count; ++i)
+    // In 45be90 state 1, slot9 follows movement in acquisition order.
+    for (int i = 0; i < g_instance_count; ++i) {
+        card_options_player_update(g_instances[i]);
         card_passive_player_update(g_instances[i]);
+    }
 }
 
 void card_manager_on_drops(const float* position, int* drop_counts) {
@@ -398,14 +382,25 @@ void card_manager_on_drops(const float* position, int* drop_counts) {
 
 int32_t card_manager_selected_id() { return g_cards.special ? g_cards.special->id : -1; }
 
-void card_manager_select_id(int32_t id) {
-    for (int i = 0; i < g_instance_count; ++i) {
-        if (g_instances[i]->id == id && (g_instances[i]->flags_50 & 8)) {
-            g_cards.special = g_instances[i];
-            if (g_task) stage::hud_select_card();
-            return;
+bool card_manager_select_id(int32_t id) {
+    // 408b00: explicit IDs start at the first card, cycling starts before
+    // the selected card. Both walk backwards and wrap at the list head.
+    CardNode* node = g_cards.list.next;
+    if (id == -1)
+        node = g_cards.special ? g_cards.special->node.previous : nullptr;
+    for (int remaining = g_cards.count; remaining > 0; --remaining) {
+        if (!node || node == &g_cards.list)
+            node = &g_instances[g_instance_count - 1]->node;
+        AbilityCard* card = node->card;
+        if (id >= 0 ? card->id == id : (card->flags_50 & 8u) != 0) {
+            if (id < 0 && card == g_cards.special) return false;
+            g_cards.special = card;
+            stage::hud_select_card();
+            return true;
         }
+        node = node->previous;
     }
+    return false;
 }
 
 int32_t card_manager_value(int32_t index) {

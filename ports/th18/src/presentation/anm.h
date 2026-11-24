@@ -18,9 +18,9 @@
 //   sub_488260  anm_draw_layer(this, n) 按绘制层 n 遍历队列并逐个绘制
 //   sub_481210  anm_draw_vm             按 VM 类型分派到具体绘制函数
 //   sub_488350  anm_queue_add(&handle, vm) 把 VM 插入绘制队列，返回句柄
-//   sub_488cf0  anm_queue_remove(handle)   从队列移除
+//   sub_488cf0  anm_vm_delete             标记动画树，等待所属队列回收
 //   sub_478580  anm_execute_script     ANM 脚本解释器（13KB，见文件末尾说明）
-//   sub_4885d0  anm_free_vm            释放 VM、归还对象池
+//   sub_4885d0  anm_vm_free            释放 VM、归还对象池
 //   sub_41b430  anm_vm_copy            VM 结构拷贝（0x60c 字节）
 //   sub_488be0  anm_set_label(vm, id)    设置要等待的 label（解释器命中 op5 后清零）
 //   sub_488c60  anm_set_label_float(vm, f) 同上，float 版本
@@ -240,6 +240,19 @@ struct AnmPrimitiveVertex {
     uint32_t color;
 };
 
+inline constexpr uint32_t kAnmHeapSlot = 0x7fff;
+
+struct AnmVmPoolSlot {
+    AnmVm vm;
+    uint8_t pad_60c[4];
+    AnmVmPoolSlot* next_free;   // +0x610
+    uint8_t pad_614[8];
+    uint8_t occupied;          // +0x61c
+    uint8_t pad_61d[3];
+    uint32_t index;            // +0x620
+};
+
+// 资源表按槽原子发布：加载线程 publish，主线程读取。
 struct AnmResourceTable {
     std::atomic<AnmResource*>* slots;
 
@@ -261,8 +274,11 @@ struct AnmManager {
     void*    queue_tail;         // +0x6f4
     void*    queue_head2;        // +0x6f8 第二队列（背景/前景层）
     void*    queue_tail2;        // +0x6fc
-    uint8_t  pad_700[0x3120024];  // 到资源表
-    AnmResourceTable resources; // +0x312072c
+    AnmVmPoolSlot vm_pool[kAnmHeapSlot]; // +0x700, 0x624 bytes per slot
+    uint8_t  pad_31200dc[0x640];
+    AnmVmPoolSlot* free_vm_slots; // +0x312071c
+    uint8_t  pad_3120720[4];
+    AnmResourceTable resources; // +0x312072c 资源表（idx 索引）
     uint8_t  pad_rend[0x310];     // +0x3120730
     uint32_t texture_factor;     // +0x3120e00 缓存的 TEXTUREFACTOR
     uint32_t cached_texture;     // +0x3120e04 缓存的 SetTexture
@@ -306,14 +322,14 @@ void anm_load_image(AnmResource* res, uint32_t segment_index, const void* data, 
 
 // sub_488350: 插入绘制队列。
 uint32_t anm_queue_add(AnmVm* vm);
-// sub_488cf0: 从绘制队列移除。
-void anm_queue_remove(uint32_t handle);
+AnmVm* anm_vm_from_handle(uint32_t handle); // 488b40
 // sub_488260: 绘制某一层。
 void anm_draw_layer(int layer);
 // Consecutive screen sprites only; end/foreign primitive flushes preserve order.
 // 47e6e0 / 47e730: frame lifetime and an ordered submission boundary.
 void anm_begin_batch();
 void anm_flush_batch();
+void anm_draw_screen_cover(uint32_t color); // 4754e0 in the inherited camera/target.
 void anm_end_batch();
 // sub_481210: 绘制单个 VM（按类型分派）。
 void anm_draw_vm(AnmVm* vm);
@@ -331,6 +347,7 @@ void anm_prepare_untextured();
 void anm_vm_corners(AnmVm* vm, float corners[4][2]);
 // sub_4065a0：脚本位置、调用者位置、附加偏移与根变换合成到640x480场景坐标。
 void anm_vm_scene_position(const AnmVm* vm, float position[3]);
+float anm_vm_rotation_z(AnmVm* vm); // 4097d0: accumulated rotation, including the root when inherited.
 void anm_vm_native_position(const AnmVm* vm, float position[3]);
 
 // sub_478580: VM 复位。
@@ -363,11 +380,6 @@ AnmVm* anm_find_child(AnmVm* vm, int script, int index = 0);
 //   变量访问：sub_4781e0(vm, id) 读、sub_478480(vm, &id, mask) 取地址。
 bool anm_execute_script(AnmVm* vm);
 
-// sub_4885d0: 释放 VM：摘出绘制队列、调用 +0x5dc 回调、归还对象池。
-//   池槽编号 = vm->handle_mask(+0x548)，槽步长 0x624，池起点 manager+0xd0c；
-//   观察到的 VM 分配大小是 0x60c（sub_4865b0），差的 0x18 是池槽头部。
-void anm_free_vm(AnmVm* vm);
-
 // 脚本变量访问：ANM 指令的参数表达式用 id 引用 VM 字段。
 // sub_4781e0(vm, id) 返回变量值；sub_478480(vm, &id, mask) 返回变量地址（写入用）。
 // id 映射（TH18，0x2710 = 10000 起）：
@@ -387,13 +399,15 @@ inline AnmVm* anm_vm_at(AnmResource* res, int index)
     return reinterpret_cast<AnmVm*>(res->vms) + index;
 }
 
-// sub_489320: 从 ANM 管理器 VM 池取一个 VM（原版子代理 B/C 的子弹、特效、激光共用）。
-// 端口不模拟原版的池数组，直接分配 sizeof(AnmVm)，用完调 anm_vm_free 归还。
-// 返回的 VM 已 anm_vm_reset，并绑定 res 的资源表下标。
+// 489320: 从池头取 VM；池空才分配低位为 0x7fff 的堆 VM。
 AnmVm* anm_vm_alloc(AnmResource* res);
-// 释放 anm_vm_alloc 分配的 VM（先摘绘制队列）。
+// 由调用者推进的原版内嵌 VM 不占池槽，也不取得队列句柄。
+AnmVm* anm_vm_alloc_raw(AnmResource* res);
+// 4885d0: 摘出绘制队列并归还池槽；堆 VM 直接释放。
 void anm_vm_free(AnmVm* vm);
 void anm_vm_delete(AnmVm* vm); // 488d50 marks the tree; A0b/A22 reclaim it.
+void anm_vm_retire(AnmVm*& slot);
+void anm_set_tree_visible(AnmVm* vm, bool visible); // 488ef0 / 488f20
 // 已入队的原托管VM交给A22/A0b；空slot为管理器持有的独立根。
 void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot);
 // 477d60：嵌入VM从原始指令流执行，重置两组时钟、清flags2 bit0后首次推进，

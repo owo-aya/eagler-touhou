@@ -35,6 +35,8 @@ void* gfx_create_depth_surface(uint32_t width, uint32_t height);
 void* gfx_get_depth_surface();
 void gfx_set_depth_surface(void* surface);
 void gfx_release_depth_surface(void* surface);
+// 场景表面格式：原生为 D3DFMT_A8R8G8B8，SDL/WebGL 为 RGBA8，取值都是 GfxArgb8888。
+inline constexpr uint32_t kGfxSceneColorFormat = GfxArgb8888;
 // App +b28/+b2c: compare software fields, submit, then write field and device.
 void gfx_set_fog(bool enabled);
 void gfx_set_depth_write(bool enabled);
@@ -53,6 +55,8 @@ void gfx_write_text_texture(const void* texture, const float* uv,
 struct AnmSegment;
 int32_t gfx_upload_anm_segment(const AnmSegment& segment, void*& texture);
 void gfx_load_texture_image(void* texture, const void* data, std::size_t size);
+// 456520：整张贴图清零，成就提示载入新图前使用。
+void gfx_clear_texture(void* texture);
 void gfx_texture_size(const void* texture, uint32_t& width, uint32_t& height);
 void* gfx_native_window();
 // 当前1280虚拟画布的原相机pass；clipped对应camera2的+124裁剪viewport。

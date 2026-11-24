@@ -11,6 +11,7 @@
 #include "platform/gfx.h"
 #include "platform/input.h"
 #include "gameplay/score_data.h"
+#include "player/player.h"
 #include "presentation/anm.h"
 #include "presentation/ending.h"
 #include "presentation/sound.h"
@@ -28,9 +29,6 @@ struct AchievementMenu {
     int selection=0;
     int description=0;
     int description_frame=0;
-    Thread* cover_logic=nullptr;
-    Thread* cover_render=nullptr;
-    float cover_time=0;
 };
 
 // 464860: shared by the MASTERSDREAM and CLASSICLAGER callers.
@@ -63,13 +61,103 @@ void read_line(char*& cursor,char* out) {
     while(*cursor=='\r' || *cursor=='\n')++cursor;
 }
 
-void create_vm(AnmVm*& slot,int script) {
-    auto* resource=anm_get(0x10,"title.anm");
+void create_vm(AnmResource* resource, AnmVm*& slot, int script) {
+    anm_lock();
     auto* vm=anm_vm_alloc(resource);
     anm_vm_bind_script(vm,resource,script);vm->flags3|=0x1000u;
     vm->extra_x=vm->extra_y=vm->extra_z=0.0f;vm->rot_z=0.0f;
     anm_vm_update_self(vm);vm->node_flags=4;anm_queue_add(vm);
-    vm->flags3&=~0x30000u;anm_manage_vm(vm,&slot);
+    vm->flags3&=~0x30000u;
+    anm_manage_vm(vm,&slot);
+    anm_unlock();
+}
+
+// 442450 pushes these ids in award order; 465cf9 pops the most recent id.
+int pending_notices[16];
+int notice_count;
+
+enum class NoticeState { Enter, Prepare, ReadImage, Open, Close, Done };
+
+struct UnlockNotice {
+    int id;
+    Thread* logic;
+    Thread* render;
+    AnmResource* resource;
+    AnmVm* background;
+    AnmVm* image;
+    void* image_data;
+    size_t image_size;
+    NoticeState state;
+    volatile bool image_ready;
+    float time;
+};
+
+UnlockNotice* unlock_notice;
+
+unsigned load_notice_resource(void* context) {
+    auto* notice = static_cast<UnlockNotice*>(context);
+    notice->resource = anm_get(0x13, "notice.anm");
+    thread_set_enabled(notice->logic, true);
+    thread_set_enabled(notice->render, true);
+    app_finish_worker();
+    return 0;
+}
+
+unsigned load_notice_image(void* context) {
+    auto* notice = static_cast<UnlockNotice*>(context);
+    char name[16];
+    std::snprintf(name, sizeof(name), "notice_%02d.png", notice->id);
+    notice->image_data = file_read(name, &notice->image_size, false);
+    notice->image_ready = true;
+    app_finish_worker();
+    return 0;
+}
+
+// 456810 / 4564b0. The three producers use the notice image branch.
+ThreadStatus update_notice(void* context) {
+    auto* notice = static_cast<UnlockNotice*>(context);
+    const int timer = static_cast<int>(notice->time);
+    switch (notice->state) {
+    case NoticeState::Enter:
+        notice->state = NoticeState::Prepare;
+        break;
+    case NoticeState::Prepare: {
+        // 456520 clears the empty texture before loading the selected image.
+        gfx_clear_texture(notice->resource->segment_textures[1]);
+        sound_play_se(0x53);
+        notice->state = NoticeState::ReadImage;
+        notice->time = 0.0f;
+        app_start_worker(load_notice_image, notice);
+        break;
+    }
+    case NoticeState::ReadImage:
+        if (!notice->image_ready) break;
+        anm_load_image(notice->resource, 1, notice->image_data, notice->image_size);
+        std::free(notice->image_data);
+        notice->image_data = nullptr;
+        create_vm(notice->resource, notice->background, 0);
+        create_vm(notice->resource, notice->image, 4);
+        notice->state = NoticeState::Open;
+        notice->time = 0.0f;
+        break;
+    case NoticeState::Open:
+        if (timer >= 20 && (input_frame().pressed & (ACTION_SHOT | ACTION_MENU_OK))) {
+            notice->state = NoticeState::Close;
+            notice->time = 0.0f;
+            sound_play_se(7);
+            anm_set_label(notice->image, 1);
+            anm_set_label(notice->background, 1);
+        }
+        break;
+    case NoticeState::Close:
+        if (timer >= 30) notice->state = NoticeState::Done;
+        break;
+    case NoticeState::Done:
+        break;
+    }
+    const float speed = stage::g_speed_scale;
+    notice->time += speed > 0.99f && speed < 1.01f ? 1.0f : speed;
+    return THREAD_CONTINUE;
 }
 
 void secret_input() {
@@ -121,42 +209,50 @@ void update_description(AchievementMenu* menu) {
     }
 }
 
-// 476060 mode 9 -> 4759e0/475a70 holds an opaque black cover for 30 ticks.
-ThreadStatus update_return_cover(void* context) {
-    auto* menu=static_cast<AchievementMenu*>(context);
-    if(int(menu->cover_time)>=30) {
-        thread_remove(menu->cover_render);menu->cover_render=nullptr;menu->cover_logic=nullptr;
-        return THREAD_DONE;
+}
+
+void achievement_notice_enqueue(int id) {
+    pending_notices[notice_count++] = id;
+    score_data().state[0x180 + id] = 1;
+}
+
+bool achievement_notice_blocks_title() {
+    if (unlock_notice != nullptr) {
+        if (unlock_notice->state != NoticeState::Done) return true;
+        achievement_notice_shutdown();
+        return false;
     }
-    menu->cover_time+=stage::g_speed_scale;
-    return THREAD_CONTINUE;
+    if (notice_count == 0) return false;
+    auto* notice = new UnlockNotice{};
+    unlock_notice = notice;
+    notice->id = pending_notices[--notice_count];
+    notice->logic = thread_create(update_notice);
+    thread_set_ctx(notice->logic, notice);
+    thread_set_priority(notice->logic, 0xd);
+    thread_enqueue_logic(notice->logic);
+    notice->render = thread_create([](void*) { return THREAD_CONTINUE; });
+    thread_set_priority(notice->render, 0x4e);
+    thread_enqueue_render(notice->render);
+    app_start_worker(load_notice_resource, notice);
+    return true;
 }
 
-ThreadStatus render_return_cover(void*) {
-    gfx_select_camera(2);
-    struct Vertex {float x,y,z,rhw;uint32_t color;};
-    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
-    const Vertex vertices[]={{0,0,0,1,0xff000000},{width,0,0,1,0xff000000},
-                             {0,height,0,1,0xff000000},{width,height,0,1,0xff000000}};
-    gfx_set_texture(nullptr);
-    gfx_set_render_state(GfxDepthTest,false);
-    gfx_set_render_state(GfxAlphaTest,false);
-    gfx_set_render_state(GfxBlend,true);
-    gfx_set_render_state(GfxSourceBlend,GfxSourceAlpha);
-    gfx_set_render_state(GfxDestinationBlend,GfxInverseSourceAlpha);
-    gfx_set_render_state(GfxBlendOperation,GfxBlendAdd);
-    gfx_set_render_state(GfxSeparateAlphaBlend,false);
-    gfx_set_texture_stage(GfxColorOperation,GfxSelectArgument2);
-    gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
-    gfx_set_texture_stage(GfxAlphaOperation,GfxSelectArgument2);
-    gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
-    gfx_set_vertex_format(GfxScreenPosition|GfxVertexColor);
-    gfx_draw_vertices(GfxTriangleStrip,2,vertices,sizeof(Vertex));
-    return THREAD_CONTINUE;
-}
+void achievement_notice_shutdown() {
+    if (unlock_notice == nullptr) return;
+    auto* notice = unlock_notice;
+    app_join_worker();
+    thread_remove(notice->logic);
+    thread_remove(notice->render);
+    anm_vm_free(notice->image);
+    anm_vm_free(notice->background);
+    anm_release_resource(0x13);
+    anm_release_resource(0x1d);
+    std::free(notice->image_data);
+    delete notice;
+    unlock_notice = nullptr;
 }
 
-AchievementMenu* achievement_menu_create(bool returning_from_extra) {
+AchievementMenu* achievement_menu_create() {
     auto* menu=new AchievementMenu{};
     size_t size;char* data=static_cast<char*>(dat_read("trophy.txt",&size));
     char* cursor=data;char* end=data+size;
@@ -169,17 +265,11 @@ AchievementMenu* achievement_menu_create(bool returning_from_extra) {
     }
     std::free(data);
     menu->selection=menu->description=selected_achievement;
-    create_vm(menu->heading,0x30);
-    for(int i=0;i<4;++i)create_vm(menu->words[i],0x69+i);
+    auto* resource=anm_get(0x10,"title.anm");
+    create_vm(resource,menu->heading,0x30);
+    for(int i=0;i<4;++i)create_vm(resource,menu->words[i],0x69+i);
     // 46d320 performs the first description update on the entry tick.
     update_description(menu);
-    if(returning_from_extra) {
-        menu->cover_logic=thread_create(update_return_cover);menu->cover_logic->flags|=2;
-        thread_set_ctx(menu->cover_logic,menu);thread_set_priority(menu->cover_logic,0x14);
-        thread_enqueue_logic(menu->cover_logic);
-        menu->cover_render=thread_create(render_return_cover);menu->cover_render->flags|=2;
-        thread_set_priority(menu->cover_render,0x5b);thread_enqueue_render(menu->cover_render);
-    }
     return menu;
 }
 
@@ -213,6 +303,9 @@ bool achievement_menu_update(AchievementMenu* menu) {
         if(menu->timer>39) {
             auto* app=app_context();
             app->selected_player=menu->selection-12;
+            g_status.player=app->selected_player;
+            g_status.shot=0;
+            app->difficulty=g_status.difficulty;
             app->selected_spell=-1;
             app->extra_ending_view=1;
             app->return_to_achievements=true;
@@ -243,7 +336,6 @@ void achievement_menu_render(const AchievementMenu* menu) {
 }
 
 void achievement_menu_destroy(AchievementMenu* menu) {
-    thread_remove(menu->cover_logic);thread_remove(menu->cover_render);
     anm_vm_free(menu->heading);
     for(AnmVm* word:menu->words)anm_vm_free(word);
     delete menu;

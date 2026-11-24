@@ -29,7 +29,7 @@ struct EclThread;
 // ECL 创建敌机时传入的参数块（0x004369e0 在栈上填，0x0042d7d0 消费）。
 // 偏移已验证：
 //   0x00 float x, 0x04 float y          → enemy+0x12b4/+0x12b8
-//   0x08 int32                          → enemy+0x12bc
+//   0x08 Z 的原始 float 位             → enemy+0x12bc
 //   0x0c int32                          → enemy+0x621c
 //   0x10 int32                          → enemy+0x623c（0x0042d110 初始化的子对象）
 //   0x14 int32    >999 时 enemy 获得 0x40000000 标志（Boss/大敌机）
@@ -41,7 +41,7 @@ struct EclThread;
 struct SpawnArgs {
     float x;
     float y;
-    int32_t arg2;
+    int32_t arg2; // Raw Z bits; 42d7d0 copies them without numeric conversion.
     int32_t score;
     int32_t drop_kind;
     int32_t health;  // >999 → 大敌机生命标志
@@ -158,7 +158,7 @@ struct Enemy {
     uint8_t pad6820[4];
     int32_t field6824;  // +0x6824 CreateEnemy 在首次 ECL 前取 DAT_004ccce4；ECL524 更新
     int32_t field6828;  // +0x6828 待结转统计权重：ECL500/569 登记，阶段/ECL570 消费，清场清零
-    int32_t field682c;  // +0x682c
+    void (__thiscall *death_callback)(Enemy*); // +0x682c, after drops and death ECL
     int32_t id;         // +0x6830 敌机唯一 ID（manager+0x90 递增分配）
     int32_t parent_id;  // +0x6834 创建者 ID
     int32_t field6838;  // +0x6838
@@ -203,7 +203,8 @@ struct EnemyManager {
     int32_t flags_a8;     // +0xa8 构造 |= 1
     int32_t field_ac;     // +0xac 每帧清零
     int32_t field_b0;     // +0xb0 每帧清零
-    uint8_t pad0b4[0x168 - 0xb4];
+    uint8_t pad0b4[0x164 - 0xb4];
+    int32_t contact_disabled; // +0x164, 40d4c0 latches until this manager is reconstructed.
     void* targets[8];  // +0x168.. 目标实体指针数组（opcode 的 target 参数用）
     void* ecl_resource;  // +0x188 当前关卡 ECL 资源（0x0042e100 里拷给 enemy+0x1218）
     EnemyListLink* enemy_head;  // +0x18c 链表头（节点在 Enemy+0x1514）

@@ -4,10 +4,9 @@
 #include <cstdint>
 
 #include "core/input.h"
-#include "core/thread.h"
-#include "platform/gfx.h"
 #include "platform/input.h"
 #include "platform/app.h"
+#include "presentation/ending.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "stage/stage.h"
@@ -252,8 +251,6 @@ struct PauseOptions {
     int pending_mode = 0;
     bool keys_active = false;
     KeyConfigPage keys;
-    Thread* black_render = nullptr;
-    float black_time = 0;
 };
 
 namespace {
@@ -263,34 +260,6 @@ void set_state(PauseOptions& page, int state) {
     page.timer = 0;
     page.previous_timer = -1;
     page.time = 0;
-}
-
-ThreadStatus render_black(void*) {
-    // 00476060(9,10,0,0,0,0x5b) -> 004759e0 / 00475a70.
-    gfx_select_camera(2);
-    GfxViewport viewport;
-    gfx_get_viewport(&viewport);
-    const float x = static_cast<float>(viewport.X);
-    const float y = static_cast<float>(viewport.Y);
-    const float right = x + viewport.Width;
-    const float bottom = y + viewport.Height;
-    struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const Vertex vertices[] = {{x,y,0,1,0xff000000},{right,y,0,1,0xff000000},
-        {x,bottom,0,1,0xff000000},{right,bottom,0,1,0xff000000}};
-    gfx_set_texture(nullptr);
-    gfx_set_render_state(GfxDepthTest, false);
-    gfx_set_render_state(GfxAlphaTest, false);
-    gfx_set_render_state(GfxBlend, true);
-    gfx_set_render_state(GfxSourceBlend, GfxSourceAlpha);
-    gfx_set_render_state(GfxDestinationBlend, GfxInverseSourceAlpha);
-    gfx_set_render_state(GfxBlendOperation, GfxBlendAdd);
-    gfx_set_texture_stage(GfxColorOperation, GfxSelectArgument2);
-    gfx_set_texture_stage(GfxColorArgument2, GfxDiffuse);
-    gfx_set_texture_stage(GfxAlphaOperation, GfxSelectArgument2);
-    gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
-    gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor);
-    gfx_draw_vertices(GfxTriangleStrip, 2, vertices, sizeof(Vertex));
-    return THREAD_CONTINUE;
 }
 
 void change_screen(PauseOptions& page, int direction) {
@@ -314,13 +283,7 @@ void change_screen(PauseOptions& page, int direction) {
         else mode = fullscreen_modes[scale];
     }
     page.pending_mode = mode;
-    page.black_time = 0;
-    if (page.black_render == nullptr) {
-        page.black_render = thread_create(render_black);
-        page.black_render->flags |= 2;
-        thread_set_priority(page.black_render, 0x5b);
-        thread_enqueue_render(page.black_render);
-    }
+    screen_fade_start(10, ScreenFadeKind::HoldBlack, 0x5b);
     set_state(page, 4);
 }
 
@@ -349,20 +312,12 @@ PauseOptions* title_options_create() {
 }
 
 void pause_options_destroy(PauseOptions* page) {
-    if (page->black_render != nullptr) thread_remove(page->black_render);
     storage_config_save();
     delete page;
 }
 
 bool pause_options_update(PauseOptions* pointer) {
     PauseOptions& page = *pointer;
-    if (page.black_render != nullptr) {
-        page.black_time += stage::g_speed_scale;
-        if (static_cast<int>(page.black_time) >= 10) {
-            thread_remove(page.black_render);
-            page.black_render = nullptr;
-        }
-    }
     if (page.keys_active) {
         if (!update_keys(page.keys)) return false;
         page.keys_active = false;

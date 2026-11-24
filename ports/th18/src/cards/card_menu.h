@@ -3,6 +3,12 @@
 
 #include "cards/card_manager.h"
 
+struct AnmResource;
+void card_description_create(AnmResource* text, AnmResource* menu, float x, float y, bool body);
+void card_description_update(CardId id, float x, float y, bool details, bool reveal);
+void card_description_visible(CardId id, bool visible);
+void card_description_clear();
+
 // 00413810 / 00413af0 mode 0 at (448,100,0), used by the pause menu.
 struct PauseCards;
 PauseCards* pause_cards_create();

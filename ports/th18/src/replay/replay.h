@@ -80,7 +80,8 @@ struct ReplayEntry {
 
 enum class ReplayMode { None, Record, Playback };
 
-std::vector<ReplayEntry> replay_list();
+std::vector<ReplayEntry> replay_list(bool include_user);
+void replay_reload_slot(std::vector<ReplayEntry>& entries, int32_t slot);
 // Menu mode-2 preview/selection. The loading worker rereads the selected file
 // to construct its actual Playback owner. from_dat selects the demo resources.
 bool replay_load(const char* name, bool from_dat);
@@ -118,20 +119,15 @@ void replay_start_stage();
 // Playback A0x11 only, outside shop/pause. True supplies one actual input frame;
 // false means not ready, terminator, or exhausted: do not advance battle input.
 bool replay_next_input(uint32_t& held);
-// Record A0x11 updates battle input from physical held's low 16 bits first,
-// then records it outside shop/pause. Physical input never passes through Replay.
-void replay_record_input(const FrameInput& input, float fps);
+// Record A0x11 computes battle edges before applying the automatic focus bit.
+void replay_record_input(float fps, bool shop_active);
 bool replay_finished();
 bool replay_end_menu_opened(); // +218 bit 2 gates A11 without touching battle input or cursors.
 void replay_mark_end_menu_opened(); // 458a16, after opening the end menu.
-// Replay +208 caches the FPS byte before the pointer moves on frame 0,30,... .
-// B0x4d draws that cached byte; a byte outside the decoded file has no value here.
-bool replay_display_fps(uint8_t& fps);
-
 // FUN_00417880: recording captures the purchase result; playback restores it.
 // Playback shop reaches this at timer 30 (FUN_00417cc0).
-// The common stage exit path calls card_manager_shop_exit once after this.
-void replay_shop_result();
+// True continues to card callbacks and Player/HUD refresh.
+bool replay_shop_result();
 // FUN_00473390 stores the spell timing value in this existing format field.
 uint32_t replay_spell_time(int32_t index, uint32_t value);
 // 4728a0's FPS-window accumulation; 44313a resets it on every stage load.
@@ -139,7 +135,8 @@ uint32_t replay_spell_time(int32_t index, uint32_t value);
 void replay_reset_slow_rate();
 void replay_sample_slow_rate(float fps);
 float replay_current_slow_rate();
-// 00461e40 / save-menu selection: update metadata without stopping recording.
+// 00461e40 / save-menu selection: stamp the date and stage result.
 // 00461e90 appends the partial-run terminator only on the first actual save.
 void replay_finish_run(bool cleared);
-bool replay_save(int32_t slot, const char* name);
+const ReplayInfo& replay_ingame_save_preview();
+void replay_save(int32_t slot, const char* name, bool partial);

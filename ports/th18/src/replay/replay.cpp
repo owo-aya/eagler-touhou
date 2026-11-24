@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <memory>
 #include <utility>
 #ifdef TH18_SDL
 #include <SDL3/SDL.h>
@@ -33,6 +34,7 @@ struct ReplayStage {
     size_t fps_offset = 0;
     bool present = false;
 };
+using DecodedReplay = std::unique_ptr<uint8_t, decltype(&std::free)>;
 
 ReplayMode g_mode = ReplayMode::None;
 ReplayInfo g_info{};
@@ -43,7 +45,7 @@ bool g_preview_present[8]{};
 std::string g_selected_file;
 bool g_selected_from_dat;
 bool g_owner_present;
-std::vector<uint8_t> g_decoded;
+DecodedReplay g_decoded{nullptr, std::free};
 int32_t g_stage = 0;
 int32_t g_prepared_stage = 0; // Next header is prepared before 462da2/462df5 switches the live owner.
 uint32_t g_frame = 0;
@@ -52,7 +54,6 @@ Thread* g_speed_task = nullptr;
 Thread* g_display_task = nullptr;
 bool g_fast_forward = false; // Replay +0x10.
 uint32_t g_fps_cursor = 0;
-size_t g_display_offset = 0;
 uint8_t g_display_fps = 0; // Replay +208: last FPS byte read by A0x11, not the advanced pointer.
 bool g_ready = false;
 bool g_finished = false; // Explicit FFFF input terminator, native current-stage index -1.
@@ -82,8 +83,7 @@ ThreadStatus replay_draw_fps(void*) {
     // Keep the text state inherited from preceding B tasks, as 419cb0 does.
     if(stage_session()==nullptr || (stage_session_flags()&4)!=0 ||
        g_mode!=ReplayMode::Playback)return THREAD_CONTINUE;
-    uint8_t fps;
-    if(!replay_display_fps(fps))return THREAD_CONTINUE;
+    const uint8_t fps = g_display_fps;
     text_set_color(fps<30?0xff5050ffu:fps<50?0xffa0a0ffu:0xffffffffu);
     const TextPos position{383*2.0f,450*2.0f,0};
     text_draw_fmt(text_manager(),&position,"%3d",unsigned(fps));
@@ -104,6 +104,12 @@ void create_replay_tasks() {
     thread_enqueue_render(g_display_task);
 }
 
+void enable_replay_tasks() {
+    stage_replay_input_start();
+    if (g_speed_task) g_speed_task->flags |= 2;
+    if (g_display_task) g_display_task->flags |= 2;
+}
+
 int32_t status_int(const uint8_t* status, size_t offset) {
     int32_t value;
     std::memcpy(&value, status + offset, sizeof(value));
@@ -122,7 +128,7 @@ void copy_status(uint8_t* dest, const uint8_t* source) {
             flags |= 1;
             std::memcpy(dest + offset + 0x10, &flags, 4);
         }
-        const int32_t previous = current - 1;
+        const uint32_t previous = static_cast<uint32_t>(current) - 1;
         const float value = static_cast<float>(current);
         std::memcpy(dest + offset, &previous, 4);
         std::memcpy(dest + offset + 4, &current, 4);
@@ -142,6 +148,7 @@ void apply_status(const uint8_t* source) {
     session().difficulty = static_cast<Difficulty>(status_int(source, 0x24));
     session().score = static_cast<uint32_t>(status_int(source, 0x20));
     app_context()->current_stage = static_cast<uint32_t>(session().stage);
+    app_context()->start_stage = static_cast<uint32_t>(status_int(source, 4));
     app_context()->selected_player = session().player;
     app_context()->difficulty = static_cast<int32_t>(session().difficulty);
     g_player_character = session().player;
@@ -156,14 +163,19 @@ int32_t card_count(const int32_t* ids) {
 
 void capture_cards(int32_t* ids, int32_t* values, int32_t& selected) {
     const int32_t count = card_manager_card_count();
-    for (int32_t i = 0; i < count; ++i) {
+    const int32_t id_count = count < 255 ? count : 255;
+    std::memset(ids, 0, 0x400); // 418c70 clears the ID list before walking the deck.
+    for (int32_t i = 0; i < id_count; ++i) {
         const AbilityCard* card = card_manager_card_at(i);
         ids[i] = card->id;
-        values[i] = card_manager_value(i);
     }
-    ids[count] = -1;
-    values[count] = -1;
+    ids[id_count] = -1;
     selected = card_manager_selected_id();
+    for (int32_t i = 0; i < count; ++i)
+        values[i] = card_manager_value(i);
+    // The 408ba0 sentinel follows all the values and reaches selected at 256.
+    if (count == 256) selected = -1;
+    else values[count] = -1;
 }
 
 void apply_card_values(const int32_t* values, int32_t selected) {
@@ -172,15 +184,17 @@ void apply_card_values(const int32_t* values, int32_t selected) {
         card_manager_set_value(i, values[i]);
 }
 
-std::vector<uint8_t> decode(void* data) {
+DecodedReplay decode(void* data) {
     const auto& header = *static_cast<const ReplayFileHeader*>(data);
     auto* compressed = static_cast<uint8_t*>(data) + 0x24;
     th_decrypt(compressed, header.compressed_size, 0x5c, 0xe1, 0x400,
                header.compressed_size);
     th_decrypt(compressed, header.compressed_size, 0x7d, 0x3a, 0x100,
                header.compressed_size);
-    std::vector<uint8_t> decoded(header.decoded_size);
-    th_unlzss(compressed, header.compressed_size, decoded.data(), decoded.size());
+    // 46282b requests exactly decoded_size from malloc. The USER blocks stay in
+    // the file and provide no storage past the decoded allocation.
+    DecodedReplay decoded{static_cast<uint8_t*>(std::malloc(header.decoded_size)), std::free};
+    th_unlzss(compressed, header.compressed_size, decoded.get(), header.decoded_size);
     return decoded;
 }
 
@@ -209,13 +223,13 @@ void add_entry(std::vector<ReplayEntry>& entries, int32_t slot, const char* file
     size_t size;
     void* file = file_read(replay_path(path, sizeof(path), filename), &size, true);
     if(file==nullptr)return; // 461cf0: an external mode-2 owner can fail its actual read.
-    std::vector<uint8_t> data = decode(file);
+    const auto data = decode(file);
     std::free(file);
     ReplayEntry entry;
     entry.slot = slot;
     entry.filename = filename;
-    std::memcpy(&entry.info, data.data(), sizeof(entry.info));
-    const uint8_t* cursor = data.data() + 0xc8;
+    std::memcpy(&entry.info, data.get(), sizeof(entry.info));
+    const uint8_t* cursor = data.get() + 0xc8;
     for (uint32_t i = 0; i < entry.info.stage_count; ++i) {
         ReplayStageHeader header;
         std::memcpy(&header, cursor, sizeof(header));
@@ -239,7 +253,7 @@ void add_entry(std::vector<ReplayEntry>& entries, int32_t slot, const char* file
 }
 } // namespace
 
-std::vector<ReplayEntry> replay_list() {
+std::vector<ReplayEntry> replay_list(bool include_user) {
     std::vector<ReplayEntry> entries;
     char filename[32];
     char path[600];
@@ -248,6 +262,7 @@ std::vector<ReplayEntry> replay_list() {
         if (file_exists(replay_path(path, sizeof(path), filename)))
             add_entry(entries, slot, filename);
     }
+    if (!include_user) return entries;
 #ifdef TH18_SDL
     std::vector<std::string> names;
     SDL_EnumerateDirectory(storage_user_path(path,sizeof(path),"replay"),
@@ -280,6 +295,18 @@ std::vector<ReplayEntry> replay_list() {
     return entries;
 }
 
+void replay_reload_slot(std::vector<ReplayEntry>& entries, int32_t slot) {
+    for (auto entry = entries.begin(); entry != entries.end(); ++entry) {
+        if (entry->slot == slot) {
+            entries.erase(entry);
+            break;
+        }
+    }
+    char filename[32];
+    storage_replay_name(filename, sizeof(filename), slot);
+    add_entry(entries, slot, filename);
+}
+
 void replay_release_tasks() {
     stage_replay_input_destroy();
     if (g_speed_task != nullptr) thread_remove(g_speed_task);
@@ -300,11 +327,10 @@ void replay_suspend_stage_tasks() {
 void replay_close() {
     replay_release_tasks();
     for (auto& stage : g_stages) stage = ReplayStage{};
-    g_decoded.clear();
+    g_decoded.reset();
     g_info = ReplayInfo{};
     g_stage = g_prepared_stage = 0;
     g_frame = g_input_cursor = g_fps_cursor = 0;
-    g_display_offset = 0;
     g_display_fps = 0;
     g_ready = g_finished = g_started = false;
     g_end_menu_opened = false;
@@ -322,12 +348,12 @@ bool replay_load(const char* name, bool from_dat) {
     void* file = from_dat ? dat_read(name, &size)
                          : file_read(replay_path(path, sizeof(path), name), &size, true);
     if (!from_dat && file == nullptr) return false;
-    std::vector<uint8_t> data = decode(file);
+    const auto data = decode(file);
     std::free(file);
     replay_close();
     g_selected_file=name;g_selected_from_dat=from_dat;
-    std::memcpy(&g_preview_info, data.data(), sizeof(g_preview_info));
-    const uint8_t* cursor = data.data() + 0xc8;
+    std::memcpy(&g_preview_info, data.get(), sizeof(g_preview_info));
+    const uint8_t* cursor = data.get() + 0xc8;
     int32_t first_stage=0;
     for (uint32_t i = 0; i < g_preview_info.stage_count; ++i) {
         ReplayStageHeader header;
@@ -370,14 +396,14 @@ void replay_begin_record(const ConfigBlob& config) {
     // 4615e0(Record) initializes +20c to -1; 462d20 resets it only after
     // the stage-card observation/capture, before the first recorded frame.
     g_frame = 0xffffffffu;
-    std::memset(g_info.name, ' ', 8);
     g_info.config = config;
-    g_info.player = session().player;
-    g_info.shot = g_player_shot_type;
-    g_info.difficulty = static_cast<int32_t>(session().difficulty);
+    g_info.player = g_status.player;
+    g_info.shot = g_status.shot;
+    g_info.difficulty = g_status.difficulty;
     g_info.mode_flags = session().mode == GameMode::SpellPractice ? 2 :
                         session().mode == GameMode::Practice ? 1 : 0;
-    g_info.spell_id = app_context()->selected_spell;
+    g_info.spell_id = g_status.spell_id;
+    g_info.continues = g_status.continues; // 4615e0 snapshots this once, including an Extra retry.
 }
 
 ReplayMode replay_mode() { return g_mode; }
@@ -390,14 +416,14 @@ bool replay_begin_stage(int32_t stage_index,bool new_run) {
     if(new_run) {
         g_owner_present=true;g_stage=0;g_ready=false;g_finished=false;
         g_started=false;g_frame=g_mode==ReplayMode::Record?0xffffffffu:0;
-        g_input_cursor=g_fps_cursor=0;g_display_fps=0;g_display_offset=0;
+        g_input_cursor=g_fps_cursor=0;g_display_fps=0;
         g_fast_forward=false;g_saved=false;
         g_end_menu_opened=false;
         if(g_mode==ReplayMode::Playback) {
             // 442b41 -> 4615e0(1) -> 462680: read the selected file again in
             // the loading worker. Menu mode-2 data is only a preview.
             for(auto& stage:g_stages)stage=ReplayStage{};
-            g_decoded.clear();g_info={};
+            g_decoded.reset();g_info={};
             char path[600];size_t size;
             void* file=g_selected_from_dat?dat_read(g_selected_file.c_str(),&size):
                 file_read(replay_path(path,sizeof(path),g_selected_file.c_str()),&size,true);
@@ -406,8 +432,8 @@ bool replay_begin_stage(int32_t stage_index,bool new_run) {
                 return false;
             }
             g_decoded=decode(file);std::free(file);
-            std::memcpy(&g_info,g_decoded.data(),sizeof(g_info));
-            const uint8_t* cursor=g_decoded.data()+0xc8;
+            std::memcpy(&g_info,g_decoded.get(),sizeof(g_info));
+            const uint8_t* cursor=g_decoded.get()+0xc8;
             for(uint32_t i=0;i<g_info.stage_count;++i) {
                 ReplayStageHeader header;
                 std::memcpy(&header,cursor,sizeof(header));
@@ -416,8 +442,7 @@ bool replay_begin_stage(int32_t stage_index,bool new_run) {
                 stage.frames.resize(header.frame_count);
                 std::memcpy(stage.frames.data(),cursor+0x126c,header.frame_count*sizeof(ReplayFrame));
                 const uint8_t* fps=cursor+0x126c+header.frame_count*sizeof(ReplayFrame);
-                stage.fps_offset=static_cast<size_t>(fps-g_decoded.data());
-                stage.fps.assign(fps,cursor+0x126c+header.data_size);
+                stage.fps_offset=static_cast<size_t>(fps-g_decoded.get());
                 cursor+=0x126c+header.data_size;
             }
         }
@@ -434,10 +459,13 @@ bool replay_begin_stage(int32_t stage_index,bool new_run) {
         stage.present = true;
         stage.header.stage = static_cast<uint16_t>(stage_index);
         stage.header.seed = rng().state;
-        stage.header.flags = g_started ? 0 : 1;
-        for (uint32_t i = 0; i < 20; ++i)
-            stage.header.spell_times[i] = i * 0xdeaddeadU;
-        stage.header.initial_selected = stage.header.shop_selected = -1;
+        stage.header.flags = app_context()->game_flag & 1;
+        if (new_run) {
+            // 4617a6 initializes this header before the first 462d20.
+            capture_status(stage.header.initial_status);
+            for (uint32_t i = 0; i < 20; ++i)
+                stage.header.spell_times[i] = i * 0xdeaddeadU;
+        }
     } else if (g_mode == ReplayMode::Playback) {
         rng().state = stage.header.seed;
         // 004615e0 restores status on first load; the 004424e0 continuation
@@ -455,14 +483,11 @@ int32_t replay_stage_card_count() { return card_count(replay_stage_cards()); }
 
 void replay_prepare_stage_cards() {
     compare_checkpoint(StageCards);
-    stage_replay_input_start(); // 462d4b, before input reset or card callbacks.
-    if(g_speed_task)g_speed_task->flags |= 2;
-    if(g_display_task)g_display_task->flags |= 2;
+    enable_replay_tasks(); // 462d4b, before input reset or card callbacks.
     input_battle_reset();
     g_stage=g_prepared_stage; // 462da2 (Record) / 462df5 (Playback).
     g_ready = false;
     g_input_cursor=g_fps_cursor=0;g_finished=false;
-    g_display_offset=g_stages[g_stage].fps_offset;
     auto& header = g_stages[g_stage].header;
     if (g_mode == ReplayMode::Record) {
         capture_cards(header.initial_cards, header.initial_values, header.initial_selected);
@@ -484,6 +509,7 @@ void replay_prepare_stage_cards() {
 
 void replay_start_stage() {
     compare_checkpoint(StageStart);
+    enable_replay_tasks();
     input_battle_reset(); // 462eea: before replay position/options callbacks.
     auto& header = g_stages[g_stage].header;
     if (g_mode == ReplayMode::Record) {
@@ -520,6 +546,7 @@ bool replay_next_input(uint32_t& held) {
         ++g_frame; // 462bf9: +214 is -1; no per-stage input/FPS advance.
         return false;
     }
+    input_battle_latch_previous(); // 462abe precedes the frame count and FFFF checks.
     auto& stage = g_stages[g_stage];
     if (g_input_cursor >= stage.frames.size()) {
         ++g_input_cursor;
@@ -531,13 +558,12 @@ bool replay_next_input(uint32_t& held) {
         g_finished = true;
         return false;
     }
-    // 00462b80..00462bb5 reads before advancing the FPS pointer on frame 0,30,...
-    // Keep its offset into the whole decoded file, including the next stage byte.
-    g_display_offset = stage.fps_offset + g_fps_cursor;
-    // Preserve the existing decoded-file boundary: a byte beyond the last
-    // stage's buffer has no reconstructed value. +208 otherwise changes here,
-    // before the pointer advance, and survives stage transfers/seek/terminator.
-    if(g_display_offset<g_decoded.size())g_display_fps=g_decoded[g_display_offset];
+    // 462b87 reads before advancing the FPS pointer on frame 0,30,....
+    // This reads the next header byte, or native heap memory after the last
+    // stage, once the stage's FPS bytes have been consumed.
+    const uintptr_t sample = reinterpret_cast<uintptr_t>(g_decoded.get()) +
+        stage.fps_offset + g_fps_cursor;
+    g_display_fps = *reinterpret_cast<const volatile uint8_t*>(sample);
     if (g_frame % 30 == 0) ++g_fps_cursor;
     ++g_input_cursor;
     ++g_frame;
@@ -545,44 +571,49 @@ bool replay_next_input(uint32_t& held) {
     return true;
 }
 
-void replay_record_input(const FrameInput& input, float fps) {
-    if (g_mode != ReplayMode::Record || !g_ready) return;
+void replay_record_input(float fps, bool shop_active) {
+    input_battle_update(input_state().held & 0xffffu);
+    const InputState& battle = input_battle_state();
+    // 46296b: 42abc0 has already used the physical held bits for edges.
+    // The synthesized focus remains in held when the next frame copies prev.
+    if ((storage_config().data[0x51] & 2) != 0 && (battle.held & ACTION_SHOT) != 0 &&
+        static_cast<uint32_t>(battle.extra[0]) >= 10)
+        input_battle_set_held(battle.held | ACTION_SLOW);
+    if (static_cast<int32_t>(g_frame) < 0 || shop_active) return;
     auto& stage = g_stages[g_stage];
     if (g_frame % 30 == 0) {
         const float rounded = fps + 0.5f;
+        // Toward zero: the plain float-to-integer cast truncates on every target.
         stage.fps.push_back(rounded >= 256.0f ? 255 : static_cast<uint8_t>(rounded));
     }
-    stage.frames.push_back({static_cast<uint16_t>(input.held),
-                            static_cast<uint16_t>(input.pressed),
-                            static_cast<uint16_t>(input.released)});
+    stage.frames.push_back({static_cast<uint16_t>(battle.held),
+                            static_cast<uint16_t>(battle.pressed),
+                            static_cast<uint16_t>(battle.released)});
     ++g_frame;
 }
 
 bool replay_finished() { return g_finished; }
 bool replay_end_menu_opened() { return g_end_menu_opened; }
 void replay_mark_end_menu_opened() { g_end_menu_opened=true; }
-bool replay_display_fps(uint8_t& fps) {
-    if (g_display_offset >= g_decoded.size()) return false;
-    fps = g_display_fps;
-    return true;
-}
-
-void replay_shop_result() {
+bool replay_shop_result() {
     // 00417880 clears battle input through 00418ce0 before saving/restoring cards.
     input_battle_reset();
     compare_checkpoint(ShopResult); // Native result branch at 4178d4, not the destructor entry.
-    auto& header = g_stages[g_stage].header;
+    const int32_t stage = g_status.current_stage;
+    auto& header = g_stages[stage].header;
     if (g_mode == ReplayMode::Record) {
-        capture_status(header.shop_status);
         capture_cards(header.shop_cards, header.shop_values, header.shop_selected);
-    } else if (g_mode == ReplayMode::Playback && status_int(header.shop_status, 0) == g_stage) {
+        capture_status(header.shop_status);
+    } else {
+        if (status_int(header.shop_status, 0) != stage) return false;
         card_manager_clear_cards();
-        for (int32_t i = 0; i < card_count(header.shop_cards); ++i)
+        for (int32_t i = 0; i < 256 && header.shop_cards[i] >= 0; ++i)
             card_manager_acquire(static_cast<CardId>(header.shop_cards[i]),
                                  CardAdd_NoImmediate | CardAdd_CheckEquip);
         apply_card_values(header.shop_values, header.shop_selected);
         apply_status(header.shop_status);
     }
+    return true;
 }
 
 uint32_t replay_spell_time(int32_t index, uint32_t value) {
@@ -615,24 +646,25 @@ float replay_current_slow_rate() {
 }
 
 void replay_finish_run(bool cleared) {
-    if (g_mode != ReplayMode::Record) return;
     g_info.date = static_cast<int64_t>(std::time(nullptr));
-    g_info.score = static_cast<uint32_t>(status_int(reinterpret_cast<const uint8_t*>(&g_status), 0x20));
-    g_info.continues = status_int(reinterpret_cast<const uint8_t*>(&g_status), 0x28);
-    g_info.last_stage = cleared ? 8 : g_stage;
-    g_info.slow_rate = replay_current_slow_rate();
+    g_info.last_stage = cleared ? 8 : g_status.current_stage;
 }
 
-bool replay_save(int32_t slot, const char* name) {
-    if (!g_saved && g_info.last_stage < 8)
-        g_stages[g_stage].frames.push_back({0xffff, 0xffff, 0xffff});
-    g_info.score = g_status.score;
-    // 4620bc computes this for every actual save, including repeated saves.
-    g_info.slow_rate = replay_current_slow_rate();
+const ReplayInfo& replay_ingame_save_preview() {
+    std::memcpy(g_info.name, "        ", sizeof(g_info.name)); // 457fd0
+    return g_info;
+}
+
+void replay_save(int32_t slot, const char* name, bool partial) {
     std::memset(g_info.name, ' ', 8);
     const size_t name_size = std::strlen(name);
     std::memcpy(g_info.name, name, name_size < 8 ? name_size : 8);
     g_info.name[8] = '\0';
+    if (!g_saved && partial)
+        g_stages[g_stage].frames.push_back({0xffff, 0xffff, 0xffff});
+    g_info.score = g_status.score;
+    // 4620bc computes this for every actual save, including repeated saves.
+    g_info.slow_rate = replay_current_slow_rate();
     g_info.stage_count = 0;
     for (const auto& stage : g_stages)
         if (stage.present) ++g_info.stage_count;
@@ -671,7 +703,7 @@ bool replay_save(int32_t slot, const char* name) {
 
     const char* players[] = {"Reimu ", "Marisa", "Sakuya", "Sanae "};
     const char* difficulties[] = {"Easy   ", "Normal ", "Hard   ", "Lunatic", "Extra  "};
-    const std::tm local = replay_local_time(g_info.date); // 4623e7
+    const std::tm utc = replay_gmtime32(g_info.date); // 4623e7: 49b739 is _gmtime32.
     char stage_text[64];
     if (g_info.last_stage >= 8)
         std::snprintf(stage_text, sizeof(stage_text), "%s", first_stage == 7 ? "Extra Stage Clear" : "Stage All Clear");
@@ -686,16 +718,15 @@ bool replay_save(int32_t slot, const char* name) {
         "\x93\x8c\x95\xfb\x93\xf8\x97\xb4\x93\xb4 "
         "\x83\x8a\x83\x76\x83\x8c\x83\x43\x83\x74\x83\x40\x83\x43\x83\x8b\x8f\xee\x95\xf1\r\n"
         "Version 1.00a\r\nName %s\r\nDate %02d/%02d/%02d %02d:%02d\r\n"
-        "Chara %s\r\nRank %s\r\n%s\r\nScore %u\r\nSlow Rate %2.2f\r\n",
-        g_info.name, local.tm_year % 100, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min,
+        "Chara %s\r\nRank %s\r\n%s\r\nScore %d\r\nSlow Rate %2.2f\r\n",
+        g_info.name, utc.tm_year % 100, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min,
         players[g_info.player + g_info.shot], difficulties[g_info.difficulty], stage_text,
-        g_info.score, g_info.slow_rate);
+        static_cast<int32_t>(g_info.score), g_info.slow_rate);
     append_user(file, 0, text);
     append_user(file, 1, "\x83\x52\x83\x81\x83\x93\x83\x67\x82\xf0\x8f\x91\x82\xaf\x82\xdc\x82\xb7");
     char filename[32];
     char path[600];
     storage_replay_name(filename, sizeof(filename), slot);
-    const bool written = file_write(replay_path(path, sizeof(path), filename), file.data(), file.size());
+    file_write(replay_path(path, sizeof(path), filename), file.data(), file.size());
     g_saved = true;
-    return written;
 }

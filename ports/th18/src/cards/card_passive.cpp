@@ -19,6 +19,7 @@
 #include "presentation/sound.h"
 #include "stage/session.h"
 #include "stage/enemy.h"
+#include "stage/ecl_vm.h"
 #include "stage/stage.h"
 
 namespace {
@@ -68,20 +69,6 @@ AnmVm* create_visual(AbilityCard* owner, AnmResource* resource, int script, cons
     anm_manage_vm(vm, &g_visuals.back().vm);
     anm_unlock();
     return vm;
-}
-
-void remove_visuals(AbilityCard* card) {
-    anm_lock();
-    for (auto it = g_visuals.begin(); it != g_visuals.end();) {
-        if (it->owner == card) {
-            if (it->vm) {
-                anm_vm_delete(it->vm);
-                anm_manage_vm(it->vm, nullptr);
-            }
-            it = g_visuals.erase(it);
-        } else ++it;
-    }
-    anm_unlock();
 }
 
 AnmVm* find_visual(uint32_t handle) {
@@ -138,29 +125,29 @@ void restore_live_state() {
     g_player->state = 1;
 }
 
+int32_t& rescue_hitbox_index(AbilityCard* card) {
+    return *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(card) + 0x5c);
+}
+
 void start_cancel(AbilityCard* card) {
     AnmVm* visual = create_visual(card, card_manager_ability(), 41, &g_player->x);
     card->extra_58 = static_cast<int32_t>(visual->handle);
-    PlayerBullet* bullet = player_damage_circle(&g_player->x, 8.0f, 0.0f, 40, 5);
-    bullet->damage_max = 9999999;
-    *reinterpret_cast<PlayerBullet**>(reinterpret_cast<uint8_t*>(card) + 0x5c) = bullet;
-    card->extra_54 = 1;
     sound_play_se(0x2c);
-    card->unk_20 = -1;
-    card->unk_24 = 0;
-    card->unk_28 = 0.0f;
-    if ((card->flags_30 & 1) == 0) { card->unk_2c=0; card->flags_30|=1; }
-    if ((g_player->flags_47784 & 1) == 0) {
-        g_player->flags_47780=0;
-        g_player->flags_47784|=1;
-    }
-    g_player->anim_id=59;
-    g_player->invuln = 60;
-    g_player->invuln_value = 60.0f;
+    rescue_hitbox_index(card) = player_damage_circle_index(&g_player->x, 8.0f, 0.0f, 40, 5);
+    spell_on_sun_card(); // 40a2a0/40d840: inspect the old Bomb state before the card claims it.
+    if (card_id(card) == AutoBomb) {
+        status_sub_bomb(&g_status);
+        status_sub_bomb(&g_status);
+    } else g_status.money -= 200;
+    player_invulnerability(g_player, 60);
     ++stage::g_enemy_manager->field40;
     stage::g_enemy_manager->field44=0;
     bomb_set_card_active(true);
-    spell_on_sun_card(); // 40a2a0/40d840 use the same spell grace-period branch.
+    if ((card->flags_30 & 1) == 0) { card->unk_2c=0; card->flags_30|=1; }
+    card->unk_20 = -1;
+    card->unk_24 = 0;
+    card->unk_28 = 0.0f;
+    card->extra_54 = 1;
     restore_live_state();
 }
 
@@ -246,14 +233,12 @@ uint32_t card_passive_on_death(AbilityCard* card, uint32_t handled) {
         if (card_manager_owned(Rokumon) && g_status.money >= 200) break;
         if (bomb_available()) {
             start_cancel(card);
-            g_status.unk_07c = std::min(std::max(0, g_status.unk_07c - 2), g_status.unk_088);
             return 1;
         }
         break;
     case Rokumon:
         if (g_status.money >= 200) {
             start_cancel(card);
-            g_status.money -= 200;
             return 1;
         }
         break;
@@ -289,6 +274,9 @@ void card_passive_after_death_penalty(AbilityCard* card) {
 
 void card_passive_player_reset(AbilityCard* card) {
     switch (card_id(card)) {
+    case MagicScroll:
+        bomb_enable_magic_scroll();
+        break;
     case ItemCatch:
         player_float(0x47988) = 10.0f;
         player_float(0x4798c) = 30.0f;
@@ -305,17 +293,17 @@ void card_passive_player_reset(AbilityCard* card) {
         break;
     case OptionBR: {
         auto* raw = reinterpret_cast<uint8_t*>(card);
+        if ((card->flags_30 & 1u) == 0) { card->unk_2c = 0; card->flags_30 |= 1u; }
         card->param_48 = 360;
         card->unk_20 = -1;
         card->unk_24 = 0;
         card->unk_28 = 0.0f;
         for (int option = 0; option < 4; ++option) {
             auto* timer = reinterpret_cast<int32_t*>(raw + 0x54 + option * 0x14);
+            if ((timer[4] & 1u) == 0) { timer[3] = 0; timer[4] |= 1u; }
             timer[0] = 359;
             timer[1] = 360;
             reinterpret_cast<float*>(timer)[2] = 360.0f;
-            timer[3] = 0;
-            timer[4] |= 1u;
         }
         break;
     }
@@ -375,22 +363,24 @@ void card_passive_player_update(AbilityCard* card) {
             if (option[0] == 2) {
                 const float x = option[0x17] / 128.0f, y = option[0x18] / 128.0f;
                 if (timer[1] >= card->param_48) {
-                    if (*handle == 0) *handle = create_option_shield(card)->handle;
+                    if (find_visual(*handle) == nullptr) {
+                        *handle = 0;
+                        *handle = create_option_shield(card)->handle;
+                    }
                     if (stage::cancel_one_enemy_bullet(x, y, 8.0f, 0)) {
+                        if ((timer[4] & 1u) == 0) { timer[3] = 0; timer[4] |= 1u; }
                         timer[0] = -1;
                         timer[1] = 0;
                         reinterpret_cast<float*>(timer)[2] = 0.0f;
-                        timer[3] = 0;
-                        timer[4] |= 1u;
                         anm_set_label(find_visual(*handle), 1);
                         *handle = 0;
                     }
                 }
-                if (*handle != 0) {
-                    AnmVm* vm = find_visual(*handle);
+                if (AnmVm* vm = find_visual(*handle)) {
                     vm->extra_x = x;
                     vm->extra_y = y;
-                }
+                    vm->extra_z = 0;
+                } else *handle = 0;
                 advance_passive_timer(timer);
             } else if (*handle != 0) {
                 anm_set_label(find_visual(*handle), 1);
@@ -403,10 +393,11 @@ void card_passive_player_update(AbilityCard* card) {
     case AutoBomb:
     case Rokumon:
         if (card->extra_54 != 0) {
-            auto* bullet = *reinterpret_cast<PlayerBullet**>(reinterpret_cast<uint8_t*>(card) + 0x5c);
-            // 0040a59d reads the zero-initialized global 004ccdbc, not this card's
-            // timer. The original therefore keeps this cancel radius at 200.
-            bullet->hit_radius = 200.0f;
+            PlayerBullet* bullet = player_bullet_from_index(rescue_hitbox_index(card));
+            // 40a59d/40dabd read the fractional time of GameStatus timer +d8.
+            const float remaining = 1.0f - g_status.timer_d8_value / 40.0f;
+            const float elapsed = 1.0f - remaining;
+            bullet->hit_radius = (1.0f - elapsed * elapsed * elapsed * elapsed) * 200.0f;
             const auto* position = reinterpret_cast<const float*>(bullet->motion);
             // 40a560 / 40da80: ordinary bullets first, then lasers with immunity respected.
             stage::cancel_ordinary_bullets_circle(position[0], position[1], bullet->hit_radius, 0);
@@ -426,7 +417,10 @@ void card_passive_on_shot(AbilityCard* card, AttackObject* shot) {
     switch (card_id(card)) {
     case MainShotPU:
         if (instruction->kind == 7) {
-            shot->anm_vm->scale_x = shot->anm_vm->scale_y = 1.5f;
+            if (shot->anm_vm) {
+                shot->anm_vm->flags2 |= 8u;
+                shot->anm_vm->scale_x = shot->anm_vm->scale_y = 1.5f;
+            } else shot->anm_handle = 0;
             shot->damage = static_cast<int>(instruction->damage * 1.4f);
             shot->half_width = instruction->unk_00c * 1.5f;
             shot->half_height = instruction->unk_010 * 1.5f;
@@ -443,30 +437,45 @@ void card_passive_on_shot(AbilityCard* card, AttackObject* shot) {
 }
 
 int card_passive_shot_hit(AttackObject* shot) {
-    sound_play_se_at(0x41, shot->motion.x);
     PlayerBullet* splash = player_damage_circle(&shot->motion.x, 8.0f, 2.4f, 20, 6);
     splash->hit_interval = 3;
-    splash->damage_max = 9999999;
+    if (shot->anm_vm != nullptr) anm_set_label(shot->anm_vm, 1);
     shot->active = 2;
     shot->motion.speed = 2.0f;
     std::memcpy(splash->motion, &shot->motion, sizeof(Motion));
-    if (shot->bullet_index != 0) const_cast<PlayerBullet*>(player_bullet_at(shot->bullet_index - 1))->flags &= ~1u;
+    PlayerBullet* old_hitbox = player_bullet_from_index(shot->bullet_index);
+    old_hitbox->flags &= ~1u;
     shot->bullet_index = 0;
-    anm_vm_free(shot->anm_vm);
-    AnmVm* visual = anm_vm_alloc(card_manager_ability());
-    // 40c4f0: template copy, initial tick, then ordinary A22 queue ownership.
-    anm_vm_bind_script(visual, card_manager_ability(), 26);
+    sound_play_se_at(0x41, shot->motion.x);
+    if (AnmVm* previous = shot->anm_vm) {
+        anm_vm_delete(previous);
+        anm_manage_vm(previous, nullptr);
+    }
+    shot->anm_vm = nullptr;
+    shot->anm_handle = 0;
+
+    AnmResource* ability = card_manager_ability();
+    anm_lock();
+    AnmVm* visual = anm_vm_alloc(ability);
+    anm_vm_bind_script(visual, ability, 26);
     visual->flags3 |= 0x1000u;
-    anm_vm_update(visual);
+    visual->extra_x = visual->extra_y = visual->extra_z = 0.0f;
+    visual->rot_z = 0.0f;
+    anm_vm_update_self(visual);
+    visual->node_flags = 0;
+    const uint32_t handle = anm_queue_add(visual);
+    anm_manage_vm(visual, &shot->anm_vm);
+    anm_unlock();
+    shot->anm_handle = handle;
     visual->extra_x = shot->motion.x;
     visual->extra_y = shot->motion.y;
     visual->extra_z = shot->motion.z;
-    shot->anm_handle = anm_queue_add(visual);
-    anm_manage_vm(visual, &shot->anm_vm);
     return shot->damage;
 }
 
 void card_passive_update(AbilityCard* card) {
+    if (card_id(card) == Koishi && stage::g_enemy_manager) stage::g_enemy_manager->contact_disabled = 1;
+    if (card_id(card) == Yuyuko) stage::enable_graze_cancel();
     // A22 advances and retires the VMs independently of 00408a90's shop gate.
     for (auto it = g_visuals.begin(); it != g_visuals.end();) {
         if (it->owner == card && it->vm == nullptr) it = g_visuals.erase(it);
@@ -506,10 +515,7 @@ void card_passive_reset(AbilityCard* card) {
         break;
     case AutoBomb:
     case Rokumon:
-        remove_visuals(card);
-        card->extra_54 = card->extra_58 = 0;
-        *reinterpret_cast<PlayerBullet**>(reinterpret_cast<uint8_t*>(card) + 0x5c) = nullptr;
-        card->flags_50 &= ~2u;
+        card_passive_unload(card); // 40a260/40d800 tail-call slot19.
         break;
     case Mukade:
         card->extra_54 = 0;
@@ -534,9 +540,10 @@ void card_passive_unload(AbilityCard* card) {
     else if ((card_id(card) >= ItemCatch && card_id(card) <= Money) || card_id(card) == Rokumon || card_id(card) == Mukade)
         card->flags_50 &= ~2u;
     if (card_id(card) == AutoBomb || card_id(card) == Rokumon) {
-        anm_queue_remove(static_cast<uint32_t>(card->extra_58));
-        card->extra_54 = card->extra_58 = 0;
-        *reinterpret_cast<PlayerBullet**>(reinterpret_cast<uint8_t*>(card) + 0x5c) = nullptr;
+        discard_visual(static_cast<uint32_t>(card->extra_58));
+        card->extra_58 = 0;
+        card->extra_54 = 0;
+        rescue_hitbox_index(card) = 0;
     }
     if (card_id(card) == MagicScroll) card_manager()->lily_multiplier = 0.8f;
     if (card_id(card) == Mukade) card->extra_54 = 0;
@@ -558,18 +565,6 @@ void card_passive_destroy(AbilityCard* card) {
 void card_passive_damage_event() { ++g_damage_events; }
 void card_passive_clear_damage_events() { g_damage_events=0; }
 int32_t card_passive_damage_events() { return g_damage_events; }
-
-void card_passive_detach_player(AbilityCard* card) {
-    remove_visuals(card);
-    if (card_id(card) == OptionBR) {
-        auto* handles = reinterpret_cast<uint32_t*>(reinterpret_cast<uint8_t*>(card) + 0xa4);
-        for (int i = 0; i < 4; ++i) handles[i] = 0;
-    } else if (card_id(card) == AutoBomb || card_id(card) == Rokumon) {
-        if (card->extra_54 != 0) bomb_set_card_active(false);
-        card->extra_54 = card->extra_58 = 0;
-        *reinterpret_cast<PlayerBullet**>(reinterpret_cast<uint8_t*>(card) + 0x5c) = nullptr;
-    }
-}
 
 void card_passive_set_value(AbilityCard* card, int32_t value) {
     // 411350 restores only the instance cache; construction resets the counter.

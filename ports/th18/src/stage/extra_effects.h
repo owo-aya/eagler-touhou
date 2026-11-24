@@ -5,6 +5,12 @@ struct AnmVm;
 struct AnmResource;
 namespace stage {struct Enemy;}
 
+void effect_slots_create();
+void effect_slots_start();
+void effect_slots_destroy();
+int reserve_effect_slot();
+void store_effect(int slot, AnmVm* vm);
+void register_effect(AnmVm* vm);
 void extra_effects_start();
 void extra_effects_stop();
 AnmVm* extra_lightning_spawn(const float* position);

@@ -1,6 +1,7 @@
 #include "presentation/title.h"
 #include "platform/app.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -121,7 +122,7 @@ namespace {
 
 int g_remembered_player = 0; // DAT_004cf42c, process lifetime.
 int g_remembered_difficulty = 1; // DAT_004c9ab0; Extra does not replace it.
-int g_practice_selection = 0;
+int g_practice_selection = -1;
 int g_demo_idle_frames = 0; // DAT_004cccd4; only title state 1 advances it.
 int g_demo_index = 0; // DAT_004cccd8, process lifetime, no RNG consumption.
 int g_demo_saved_difficulty = 1; // DAT_004ccdd8.
@@ -168,16 +169,11 @@ void create_ambient(TitleMenu* menu)
 
 void finish_ambient(TitleMenu* menu)
 {
+    if (menu->ambient == nullptr) return;
     anm_set_label(menu->ambient, 1);
     // The queue owns the fading subtree after the title releases its handle.
     anm_manage_vm(menu->ambient, nullptr);
     menu->ambient = nullptr;
-}
-
-void update_vm(AnmVm* vm)
-{
-    if (vm != nullptr)
-        anm_vm_update(vm);
 }
 
 void set_substate(TitleMenu* menu, int substate)
@@ -342,7 +338,9 @@ void enter_player_menu(TitleMenu* menu)
     anm_vm_free(menu->player);
     anm_vm_free(menu->player_heading);
     menu->player = create_vm(menu->anm, menu->rank_selection == 4 ? 0x16 : 0x15);
+    anm_manage_vm(menu->player, &menu->player);
     menu->player_heading = create_vm(menu->anm, 0x26);
+    anm_manage_vm(menu->player_heading, &menu->player_heading);
     anm_interrupt(menu->player, 3);
     anm_set_label(menu->player, menu->player_selection + 7);
     show_player_clear_stamps(menu, true);
@@ -354,9 +352,10 @@ void enter_player_menu(TitleMenu* menu)
 
 void enter_stage_practice(TitleMenu* menu)
 {
-    menu->practice_selection = g_practice_selection;
+    menu->practice_selection = std::clamp(g_practice_selection, 0, 5); // 416ba0 after count=6.
     anm_vm_free(menu->practice_heading);
     menu->practice_heading = create_vm(menu->anm, 45);
+    anm_manage_vm(menu->practice_heading, &menu->practice_heading);
     card_select_stage_select(menu->cards);
     menu->state = 8;
     set_substate(menu, 1);
@@ -364,15 +363,26 @@ void enter_stage_practice(TitleMenu* menu)
         menu->return_reason = 1; // 46738b..46739b consumes the return reason here.
 }
 
+void update_spell_practice(TitleMenu* menu)
+{
+    if (menu->state == 18 && menu->substate == 0 && menu->ambient == nullptr)
+        create_ambient(menu);
+    if (spell_practice_update(menu->spell_practice, menu->state, menu->substate, menu->timer)) {
+        spell_practice_destroy(menu->spell_practice);
+        menu->spell_practice = nullptr;
+        finish_ambient(menu);
+        menu->state = 1;
+        set_substate(menu, 0);
+    }
+}
+
 void enter_spell_practice(TitleMenu* menu, bool returning_from_game)
 {
     anm_interrupt(menu->title, 3);
-    if (menu->ambient == nullptr)
-        create_ambient(menu);
-    // 4660eb uses the remembered selection; 46bdb7 restores the actual shot on return.
-    const int player = returning_from_game ? g_status.player + g_status.shot : g_remembered_player;
-    menu->spell_practice = spell_practice_create(player, returning_from_game);
+    menu->spell_practice = spell_practice_create(g_remembered_player);
     menu->state = 18;
+    set_substate(menu, 0);
+    if (returning_from_game) update_spell_practice(menu); // 464ed0 reason 5 dispatches state 18 immediately.
 }
 
 void enter_player_data(TitleMenu* menu);
@@ -589,7 +599,7 @@ void update_player_data(TitleMenu* menu)
         }
     } else if(menu->substate==3 && menu->timer>13) {
         close_data_vm(menu->data_heading);
-        if(menu->data_selection==3) {menu->achievements=achievement_menu_create(false);menu->state=23;}
+        if(menu->data_selection==3) {menu->achievements=achievement_menu_create();menu->state=23;}
         else if(menu->data_selection<2){menu->state=11;set_substate(menu,0);}
         else {menu->state=24;set_substate(menu,0);}
     } else if(menu->substate==4 && menu->timer>5) {
@@ -609,8 +619,11 @@ void enter_clear_result(TitleMenu* menu)
     menu->first_entry = false;
     create_ambient(menu);
     menu->result_heading = create_vm(menu->anm, 0x2b);
+    anm_manage_vm(menu->result_heading, &menu->result_heading);
     menu->result_player = create_vm(menu->anm, 0x3d + session().player);
+    anm_manage_vm(menu->result_player, &menu->result_player);
     menu->result_rank = create_vm(menu->anm, 0x41 + static_cast<int>(session().difficulty));
+    anm_manage_vm(menu->result_rank, &menu->result_rank);
     std::memcpy(menu->name, score_data().state + 0xc, 9);
     menu->name_length = 8;
     while (menu->name_length > 0 && menu->name[menu->name_length - 1] == ' ')
@@ -619,13 +632,15 @@ void enter_clear_result(TitleMenu* menu)
     menu->ranking_index = score_insert_ranking(session().player,
         static_cast<int>(session().difficulty), g_status.score, 8, g_status.continues,
         std::time(nullptr), replay_current_slow_rate(), "        ");
+    // 469c80 uses stage 8 for ranking, then leaves the title at stage 0.
+    app_context()->current_stage = app_context()->start_stage = 0;
+    g_status.current_stage = g_status.start_stage = session().stage = 0;
     menu->state = 15;
     set_substate(menu, 1);
 }
 
 void finish_clear_result(TitleMenu* menu)
 {
-    score_save();
     replay_close();
     app_context()->run_cleared = false;
     finish_ambient(menu);
@@ -712,9 +727,11 @@ void update_clear_result(TitleMenu* menu)
     if (menu->substate == 3) {
         if (menu->timer > 5) {
             anm_set_label(menu->result_heading, 1);
+            anm_manage_vm(menu->result_heading, nullptr);
             anm_set_label(menu->result_player, 1);
+            anm_manage_vm(menu->result_player, nullptr);
             anm_set_label(menu->result_rank, 1);
-            score_save();
+            anm_manage_vm(menu->result_rank, nullptr);
             if (g_status.continues == 0) {
                 menu->state = 16;
                 set_substate(menu, 0);
@@ -878,6 +895,7 @@ void update_main_menu(TitleMenu* menu)
             set_substate(menu, 2);
         break;
     case 2: {
+        if (achievement_notice_blocks_title()) return; // 465cf9: show pending unlock notices first.
         trophy_allow_deferred();
         const FrameInput input = input_frame();
         const uint32_t movement = input.pressed | input.repeat;
@@ -1165,6 +1183,7 @@ void update_player_menu(TitleMenu* menu)
         if (card_select_closed(menu->cards)) {
             anm_vm_free(menu->player_heading);
             menu->player_heading = create_vm(menu->anm, 0x26);
+            anm_manage_vm(menu->player_heading, &menu->player_heading);
             set_substate(menu, 2);
         }
         break;
@@ -1219,7 +1238,7 @@ void update_stage_practice(TitleMenu* menu)
     }
     case 3:
         if (!stage::effect_manager_ready()) {
-            menu->timer = 0;
+            --menu->timer; // 467320 preserves the elapsed count while effect resources load.
             break;
         }
         if (menu->timer == 10) app_begin_stage_loading();
@@ -1232,6 +1251,7 @@ void update_stage_practice(TitleMenu* menu)
             app->difficulty = menu->rank_selection;
             app->selected_spell = -1;
             app->start_stage = app->current_stage = menu->practice_selection + 1;
+            app->extra_ending_view = -1; // 467320 clears 4c5f8c when Stage Practice starts.
             g_status.current_stage = app->current_stage; // 46768b.
             g_status.start_stage = app->start_stage; // 467691.
             app->initial_card_count = card_profile_deck_count(2);
@@ -1250,8 +1270,10 @@ void update_stage_practice(TitleMenu* menu)
         break;
     case 4:
         if (menu->timer > 5) {
-            anm_set_label(menu->practice_heading, 1);
-            menu->practice_heading = nullptr; // 4676f6 releases the handle; ANM runs its exit.
+            if (menu->practice_heading != nullptr) {
+                anm_set_label(menu->practice_heading, 1);
+                anm_manage_vm(menu->practice_heading, nullptr); // 4676f6 leaves the exit to A22.
+            }
             if (menu->cards != nullptr) {
                 card_select_destroy(menu->cards);
                 menu->cards = nullptr;
@@ -1330,12 +1352,6 @@ ThreadStatus title_menu_logic_step(void* ctx)
         menu->music_timer = -1;
     }
     // Main/Rank roots follow their native A22 queue, including label1 exits.
-    update_vm(menu->player);
-    update_vm(menu->player_heading);
-    update_vm(menu->result_heading);
-    update_vm(menu->result_player);
-    update_vm(menu->result_rank);
-    update_vm(menu->practice_heading);
     // Player Data VMs follow their native A22 queue, after TitleInf A8.
     // 464ed0 freezes menu input until the overlaid ending sets flags+1c bit8.
     if(ending_active()) {
@@ -1364,12 +1380,13 @@ ThreadStatus title_menu_logic_step(void* ctx)
         } else if(app_context()->return_to_achievements) {
             app_context()->return_to_achievements=false;
             menu->selection=5;menu->data_selection=3;
+            screen_fade_start(30, ScreenFadeKind::HoldBlack, 0x5b);
             menu->title=create_vm(menu->anm,7);menu->first_entry=false;
             anm_manage_vm(menu->title,&menu->title);
             anm_interrupt(menu->title,3);
             create_ambient(menu);
-            menu->achievements=achievement_menu_create(true);menu->state=23;
-            bgm_play(0);score_data().state[0x26]=1;menu->music_timer=-1;
+            menu->achievements=achievement_menu_create();menu->state=23;
+            menu->music_timer=0; // 464ed0 reason 6 arms the ordinary 30-tick music reset.
         } else if (app_context()->run_cleared)
             enter_clear_result(menu);
         else if (app_context()->prev_state == 7 && session().mode == GameMode::Replay) {
@@ -1390,6 +1407,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             menu->player_selection = g_remembered_player;
             menu->return_reason = 4;
             // 465416 runs only the rank initializer now; 46662b leaves state 6/0.
+            screen_fade_start(30, ScreenFadeKind::HoldBlack, 0x5b);
             menu->title = create_vm(menu->anm, 7);
             anm_manage_vm(menu->title,&menu->title);
             menu->first_entry = false;
@@ -1401,11 +1419,11 @@ ThreadStatus title_menu_logic_step(void* ctx)
             g_status.player = g_remembered_player; // 466669 also runs on return reason 4.
             menu->state = 6;
             set_substate(menu, 0);
-            g_practice_selection = static_cast<int>(app_context()->start_stage) - 1;
             menu->music_timer = 0;
         } else if (app_context()->prev_state == 7 && session().mode == GameMode::SpellPractice) {
             menu->selection = 3;
             // Return reason 5 creates the background root without the main-menu logo.
+            screen_fade_start(30, ScreenFadeKind::HoldBlack, 0x5b);
             menu->title = create_vm(menu->anm, 7);
             anm_manage_vm(menu->title,&menu->title);
             menu->first_entry = false;
@@ -1442,13 +1460,8 @@ ThreadStatus title_menu_logic_step(void* ctx)
             achievement_menu_destroy(menu->achievements);menu->achievements=nullptr;
             menu->state=10;set_substate(menu,0);
         }
-    } else if (menu->state == 18) {
-        if (spell_practice_update(menu->spell_practice)) {
-            spell_practice_destroy(menu->spell_practice);
-            menu->spell_practice = nullptr;
-            finish_ambient(menu);
-            menu->state=1;set_substate(menu,0); // 46c02b: no redispatch in this callback.
-        }
+    } else if (menu->state >= 18 && menu->state <= 20) {
+        update_spell_practice(menu);
     } else if (menu->state == 15) {
         update_clear_result(menu);
     } else if (menu->state == 12 || menu->state == 16) {
@@ -1550,6 +1563,7 @@ static unsigned front_worker(void*) {
 void title_wait_foreground() {
     while (!g_front_ready && !(app_context()->runtime_flags & 0x180)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
+void title_remember_practice_stage(int stage) { g_practice_selection = stage; }
 static unsigned title_worker(void* context) {
     auto* scene = static_cast<TitleScene*>(context);
     scene->signature_resource = anm_get(1, "sig.anm");
@@ -1581,6 +1595,7 @@ static unsigned menu_worker(void* context) {
     }
     menu->anm = anm_get(16, "title.anm");
     if (menu->anm != nullptr) menu->anm_v = anm_get(17, "title_v.anm");
+    ending_set_fade_stop(false); // 464bfc: allow the shared screen fade to continue.
     if (menu->anm == nullptr || menu->anm_v == nullptr) {
         storage_log("title: failed to load %s", menu->anm == nullptr ? "title.anm" : "title_v.anm");
         menu->load_result = (app_context()->runtime_flags & 0x800u) != 0
@@ -1667,8 +1682,6 @@ TitleMenu* title_menu_create()
     app_context()->extra_ending_view=-1; // 464b80 resets the Extra viewer global.
     TitleMenu* menu = new TitleMenu{};
     platform_set_frame_wait_slot(0); // 464cd7
-    // 455040 cases 4/10 restore bank 0 through 407da0(1) before the menu.
-    card_manager_restore_deck(0);
     menu->scene = static_cast<TitleScene*>(app_context()->title_obj);
     menu->rank_selection = g_remembered_difficulty;
     // 464ed0 sets +5c4c bit2 only for startup reason 0 (App 1 -> 4).

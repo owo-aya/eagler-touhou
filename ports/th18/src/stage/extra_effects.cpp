@@ -15,6 +15,19 @@
 
 namespace {
 constexpr float pi=3.14159265358979323846f;
+struct EffectSlot {
+    AnmVm* vm;
+    bool recorded;
+};
+EffectSlot effect_slots[1024];
+int effect_cursor;
+Thread* effect_logic;
+Thread* effect_drawing;
+
+ThreadStatus update_effect_slots(void*) {
+    for(auto& slot:effect_slots)if(!slot.vm)slot.recorded=false;
+    return THREAD_CONTINUE;
+}
 struct Point {float x,y,z;};
 struct RibbonVertex {float x,y,z;uint32_t color;float u,v;};
 struct AuraVertex {float x,y,z,rhw;uint32_t color;float u,v;};
@@ -129,6 +142,53 @@ ThreadStatus draw_auras(void*) {
 }
 }
 
+void effect_slots_create() {
+    effect_logic=thread_create(update_effect_slots);
+    effect_logic->flags&=~2u;
+    thread_set_priority(effect_logic,0x20);
+    thread_enqueue_logic(effect_logic);
+    effect_drawing=thread_create([](void*){return THREAD_CONTINUE;}); // 42af60
+    effect_drawing->flags&=~2u;
+    thread_set_priority(effect_drawing,0x27);
+    thread_enqueue_render(effect_drawing);
+    effect_slots_start();
+}
+void effect_slots_start() {
+    if(effect_logic)effect_logic->flags|=2u;
+    if(effect_drawing)effect_drawing->flags|=2u;
+}
+void effect_slots_destroy() {
+    thread_remove(effect_logic);
+    thread_remove(effect_drawing);
+    effect_logic=effect_drawing=nullptr;
+    for(auto& slot:effect_slots) {
+        if(slot.vm)anm_manage_vm(slot.vm,nullptr);
+        slot={};
+    }
+    effect_cursor=0;
+}
+int reserve_effect_slot() {
+    // 422d00 returns the previous index after inspecting the following handle.
+    for(int i=0;i<1024;++i) {
+        const int previous=effect_cursor;
+        effect_cursor=(effect_cursor+1)%1024;
+        auto& next=effect_slots[effect_cursor];
+        if(!next.recorded || next.vm)return previous;
+        next.recorded=false;
+    }
+    return -1;
+}
+void store_effect(int index,AnmVm* vm) {
+    if(index<0)return;
+    auto& slot=effect_slots[index];
+    if(slot.vm)anm_manage_vm(slot.vm,nullptr);
+    slot.recorded=vm!=nullptr;
+    if(vm)anm_manage_vm(vm,&slot.vm);
+}
+void register_effect(AnmVm* vm) {
+    store_effect(reserve_effect_slot(),vm);
+}
+
 void extra_effects_start() {
     aura_render=thread_create(draw_auras);aura_render->flags|=2;
     thread_set_priority(aura_render,0x0f);thread_enqueue_render(aura_render);
@@ -148,6 +208,8 @@ void extra_effects_stop() {
 
 AnmVm* extra_lightning_spawn(const float* position) {
     // 422d70 -> 42af70 effect 3 -> 4062b0. Run script0 before installing callbacks.
+    const int slot=reserve_effect_slot();
+    if(slot<0)return nullptr;
     auto* resource=anm_get(8,"effect.anm");
     auto* vm=anm_vm_alloc(resource);
     anm_vm_bind_script(vm,resource,0);vm->flags3|=0x1000u;
@@ -163,6 +225,7 @@ AnmVm* extra_lightning_spawn(const float* position) {
     vm->extra_x=position[0];vm->extra_y=position[1];vm->extra_z=position[2];
     vm->flags2&=~0x1e0u;
     vm->draw_layer=19;vm->flags3=(vm->flags3&~0x200000u)|0x100000u;
+    store_effect(slot,vm);
     return vm;
 }
 
@@ -220,6 +283,8 @@ void extra_maple_spawn(AnmResource* resource) {
     // 407590 / effect4: st07enm script7 supplies the texture; geometry is
     // a 32-section ribbon in the STD camera's world coordinates.
     // 42af70 first creates effect4's effect.anm/script0 through 405bf0.
+    const int slot=reserve_effect_slot();
+    if(slot<0)return;
     auto* effect=anm_manager()->resources[8];
     auto* vm=anm_vm_alloc(effect);
     anm_vm_bind_script(vm,effect,0);vm->flags3|=0x1000u;vm->rot_z=0;
@@ -246,6 +311,7 @@ void extra_maple_spawn(AnmResource* resource) {
     clock[5]=-1;clock[6]=0;alpha[7]=0;clock[8]=0;clock[9]=1;clock[10]=160;clock[11]=0;
     vm->draw_layer=0; // 40771c, overriding script7's resource layer.
     anm_manage_vm(vm,nullptr);vm->node_flags=0;
+    store_effect(slot,vm);
 }
 
 bool extra_maple_update(AnmVm* vm) {

@@ -212,7 +212,7 @@ void run_script(Background& bg) {
             BackgroundOverlay& overlay = bg.overlays[i[0]];
             if (i[1] >= 0) {
                 if (overlay.vm != nullptr) anm_vm_free(overlay.vm);
-                overlay.vm = anm_vm_alloc(bg.anm);
+                overlay.vm = anm_vm_alloc_raw(bg.anm);
                 anm_vm_bind_script(overlay.vm, bg.anm, i[1]);
                 overlay.vm->parent = nullptr;
                 overlay.vm->root = nullptr;
@@ -864,35 +864,7 @@ ThreadStatus update_fade(void*) {
 }
 
 ThreadStatus draw_fade(void*) {
-    // 4758b0 -> 4754e0 keeps the camera/target left by the STD passes.
-    // Camera3's +104/+108 raster origin is zero, distinct from its shake;
-    // map the native RHW rectangle through the inherited camera's crop.
-    struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const uint32_t color = static_cast<uint32_t>(g_fade_alpha) << 24;
-    const GfxAnmCamera& camera = gfx_anm_camera();
-    const float x = camera.scene_x;
-    const float y = camera.scene_y;
-    const float width = 640*gfx_render_scale()*camera.scene_scale;
-    const float height = 480*gfx_render_scale()*camera.scene_scale;
-    const Vertex vertices[] = {{x,y,0,1,color},{x+width,y,0,1,color},
-                               {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
-    anm_flush_batch();
-    gfx_set_texture(nullptr);
-    gfx_set_render_state(GfxDepthTest, false);
-    gfx_set_render_state(GfxBlend, true);
-    gfx_set_texture_stage(GfxColorOperation, GfxSelectArgument2);
-    gfx_set_texture_stage(GfxColorArgument2, GfxDiffuse);
-    gfx_set_texture_stage(GfxAlphaOperation, GfxSelectArgument2);
-    gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
-    gfx_set_render_state(GfxDestinationBlend,GfxInverseSourceAlpha); // 475689; inherit other factors/test.
-    gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor);
-    gfx_draw_vertices(GfxTriangleStrip, 2, vertices, sizeof(Vertex));
-    anm_manager()->cached_sprite=nullptr; // 4756cb: the rectangle invalidates Texture0's pointer.
-    anm_reset_blend_cache(); // 4756df, after the fade rectangle's direct state override.
-    gfx_set_texture_stage(GfxAlphaOperation,GfxModulate);
-    gfx_set_texture_stage(GfxColorOperation,GfxModulate);
-    gfx_set_texture_stage(GfxAlphaArgument1,GfxTexture);
-    gfx_set_texture_stage(GfxColorArgument1,GfxTexture);
+    anm_draw_screen_cover(static_cast<uint32_t>(g_fade_alpha) << 24);
     return THREAD_CONTINUE;
 }
 }

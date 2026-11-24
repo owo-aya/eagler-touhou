@@ -40,6 +40,8 @@ static void advance_input(InputState& g_input,uint32_t raw_bits) {
 }
 void input_update(uint32_t raw_bits) {advance_input(g_input,raw_bits);}
 void input_battle_update(uint32_t raw_bits) {advance_input(g_battle_input,raw_bits);}
+void input_battle_set_held(uint32_t held) {g_battle_input.held=held;}
+void input_battle_latch_previous() {g_battle_input.prev=g_battle_input.held;}
 void input_battle_reset() {g_battle_input=InputState{};}
 void input_battle_clear() {g_battle_input.held=g_battle_input.pressed=g_battle_input.released=0;}
 const InputState& input_battle_state() {return g_battle_input;}

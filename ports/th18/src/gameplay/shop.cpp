@@ -8,13 +8,13 @@
 
 #include "cards/card_info.h"
 #include "cards/card_manager.h"
+#include "cards/card_menu.h"
 #include "cards/card_profile.h"
 #include "core/game_session.h"
 #include "core/app.h"
 #include "core/input.h"
 #include "core/rng.h"
 #include "core/thread.h"
-#include "platform/gfx.h"
 #include "player/player.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
@@ -43,11 +43,8 @@ struct Shop {
     AnmResource* menu;
     AnmResource* text;
     AnmVm* heading;
-    AnmVm* preview[56];
+    AnmVm* preview[256];
     AnmVm* new_mark[56];
-    AnmVm* words[7];
-    void* word_texture[7];
-    AnmVm* category;
 };
 
 namespace {
@@ -158,66 +155,15 @@ void set_state(Shop* shop, int state)
     shop->time = 0.0f;
 }
 
-// 00458680 / 004132b0: discard the presentation, retaining goods and selection.
-void clear_visuals(Shop* shop)
-{
-    anm_vm_free(shop->heading);
-    shop->heading = nullptr;
-    for (int i = 0; i < shop->count; ++i) {
-        anm_vm_free(shop->preview[i]);
-        anm_vm_free(shop->new_mark[i]);
-        shop->preview[i] = shop->new_mark[i] = nullptr;
-    }
-    for (int i = 0; i < 7; ++i) {
-        anm_vm_free(shop->words[i]);
-        shop->words[i] = nullptr;
-        if (shop->word_texture[i]) gfx_release_texture(shop->word_texture[i]);
-        shop->word_texture[i] = nullptr;
-    }
-    anm_vm_free(shop->category);
-    shop->category = nullptr;
-}
-
 void show_words(Shop* shop, bool visible)
 {
-    for (AnmVm* vm : shop->words) {
-        if (visible) vm->flags2 |= 2u;
-        else vm->flags2 &= ~2u;
-    }
-    if (visible && shop->goods[shop->selected]->category != 4)
-        shop->category->flags2 |= 2u;
-    else
-        shop->category->flags2 &= ~2u;
+    card_description_visible(static_cast<CardId>(shop->goods[shop->selected]->id), visible);
 }
 
 void describe(Shop* shop)
 {
-    const CardInfo& info = *shop->goods[shop->selected];
-    for (int line = 0; line < 7; ++line) {
-        const int height = line == 0 ? 80 : 40;
-        if (shop->words[line] == nullptr) {
-            create_vm(shop->words[line], shop->text, 3 + line, 448.0f,
-                line == 0 ? 482.0f : 670.0f + (line - 1) * 38.0f, 4);
-            shop->word_texture[line]=gfx_create_text_texture(1024,height);
-            AnmVm* vm = shop->words[line];
-            vm->texture = shop->word_texture[line];
-            vm->sprite_w = 1024.0f;
-            vm->sprite_h = static_cast<float>(height);
-            vm->uv[0][0]=vm->uv[0][1]=0;
-        vm->uv[1][0]=vm->uv[2][1]=vm->uv[3][0]=vm->uv[3][1]=1;
-        vm->uv[1][1]=vm->uv[2][0]=0;
-        }
-        const CardId id = static_cast<CardId>(info.id);
-        text_write_texture_centered(shop->words[line], 0xffffff, 0, line == 0 ? 10 : 0, 0,
-            line == 0 ? card_name(id) : card_description(id, line - 1));
-    }
-    if (shop->category == nullptr)
-        create_vm(shop->category, shop->menu, 5, 448.0f, 332.0f, 4);
-    if (info.category != 4) {
-        anm_set_sprite(shop->category, shop->menu, info.category + 5);
-        anm_set_label(shop->category, 2);
-    }
-    show_words(shop, true);
+    card_description_update(static_cast<CardId>(shop->goods[shop->selected]->id),
+                            448.0f, 172.0f, true, true);
 }
 
 void show_goods(Shop* shop)
@@ -238,17 +184,19 @@ void show_goods(Shop* shop)
     anm_set_label(shop->preview[selected], 20);
     if (selected > 0)
         anm_set_label(shop->preview[selected - 1], 19);
-    if (!shop->blank)
+    if (!shop->blank) {
+        card_description_create(shop->text, shop->menu, 448.0f, 172.0f, true);
         describe(shop);
+    }
 }
 
-void move_selection(Shop* shop, int direction)
+void move_selection(Shop* shop, int direction, int previous)
 {
-    const int previous = shop->selected;
-    const int current = std::clamp(previous + direction, 0, shop->count - 1);
+    const int current = std::clamp(shop->selected + direction, 0, shop->count - 1);
+    shop->selected = current;
+    // Both directions compare with the selection at the start of this frame.
     if (current == previous)
         return;
-    shop->selected = current;
     if (direction > 0) {
         if (current + 1 < shop->count) anm_set_label(shop->preview[current + 1], 17);
         anm_set_label(shop->preview[current], 15);
@@ -364,8 +312,17 @@ Shop* shop_create(int stage)
 
 void shop_set_paused(Shop* shop, bool paused)
 {
-    if (paused) clear_visuals(shop);
-    else set_state(shop, 0); // 00458e40: replay the entrance with the existing goods.
+    if (paused) {
+        // 4587e7..4588dd: preserve the shop owner, goods and selection.
+        anm_vm_retire(shop->heading);
+        for (int i = 0; i < shop->count; ++i) {
+            anm_vm_retire(shop->preview[i]);
+            anm_vm_retire(shop->new_mark[i]);
+        }
+        card_description_clear();
+    } else {
+        set_state(shop, 0); // 00458e40: replay the entrance with the existing goods.
+    }
 }
 
 bool shop_update(Shop* shop)
@@ -382,6 +339,8 @@ bool shop_update(Shop* shop)
     // wait without advancing the timer, animation, prices or shopping input.
     if ((stage_session_flags() & 0x10u) != 0)
         return shop->state == 4 || shop->state == 5 || shop->state == 9;
+    if (!card_manager()->resources_ready)
+        return false;
     const FrameInput input = input_frame();
     const uint32_t movement = input.pressed | input.repeat;
     const bool confirm = (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) != 0;
@@ -389,7 +348,7 @@ bool shop_update(Shop* shop)
     switch (shop->state) {
     case 0:
         set_state(shop, 1);
-        if (!practice && g_status.spell_id < 0) {
+        if (!practice && app_context()->extra_ending_view < 0) {
             create_vm(shop->heading, shop->menu, shop->blank ? 18 : 13, 448.0f, 32.0f);
             if (shop->blank) { shop->timer = 60; shop->time = 60.0f; }
             else anm_set_label(shop->heading, 27);
@@ -404,8 +363,8 @@ bool shop_update(Shop* shop)
         break;
     case 2: {
         const int previous = shop->selected;
-        if (movement & ACTION_RIGHT) move_selection(shop, 1);
-        if (movement & ACTION_LEFT) move_selection(shop, -1);
+        if (movement & ACTION_RIGHT) move_selection(shop, 1, previous);
+        if (movement & ACTION_LEFT) move_selection(shop, -1, previous);
         if (previous != shop->selected) {
             sound_play_se(10);
             describe(shop);
@@ -413,19 +372,19 @@ bool shop_update(Shop* shop)
         if (confirm) {
             const int price = card_price(shop->goods[shop->selected]->tier);
             if (g_status.money >= price) {
-                shop->answer = 0;
-                set_state(shop, 6);
-                anm_set_label(shop->heading, 7);
                 sound_play_se(7);
+                shop->answer = 0;
+                anm_set_label(shop->heading, 7);
+                set_state(shop, 6);
             } else if (g_status.power - 100 + g_status.money >= price) {
+                sound_play_se(16);
                 shop->answer = 1;
-                set_state(shop, 7);
                 anm_set_label(shop->heading, 18);
-                sound_play_se(16);
+                set_state(shop, 7);
             } else {
-                set_state(shop, 8);
-                anm_set_label(shop->heading, 37);
                 sound_play_se(16);
+                anm_set_label(shop->heading, 37);
+                set_state(shop, 8);
             }
             show_words(shop, false);
         }
@@ -475,10 +434,10 @@ bool shop_update(Shop* shop)
     case 8:
         if (input.pressed & (ACTION_SHOT | ACTION_BOMB | ACTION_LEFT | ACTION_RIGHT |
                              ACTION_MENU_OK | ACTION_MENU_CANCEL)) {
+            show_words(shop, true);
+            anm_set_label(shop->heading, 27);
             sound_play_se(9);
             set_state(shop, 2);
-            anm_set_label(shop->heading, 27);
-            show_words(shop, true);
         }
         break;
     case 9:
@@ -498,6 +457,11 @@ bool shop_update(Shop* shop)
 void shop_destroy(Shop* shop)
 {
     thread_remove(shop->render_task);
-    clear_visuals(shop);
+    // 4176e0 retires abmenu instances across both queues, then the shop's handles.
+    anm_mark_resource_vms(0x20);
+    anm_vm_retire(shop->heading);
+    for (AnmVm*& preview : shop->preview) anm_vm_retire(preview);
+    for (AnmVm* marker : shop->new_mark)
+        if (marker) anm_manage_vm(marker, nullptr);
     delete shop;
 }

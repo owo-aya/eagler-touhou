@@ -18,7 +18,6 @@ void card_passive_reset(AbilityCard* card);
 void card_passive_stage_start(AbilityCard* card);
 void card_passive_unload(AbilityCard* card); // Slot19; not the scalar destructor.
 void card_passive_destroy(AbilityCard* card); // Scalar path: forget port visual registrations only.
-void card_passive_detach_player(AbilityCard* card);
 
 // Original 0042ed40 increments this once for each nonzero enemy damage event.
 void card_passive_damage_event();

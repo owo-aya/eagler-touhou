@@ -6,6 +6,8 @@ void x87_polar(float angle, float radius, float* x, float* y);
 inline void x87_polar(float angle, float radius, float* destination) {
     x87_polar(angle, radius, destination, destination + 1);
 }
+// 43a1e0: FSINCOS, then each extended result scales by its own axis before the float store.
+void x87_polar_axes(float angle, float x_scale, float y_scale, float* x, float* y);
 // ANM geometry stores both FSINCOS results directly, without an FMUL.
 void x87_sincos(float angle, float* cosine, float* sine);
 // Explicit x87 store boundaries used by shot jitter and random bullet turns.

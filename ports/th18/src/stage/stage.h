@@ -43,7 +43,7 @@ int kaname_cancel_bullets(float x,float y);
 void cancel_bullet_point(float x,float y,float z,int kind);
 void laser_cancel_effect(float x,float y,float z,int kind,int type,int color,bool rectangle);
 void player_graze(float x,float y);
-void fire_enemy_bullet_slot(const bullet::Slot& slot,float x,float y);
+void fire_enemy_bullet_slot(const bullet::Slot& slot);
 int bullet_sprite_for_vm(const AnmVm* vm,int logical);
 float bullet_scale_for_vm(const AnmVm* vm);
 
@@ -76,15 +76,19 @@ struct Stage {
     uint32_t flags0;        // +0x000 构造写 2
     Thread* task_logic;     // +0x004 A 队 0x21 → 0x0043bb70
     Thread* task_bg;        // +0x008 B 队 0x35 → 0x0043d700（空任务）
-    uint8_t pad00c[0x108 - 0x00c];
+    uint8_t pad00c[0x90 - 0x00c];
+    AnmVm* spell_bonus_digits[10]; // +0x90..+0xb4, eight digits and two commas
+    AnmVm* spell_result_heading;   // +0xb8
+    uint32_t stock_notice_handle;  // +0xbc shared Full PowerUp!/Extend ANM handle
+    uint8_t pad0c0[0x108 - 0xc0];
     AnmVm* clear_vm;        // +0x108 front.anm 0x6f; retained with the GUI across stages
     AnmVm* clear_secondary_vm; // +0x10c also receives label 1 at 443e9b
-    void* effect_handle;    // +0x110
+    AnmVm* spell_result_time;   // +0x110
     AnmVm* vm114;           // +0x114 442330/442370 pause visibility; constructed empty.
     uint8_t pad118[0x11c - 0x118];
     int32_t timer;          // +0x11c 场景计时
     uint8_t pad120[0x134 - 0x120];
-    int32_t hi_score_shown;  // +0x134 非 0 时 HUD 画 hi-score
+    int32_t spell_result_visible; // +0x134, checked by 43bb70 and 43cd00
     uint8_t pad138[0x13c - 0x138];
     int32_t field13c;  // +0x13c 载入时 -1
     int32_t field140;  // +0x140 载入时 0
@@ -102,7 +106,7 @@ struct Stage {
     int32_t wave_current;  // +0x19c 每帧按速度缩放推进
     float wave_frac;      // +0x1a0
     int32_t field1a4;     // +0x1a4 flags bit0x100 时清零
-    uint8_t pad1a8[0x1ac - 0x1a8];
+    uint32_t wave_flags;  // +0x1a8 bit0 initializes the wave clock.
     int32_t wave_target;  // +0x1ac 达到后切 flags bit 0x800/0x1000
     int32_t dialog_active; // +0x1b0 MSG scene exists
     void* msg_data;   // +0x1b4 对话 .msg 文件数据（0x0043a730 读入）

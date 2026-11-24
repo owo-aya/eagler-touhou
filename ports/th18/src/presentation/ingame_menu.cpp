@@ -351,8 +351,9 @@ void ingame_menu_open(IngameMenu* menu, IngameMenuReason reason,
        (replay_mode()==ReplayMode::Playback && (replay_info().mode_flags&3)==0))
         menu->background = create_vm(menu->text, 0x3b, &menu->background);
     menu->saved_frame_wait_slot=platform_frame_wait_slot();
-    platform_set_frame_wait_slot(reason==IngameMenuReason::Pause ||
-        reason==IngameMenuReason::ReplayEnd ? 0:1); // 4586d7/4588d1/458b9f/458de5
+    if(reason!=IngameMenuReason::GameOver)
+        platform_set_frame_wait_slot(reason==IngameMenuReason::Pause ||
+            reason==IngameMenuReason::ReplayEnd ? 0:1);
     menu->reason = reason;
     menu->credits = credits;
     menu->ranking_index = ranking_index;
@@ -383,7 +384,7 @@ void ingame_menu_open(IngameMenu* menu, IngameMenuReason reason,
     // tail that frame. GameOver opens later from Player A0x17 instead.
     if (reason == IngameMenuReason::Pause)
         menu->timer = 1;
-    if (reason == IngameMenuReason::Pause || reason == IngameMenuReason::GameOver)
+    if (reason == IngameMenuReason::Pause)
         sound_play_se(14);
 }
 
@@ -445,11 +446,11 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
         }
         if (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) {
             sound_play_se(7);
-            choice_label(menu, menu->selection, 6);
+            if (menu->selection != 6) choice_label(menu, menu->selection, 6);
             switch (menu->selection) {
             case 0:
-                if (menu->root != nullptr) anm_set_label(menu->root, 1);
                 if (menu->background != nullptr) anm_set_label(menu->background, 1);
+                if (menu->root != nullptr) anm_set_label(menu->root, 1);
                 begin_close(menu, menu->reason == IngameMenuReason::Pause ?
                             IngameMenuAction::Resume : IngameMenuAction::Continue);
                 break;
@@ -469,6 +470,7 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
                 break;
             case 6:
                 sound_play_se(7); // Native choice dispatch also enters the retry shortcut.
+                choice_label(menu, 6, 6);
                 begin_restart(menu);
                 break;
             }
@@ -485,12 +487,14 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
                 break;
             }
             if (input.pressed & ACTION_MENU_CANCEL) {
-                // Escape selects 0 directly, rather than navigating past its
-                // disabled entry. Only Pause and GameOver assign an action.
+                // 459781 calls 416ba0: selection 0 still skips disabled entries.
                 menu->selection = 0;
-                if (menu->root != nullptr) anm_set_label(menu->root, 1);
+                while (!menu->enabled[menu->selection])
+                    menu->selection = (menu->selection + 1) % 7;
                 if (menu->background != nullptr) anm_set_label(menu->background, 1);
-                begin_close(menu, menu->reason == IngameMenuReason::Pause ?
+                if (menu->root != nullptr) anm_set_label(menu->root, 1);
+                begin_close(menu, menu->selection == 1 ? IngameMenuAction::ReturnTitle :
+                    menu->reason == IngameMenuReason::Pause ?
                     IngameMenuAction::Resume : menu->reason == IngameMenuReason::GameOver ?
                     IngameMenuAction::Continue : IngameMenuAction::None);
                 break;
@@ -537,8 +541,8 @@ IngameMenuAction ingame_menu_update(IngameMenu* menu) {
                 }
                 if (input.pressed & ACTION_MENU_CANCEL) {
                     menu->selection = 0;
-                    if (menu->root != nullptr) anm_set_label(menu->root, 1);
                     if (menu->background != nullptr) anm_set_label(menu->background, 1);
+                    if (menu->root != nullptr) anm_set_label(menu->root, 1);
                     begin_close(menu, IngameMenuAction::Resume);
                 }
             }

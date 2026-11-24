@@ -2,15 +2,15 @@
 #include <cstdint>
 
 // TH18 敌弹发射槽（每敌机 16 个，位于 Enemy+0x17c4，每槽 0x488 字节）。
-// 槽由 ECL 600..632 指令配置，实际子弹实体的生成/更新入口尚未定位（P1 继续）。
+// 427810 按数量和层数发射，424fe0 从普通弹池取得实体。
 //
 // 相关原版函数：
 //   0x0042e100  敌机构造：逐槽 memset(0x488) 并把槽 +0x47c 置 -1
 //   0x0042fe80  敌机每帧表现刷新（与槽无关，但与 0x1350 的 16 个槽句柄有关）
 //   0x00449090  遍历 0x004cf3f4 的激光列表并回调 vtable+0x28 —— opcode 518/613 的消弹
 //   0x0042cca0  取当前寄存器值写回（槽初始化/601 前后调）
-//   0x00427810  初始化槽 +0x166 处的"坐标对象"
-//   0x00413280  按敌机坐标做世界坐标变换
+//   0x00427810  读取槽 +8/+c/+10 的发射坐标
+//   0x00413280  取得当前 Motion 的 XYZ
 //   0x0043a030 / 0x0043a110 / 0x0043a250 / 0x0043a260   ANM 对象创建/取值辅助
 namespace bullet {
 
@@ -18,30 +18,27 @@ constexpr int32_t kSlotCount = 16;
 constexpr uint32_t kSlotSize = 0x488;
 
 // 单槽。已确认字段（偏移为槽内相对字节偏移）：
-//   0x000 float   602 写入（槽坐标 x）
-//   0x004 float   602 写入（槽坐标 y）
+//   0x000 int32   602 写入弹种
+//   0x004 int32   602 写入颜色
+//   0x008..0x010  601 写入 XYZ；700 复用为激光长度参数
 //   0x014 float   600 置 0；604 写入
 //   0x018 float   604 写入
 //   0x01c float   600 置 2.0；605 写入
 //   0x020 int32   605 写入（经 LAB_00434231 的转换结果）
-//   0x168 float x 601 写入
-//   0x16c float y 601 写入
-//   0x170 float z 601 写入
+//   0x028..0x447  ET 参数
 //   0x46c..0x478  600 写入的 4 个常量（0x10000/0x20000/0x30000/0x40000 整数值）
 //   0x47c int32   构造置 -1，609-612 写子弹类型
 struct Slot {
     int32_t f000;
     int32_t f004;
-    uint8_t pad008[0x14 - 0x08];
+    float x;
+    float y;
+    float z;
     float f014;
     float f018;
     float f01c;
     int32_t i020;
-    uint8_t pad024[0x168 - 0x24];
-    float x;
-    float y;
-    float z;
-    uint8_t pad174[0x46c - 0x174];
+    uint8_t pad024[0x46c - 0x24];
     uint32_t const46c;
     uint32_t const470;
     uint32_t const474;
@@ -54,7 +51,7 @@ static_assert(sizeof(Slot) == kSlotSize);
 
 // ECL 发射槽指令（FUN_00430d30 的 case 组 0x74..0x8f）。参数格式查 stage/ecl_opcodes.h。
 //   600 0x74  S      初始化槽
-//   601 0x75  S      由自身坐标 + 发射基点(fire_offset)算槽坐标，写 +0x168..+0x170
+//   601 0x75  S      普通分支写当前 XYZ+fire_offset；固定目标分支写 XY、Z=0，存于 +8/+c/+10
 //   602 0x76  SS     直接写槽 +0x000/+0x004
 //   603 0x77  Sff    写 fire_offset[slot]（+0x6084/+0x6088）
 //   604 0x78  Sff    写槽 +0x014/+0x018（经 0x004028f0 转换）

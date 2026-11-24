@@ -70,10 +70,16 @@ void app_context_init();
 void app_context_shutdown();
 // 00444650: continue the same run through state 0xc, retaining session flags.
 void app_advance_stage(int32_t next_stage);
-// 466740 -> 42b0a0/406ad0: the normal character-confirm loading transition.
+// 4670f6/467636 show ASCII first; 467f2a creates the replay transition first.
 void app_begin_stage_loading();
-// 443e60, called at the A0x10 session start point (original label 1).
+void app_begin_loading_transition();
+// 4443ae/443c55: send label 1 through the last transition's global ANM handle.
 void app_finish_stage_loading();
+struct AnmVm;
+inline constexpr uint32_t kLoadingTransitionCallback = 1;
+bool app_update_loading_transition(AnmVm* root);
+void app_draw_loading_transition(AnmVm* root);
+void app_label_loading_transition(AnmVm* root, int label);
 ThreadStatus app_context_step(void* ctx);  // 原版 FUN_00453460
 
 // 游戏数据对象（原版 DAT_0051f65c）：malloc 0x39724b8（约 60.2 MB）后由

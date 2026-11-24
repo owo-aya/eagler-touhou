@@ -4,18 +4,18 @@
 #include <cstdlib>
 #include <ctime>
 
-inline std::tm replay_local_time(int64_t timestamp) {
-    // 49b739 returns null outside this range, and both replay callers
-    // immediately dereference its result.
-    constexpr int64_t last_local_time = 0x793582affLL;
-    if (timestamp < 0 || timestamp > last_local_time) std::abort();
+// 49b739 is _gmtime32: UTC from the low 32 bits of the 64-bit replay date.
+// It returns null for a negative value, and every caller dereferences at once.
+inline std::tm replay_gmtime32(int64_t date) {
+    const auto value = static_cast<long>(static_cast<int32_t>(static_cast<uint32_t>(date)));
+    if (value < 0) std::abort();
 
-    std::tm local;
+    std::tm utc;
 #ifdef _WIN32
-    if (_localtime64_s(&local, &timestamp) != 0) std::abort();
+    if (_gmtime32_s(&utc, &value) != 0) std::abort();
 #else
-    const auto date = static_cast<std::time_t>(timestamp);
-    if (localtime_r(&date, &local) == nullptr) std::abort();
+    const auto seconds = static_cast<std::time_t>(value);
+    if (gmtime_r(&seconds, &utc) == nullptr) std::abort();
 #endif
-    return local;
+    return utc;
 }

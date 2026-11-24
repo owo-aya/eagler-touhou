@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <vector>
 
 #include "core/game_session.h"
 #include "core/thread.h"
@@ -22,8 +21,6 @@
 
 namespace {
 SpellManager* g_spell;
-std::vector<AnmVm*> g_roots;
-AnmVm* g_result;
 
 // The four spell-background groups of each original 0xd4-byte stage descriptor
 // at 004c9410. Resource 7 is the STD ANM; 0/1 are bullet/effect; 2+ are ECL ANIMs.
@@ -48,30 +45,18 @@ AnmResource* stage_resource(int id) {
     return anm_manager()->resources[index];
 }
 
-AnmVm* create_vm(AnmResource* resource, int script) {
+AnmVm* create_vm(AnmResource* resource, int script, AnmVm** owner = nullptr) {
     AnmVm* vm = anm_vm_alloc(resource);
     // 405bf0: bind the prepared template, then advance frame 0 before enqueue.
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000;
     vm->extra_x = vm->extra_y = vm->extra_z = 0.0f;
     vm->rot_z = 0.0f;
-    anm_vm_update(vm);
+    anm_vm_update_self(vm);
     anm_queue_add(vm);
-    g_roots.push_back(vm);
+    if (owner && *owner) anm_manage_vm(*owner, nullptr);
+    anm_manage_vm(vm, owner);
     return vm;
-}
-
-void create_display_vm(AnmVm*& slot, AnmResource* resource, int script) {
-    // 42a320 -> 405bf0: copy the pre-executed frame -1 template, tick frame 0,
-    // then leave the display in the ordinary A22 ANM queue. An earlier spell's
-    // exit animation can still be alive when the next spell replaces its handle.
-    if (slot) anm_manage_vm(slot, nullptr);
-    AnmVm* vm = anm_vm_alloc(resource);
-    anm_vm_bind_script(vm, resource, script);
-    vm->flags3 |= 0x1000;
-    anm_vm_update(vm);
-    anm_manage_vm(vm, &slot);
-    anm_queue_add(vm);
 }
 
 void game_origin(AnmVm* vm) {
@@ -83,34 +68,6 @@ void game_origin(AnmVm* vm) {
     const float factor = (mode == 2 || mode == 4) ? 2.0f : 1.0f;
     vm->extra_x = 224.0f * factor;
     vm->extra_y = 16.0f * factor;
-}
-
-void forget_vm(AnmVm* vm) {
-    if (g_spell->background == vm) g_spell->background = nullptr;
-    if (g_spell->circle == vm) g_spell->circle = nullptr;
-    if (g_result == vm) g_result = nullptr;
-}
-
-void free_vm(AnmVm* vm) {
-    if (vm == nullptr) return;
-    g_roots.erase(std::find(g_roots.begin(), g_roots.end(), vm));
-    forget_vm(vm);
-    anm_vm_free(vm);
-}
-
-void update_vms() {
-    for (auto it = g_roots.begin(); it != g_roots.end();) {
-        AnmVm* vm = *it;
-        anm_vm_update(vm);
-        // A deleted parent still owns live descendants (notably effect20).
-        if (vm->script_cursor < 0 && !(vm->flags2 & 1) && anm_find_child(vm, -1) == nullptr) {
-            forget_vm(vm);
-            anm_vm_free(vm);
-            it = g_roots.erase(it);
-        } else {
-            ++it;
-        }
-    }
 }
 
 void display_label(int label) {
@@ -155,7 +112,6 @@ void sample_time() {
 }
 
 ThreadStatus update(void*) {
-    update_vms();
     SpellManager& spell = *g_spell;
     if (spell.flags & 1) {
         ++spell.frame_count;
@@ -242,45 +198,58 @@ ThreadStatus render(void*) {
         text_set_color(0xff000000u | rgb);
         text_set_size(size_x, size_y);
     }
-    if (g_result) {
-        text_set_life(0);
-        text_set_group(2);
-        const int seconds = (spell.recorded_time / 100 % 1000 + 934) % 1000;
-        const int centiseconds = (spell.recorded_time % 100 + 67) % 100;
-        queue_time(spell.last_frames, seconds, centiseconds, g_result->color & 0xff000000);
-        text_set_style(0);
-        text_set_color(0xffffffff);
-        text_set_size(size_x, size_y);
-        text_set_group(0);
-    }
     return THREAD_CONTINUE;
 }
 
 void capture_display(int bonus) {
-    AnmResource* front = anm_get(5, "front.anm");
-    game_origin(create_vm(front, 0x31));
+    auto& gui = *stage::g_stage;
+    anm_vm_retire(gui.spell_result_heading);
+    game_origin(create_vm(static_cast<AnmResource*>(gui.front_anm), 0x31, &gui.spell_result_heading));
     int divisor = 10000000;
+    int remaining = bonus;
     bool leading_zero = true;
     AnmResource* ascii = anm_get(2, "ascii.anm");
     for (int i = 0; i < 8; ++i) {
-        AnmVm* digit = create_vm(ascii, 4 + i);
+        anm_vm_retire(gui.spell_bonus_digits[i]);
+        AnmVm* digit = create_vm(ascii, 4 + i, &gui.spell_bonus_digits[i]);
         game_origin(digit);
-        const int value = bonus / divisor % 10;
+        const int value = remaining / divisor;
+        remaining %= divisor;
         anm_set_sprite(digit, ascii, 239 + value);
         leading_zero = leading_zero && value == 0;
-        if (leading_zero) digit->flags2 &= ~2u;
+        anm_set_tree_visible(digit, !leading_zero);
         divisor /= 10;
     }
     for (int i = 0; i < 2; ++i) {
-        AnmVm* comma = create_vm(ascii, 12 + i);
+        anm_vm_retire(gui.spell_bonus_digits[8+i]);
+        if (bonus < (i == 0 ? 1000000 : 1000)) continue;
+        AnmVm* comma = create_vm(ascii, 12 + i, &gui.spell_bonus_digits[8+i]);
         game_origin(comma);
         anm_set_sprite(comma, ascii, 0xfd);
-        if (bonus <= (i == 0 ? 999999 : 999)) comma->flags2 &= ~2u;
     }
 }
 }
 
 SpellManager* spell_manager() { return g_spell; }
+
+void spell_draw_result_time() {
+    auto& gui = *stage::g_stage;
+    if (!gui.spell_result_visible) return;
+    if (!g_spell || !gui.spell_result_time) {
+        gui.spell_result_visible = 0;
+        if (!g_spell) anm_vm_retire(gui.spell_result_time);
+        return;
+    }
+    text_set_life(0);
+    text_set_group(2);
+    const int seconds = (g_spell->recorded_time / 100 % 1000 + 934) % 1000;
+    const int centiseconds = (g_spell->recorded_time % 100 + 67) % 100;
+    queue_time(g_spell->last_frames, seconds, centiseconds, gui.spell_result_time->color & 0xff000000);
+    text_set_style(0);
+    text_set_color(0xffffffff);
+    text_set_size(1.0f, 1.0f);
+    text_set_group(0);
+}
 
 void spell_create() {
     g_spell = new SpellManager{};
@@ -300,14 +269,13 @@ void spell_create() {
 
 void spell_destroy() {
     if (g_spell == nullptr) return;
+    anm_vm_retire(g_spell->caption);
+    anm_vm_retire(g_spell->name_vm);
+    anm_vm_retire(g_spell->counter);
     thread_remove(g_spell->logic);
     thread_remove(g_spell->render);
-    anm_vm_free(g_spell->caption);
-    anm_vm_free(g_spell->name_vm);
-    anm_vm_free(g_spell->counter);
-    for (AnmVm* vm : g_roots) anm_vm_free(vm);
-    g_roots.clear();
-    g_result = nullptr;
+    if (g_spell->background) anm_manage_vm(g_spell->background, nullptr);
+    if (g_spell->circle) anm_manage_vm(g_spell->circle, nullptr);
     delete g_spell;
     g_spell = nullptr;
 }
@@ -328,12 +296,12 @@ void spell_start(int id, const char* sjis_name, int time_limit, int background_i
     stage::hud_spell_start();
     spell.frame_count = 1;
     AnmResource* ascii = anm_get(2, "ascii.anm");
-    create_display_vm(spell.caption, ascii, 0);
-    create_display_vm(spell.name_vm, anm_get(0, "text.anm"), 2);
+    create_vm(ascii, 0, &spell.caption);
+    create_vm(anm_get(0, "text.anm"), 2, &spell.name_vm);
     text_write_texture_right_aligned(spell.name_vm, 0xffffff, 0, 0, 0, sjis_name);
-    create_display_vm(spell.counter, ascii, 1);
+    create_vm(ascii, 1, &spell.counter);
     sound_play_se(0x21);
-    spell.circle = create_vm(anm_get(8, "effect.anm"), 13);
+    create_vm(anm_get(8, "effect.anm"), 13, &spell.circle);
     boss_position(spell.position);
     move_circle();
     for (int script : {11,12})
@@ -345,7 +313,7 @@ void spell_start(int id, const char* sjis_name, int time_limit, int background_i
     game_origin(create_vm(anm_get(8, "effect.anm"), 20));
     const BackgroundEntry& background = kBackgrounds[session().stage - 1][background_index];
     if (background.resource >= 0) {
-        spell.background = create_vm(stage_resource(background.resource), background.script);
+        create_vm(stage_resource(background.resource), background.script, &spell.background);
         game_origin(spell.background);
     }
     spell.flags = (spell.flags & ~0x200u) | (background.keep_std << 9);
@@ -361,23 +329,27 @@ void spell_end() {
     stage_background_set_visible(true);
     display_label(1);
     spell.flags &= ~1u;
-    free_vm(spell.background);
+    anm_vm_retire(spell.background);
     spell.flags &= ~0x20u;
     stage::hud_spell_end();
-    free_vm(spell.circle);
-    if (!(spell.flags & 2)) {
-        game_origin(create_vm(anm_get(5, "front.anm"), 0x32));
-        g_result = create_vm(anm_get(5, "front.anm"), 0x54);
-        game_origin(g_result);
+    anm_vm_retire(spell.circle);
+    auto& gui = *stage::g_stage;
+    auto* front = static_cast<AnmResource*>(gui.front_anm);
+    const bool captured = (spell.flags & 2) != 0;
+    if (!captured) {
+        anm_vm_retire(gui.spell_result_heading);
+        game_origin(create_vm(front, 0x32, &gui.spell_result_heading));
     } else {
         // 42a801..42a816: unsigned bonus / 10, wrapping dword add, unsigned cap.
         const uint32_t score = g_status.score + static_cast<uint32_t>(spell.bonus) / 10u;
         g_status.score = (std::min)(score, 999999999u);
         session().score = g_status.score;
         capture_display(spell.bonus);
-        // 441d7d..441d9e runs before capture statistics and the success sound.
-        g_result = create_vm(anm_get(5, "front.anm"), 0x54);
-        game_origin(g_result);
+    }
+    // Both exits publish a new time display before success statistics and sound.
+    gui.spell_result_visible = 1;
+    game_origin(create_vm(front, 0x54, &gui.spell_result_time));
+    if (captured) {
         if (replay_mode() != ReplayMode::Playback)
             score_spell_capture(session().player, spell.id, session().mode == GameMode::SpellPractice);
         sound_play_se(0x2e);
@@ -396,5 +368,5 @@ bool spell_active_after_grace() { return g_spell && (g_spell->flags & 1) && g_sp
 
 void spell_disable_circle() {
     g_spell->flags |= 0x10;
-    free_vm(g_spell->circle);
+    anm_vm_retire(g_spell->circle);
 }

@@ -4,7 +4,6 @@
 
 #include "cards/card_profile.h"
 #include "core/input.h"
-#include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
@@ -25,14 +24,15 @@ struct PauseCards {
     AnmVm* preview[256]{};
     AnmVm* tiles[56]{};
     CardId owned[256]{};
-    AnmVm* words[7]{};
-    void* word_texture[7]{};
-    AnmVm* category = nullptr;
 };
 
 namespace {
-constexpr char kEmpty[] = "\x89\xbd\x82\xe0\x8e\x9d\x82\xc1\x82\xc4\x82\xa2\x82\xdc\x82\xb9\x82\xf1\x81I";
+constexpr char kEmpty[] = "\x89\xbd\x82\xe0\x8e\x9d\x82\xc1\x82\xc4\x82\xa2\x82\xdc\x82\xb9\x82\xf1\x81\x49";
 constexpr char kLocked[] = "\x82\xdc\x82\xbe\x8e\xe8\x82\xc9\x93\xfc\x82\xea\x82\xc4\x82\xc8\x82\xa2";
+
+// 4cf29c +63c0..63dc: common description handles, backed by text.anm entry 0.
+AnmVm* g_description_words[7];
+AnmVm* g_description_category;
 
 void create_vm(AnmVm*& slot, AnmResource* resource, int script,
                float x, float y, uint32_t queue) {
@@ -63,73 +63,14 @@ void free_vm(AnmVm*& slot) {
     slot = nullptr;
 }
 
-void set_visible(AnmVm* vm, bool visible) {
-    if (visible) vm->flags2 |= 2u;
-    else vm->flags2 &= ~2u;
-    for (int queue = 0; queue < 2; ++queue)
-        for (AnmVm* child = static_cast<AnmVm*>(queue == 0 ?
-                 anm_manager()->queue_head : anm_manager()->queue_head2);
-             child != nullptr; child = static_cast<AnmVm*>(child->node_next))
-            if (child->parent == vm) set_visible(child, visible);
-}
-
 void clear_cards(PauseCards* page) {
     for (AnmVm*& vm : page->small_cards) free_vm(vm);
     for (AnmVm*& vm : page->preview) free_vm(vm);
     for (AnmVm*& vm : page->tiles) free_vm(vm);
 }
 
-void clear_words(PauseCards* page) {
-    for (int i = 0; i < 7; ++i) {
-        free_vm(page->words[i]);
-        if (page->word_texture[i] != nullptr) {
-            gfx_release_texture(page->word_texture[i]);
-            page->word_texture[i] = nullptr;
-        }
-    }
-    free_vm(page->category);
-}
-
-void create_words(PauseCards* page, bool description) {
-    for (int i = 0; i < (description ? 7 : 1); ++i) {
-        const int height = i == 0 ? 80 : 40;
-        create_vm(page->words[i], page->text, 3 + i, 0, 0, 4);
-        page->word_texture[i]=gfx_create_text_texture(1024,height);
-        AnmVm* vm = page->words[i];
-        vm->texture = page->word_texture[i];
-        vm->sprite_w = 1024;
-        vm->sprite_h = static_cast<float>(height);
-        vm->uv[0][0]=vm->uv[0][1]=0;
-        vm->uv[1][0]=vm->uv[2][1]=vm->uv[3][0]=vm->uv[3][1]=1;
-        vm->uv[1][1]=vm->uv[2][0]=0;
-    }
-    create_vm(page->category, page->menu, 5, 448, 260, 4);
-}
-
-void describe(PauseCards* page, CardId id, bool description, bool owned) {
-    const bool unlocked = card_profile_unlocked(id);
-    const float origin_y = owned ? 192.0f : 100.0f;
-    AnmVm* name = page->words[0];
-    name->extra_x = 448;
-    name->extra_y = origin_y + 310;
-    text_write_texture_centered(name, unlocked ? 0xffffff : 0x808080,
-                                 0, 10, 0, unlocked ? card_name(id) : kLocked);
-    for (int i = 1; i < 7; ++i) {
-        AnmVm* word = page->words[i];
-        word->extra_x = 448;
-        word->extra_y = origin_y + 498 + (i - 1) * 38;
-        if (unlocked && description)
-            text_write_texture_centered(word, 0xffffff, 0, 0, 0,
-                                         card_description(id, i - 1));
-        set_visible(word, unlocked && description);
-    }
-    page->category->extra_y = origin_y + 160;
-    const int category = card_info_by_id(id)->category;
-    set_visible(page->category, unlocked && description && category != 4);
-    if (unlocked && description && category != 4) {
-        anm_set_sprite(page->category, page->menu, category + 5);
-        anm_set_label(page->category, 2);
-    }
+void describe(CardId id, bool description, bool owned) {
+    card_description_update(id, 448.0f, owned ? 192.0f : 100.0f, description, false);
 }
 
 void set_state(PauseCards* page, int state) {
@@ -170,11 +111,7 @@ void build_main(PauseCards* page) {
 void build_owned(PauseCards* page) {
     anm_set_label(page->root, 1);
     if (page->owned_count == 0) {
-        create_words(page, false);
-        page->words[0]->extra_x = 448;
-        page->words[0]->extra_y = 470;
-        text_write_texture_centered(page->words[0], 0xffffff, 0, 10, 0, kEmpty);
-        set_visible(page->category, false);
+        card_description_create(page->text, page->menu, 448.0f, 100.0f, false);
         set_state(page, 5);
         return;
     }
@@ -187,8 +124,8 @@ void build_owned(PauseCards* page) {
     if (current > 0) anm_interrupt(page->preview[current - 1], 19);
     build_small(page, true);
     anm_interrupt(page->small_cards[current], 2);
-    create_words(page, true);
-    describe(page, page->owned[current], true, true);
+    card_description_create(page->text, page->menu, 448.0f, 192.0f, true);
+    describe(page->owned[current], true, true);
     set_state(page, 4);
 }
 
@@ -211,7 +148,7 @@ void move_owned(PauseCards* page, int direction) {
         if (current + 2 < page->owned_count) anm_set_label(page->preview[current + 2], 14);
     }
     sound_play_se(10);
-    describe(page, page->owned[current], true, true);
+    describe(page->owned[current], true, true);
 }
 
 void build_library(PauseCards* page) {
@@ -238,8 +175,8 @@ void build_library(PauseCards* page) {
     anm_interrupt(page->preview[page->selection], 2);
     anm_interrupt(page->preview[page->selection], 10);
     anm_interrupt(page->tiles[page->selection], 2);
-    create_words(page, true);
-    describe(page, order[page->selection], false, false);
+    card_description_create(page->text, page->menu, 448.0f, 100.0f, true);
+    describe(order[page->selection], false, false);
     set_state(page, 6);
 }
 
@@ -277,16 +214,73 @@ void move_library(PauseCards* page, int direction, bool detail) {
     else anm_interrupt(page->preview[current], direction < 0 ? 9 : 10);
     anm_interrupt(page->tiles[current], 2);
     sound_play_se(10);
-    describe(page, card_profile_order()[current], detail, false);
+    describe(card_profile_order()[current], detail, false);
     scroll_library(page, detail);
 }
 
 void return_main(PauseCards* page) {
     clear_cards(page);
-    clear_words(page);
+    card_description_clear();
     set_state(page, 0);
 }
 } // namespace
+
+void card_description_create(AnmResource* text, AnmResource* menu, float x, float y, bool body) {
+    // 4162b0 overwrites the handles. The old queued VMs can outlive their handles.
+    for (int i = 0; i < (body ? 7 : 1); ++i) {
+        if (g_description_words[i]) anm_manage_vm(g_description_words[i], nullptr);
+        create_vm(g_description_words[i], text, 3 + i, 0.0f, 0.0f, 4);
+    }
+    if (!body) {
+        AnmVm* name = g_description_words[0];
+        text_write_texture_centered(name, 0xffffff, 0, 10, 0, kEmpty);
+        name->extra_x = x;
+        name->extra_y = y + 370.0f;
+    }
+    if (g_description_category) anm_manage_vm(g_description_category, nullptr);
+    create_vm(g_description_category, menu, 5, x, y + 160.0f, 4);
+    if (!body) anm_set_tree_visible(g_description_category, false);
+}
+
+void card_description_update(CardId id, float x, float y, bool details, bool reveal) {
+    const bool known = reveal || card_profile_unlocked(id);
+    AnmVm* name = g_description_words[0];
+    name->extra_x = x;
+    name->extra_y = y + 310.0f;
+    const int category = card_info_by_id(id)->category;
+    AnmVm* badge = g_description_category;
+    badge->extra_x = x;
+    badge->extra_y = y + 160.0f;
+    if (known && category != 4) {
+        anm_set_sprite(badge, anm_manager()->resources[badge->anm_table_index], category + 5);
+        anm_set_label(badge, 2);
+    }
+    text_write_texture_centered(name, known ? 0xffffff : 0x808080,
+                                0, 10, 0, known ? card_name(id) : kLocked);
+    for (int i = 1; i < 7; ++i) {
+        AnmVm* word = g_description_words[i];
+        if (known && details) {
+            word->extra_x = x;
+            word->extra_y = y + 498.0f + (i - 1) * 38.0f;
+            text_write_texture_centered(word, 0xffffff, 0, 0, 0, card_description(id, i - 1));
+        }
+        anm_set_tree_visible(word, known && details);
+    }
+    anm_set_tree_visible(name, true);
+    anm_set_tree_visible(badge, known && details && category != 4);
+}
+
+void card_description_visible(CardId id, bool visible) {
+    for (AnmVm* word : g_description_words)
+        anm_set_tree_visible(word, visible);
+    anm_set_tree_visible(g_description_category, visible && card_info_by_id(id)->category != 4);
+}
+
+void card_description_clear() {
+    // 4132b0 drops the handles and leaves marked objects on their ANM queues.
+    for (AnmVm*& word : g_description_words) anm_vm_retire(word);
+    anm_vm_retire(g_description_category);
+}
 
 PauseCards* pause_cards_create() {
     auto* page = new PauseCards;
@@ -299,7 +293,7 @@ PauseCards* pause_cards_create() {
 void pause_cards_destroy(PauseCards* page) {
     free_vm(page->root);
     clear_cards(page);
-    clear_words(page);
+    card_description_clear();
     delete page;
 }
 
@@ -360,8 +354,8 @@ bool pause_cards_update(PauseCards* page) {
         if (movement & ACTION_DOWN) move_library(page, 7, false);
         if (confirm) {
             sound_play_se(7);
-            for (AnmVm* vm : page->tiles) set_visible(vm, false);
-            describe(page, card_profile_order()[page->selection], true, false);
+            for (AnmVm* vm : page->tiles) anm_set_tree_visible(vm, false);
+            describe(card_profile_order()[page->selection], true, false);
             set_state(page, 7);
         }
         if (cancel) {
@@ -374,8 +368,8 @@ bool pause_cards_update(PauseCards* page) {
         if (movement & ACTION_RIGHT) move_library(page, 1, true);
         if (cancel) {
             sound_play_se(9);
-            for (AnmVm* vm : page->tiles) set_visible(vm, true);
-            describe(page, card_profile_order()[page->selection], false, false);
+            for (AnmVm* vm : page->tiles) anm_set_tree_visible(vm, true);
+            describe(card_profile_order()[page->selection], false, false);
             set_state(page, 6);
         }
         break;

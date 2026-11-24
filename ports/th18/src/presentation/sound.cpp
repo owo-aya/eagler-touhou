@@ -737,6 +737,8 @@ void sound_update() {
 void sound_pause_se() {
     g_se_request_count = 0;
     for (SePlayer& se : g_se) {
+        se.resume = false;
+        if (!se.buffer) continue;
         uint32_t status;
         status=audio_status(se.buffer);
         se.resume = (status & AudioPlaying) != 0;
@@ -746,7 +748,7 @@ void sound_pause_se() {
 
 void sound_resume_se() {
     for (int id = 0; id < 84; ++id)
-        if (g_se[id].resume)
+        if (g_se[id].buffer && g_se[id].resume)
             audio_play(g_se[id].buffer,kSeDefinitions[id].play_flags);
 }
 

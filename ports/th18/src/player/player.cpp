@@ -26,6 +26,7 @@
 #include "stage/stage.h"
 #include "stage/session.h"
 #include "stage/hud.h"
+#include "stage/extra_effects.h"
 #include "projectiles/laser.h"
 #include "replay/replay.h"
 #include "dev/compare.h"
@@ -166,6 +167,7 @@ void player_options_rebuild(Player* p) {
             if(g_player_character==2) {
                 put_f32(p,q+0xa8,*reinterpret_cast<const float*>(sht+0x40+slot*8));
                 put_f32(p,q+0xac,*reinterpret_cast<const float*>(sht+0x44+slot*8));
+                put_i32(p,q+0xe8,0x45dd10);
             }
             create(option_script[g_player_character],false,&g_option_vm[i]);
         }
@@ -189,23 +191,26 @@ void player_options_update(Player* p) {
     for(int i=0;i<4;++i) {
         const int q=0x670+i*0xf0;
         if(get_i32(p,q)==0)continue;
-        int x=p->x_sub+get_i32(p,q+0x64+p->focus_mode*8);
-        int y=p->y_sub+get_i32(p,q+0x68+p->focus_mode*8);
         if(p->flags_4779c&2u) {
-            x=p->x_sub;y=p->y_sub;
+            put_i32(p,q+0x54,p->x_sub);
+            put_i32(p,q+0x58,p->y_sub);
             if(p->follow_stun>29) {
                 put_i32(p,q,0);
                 for(AnmVm* vm:{g_option_vm[i],g_option_max_vm[i]})if(vm)anm_set_label(vm,1);
                 continue;
             }
+        } else {
+            if((get_i32(p,q+0xd8)&2u)==0) {
+                const int focus_offset=p->focus_mode!=0?8:0;
+                put_i32(p,q+0x54,p->x_sub+get_i32(p,q+0x64+focus_offset));
+                put_i32(p,q+0x58,p->y_sub+get_i32(p,q+0x68+focus_offset));
+            }
+            if(get_i32(p,q+0xe8)==0x45dd10)
+                player_sakuya_option_update(reinterpret_cast<uint8_t*>(p)+q);
         }
-        put_i32(p,q+0x54,x);put_i32(p,q+0x58,y);
-        if((p->flags_4779c&2u)==0 && g_player_character==2) {
-            player_sakuya_option_update(reinterpret_cast<uint8_t*>(p)+q);
-            x=get_i32(p,q+0x54);y=get_i32(p,q+0x58);
-        }
+        const int x=get_i32(p,q+0x54),y=get_i32(p,q+0x58);
         if(get_i32(p,q+0xd4)) {
-            put_i32(p,q+0x5c,x);put_i32(p,q+0x60,y);put_i32(p,q+0xd4,0);
+            put_i32(p,q+0xd4,0);put_i32(p,q+0x5c,x);put_i32(p,q+0x60,y);
         } else if(p->follow_factor>29) {
             const int dx=(x-get_i32(p,q+0x5c))*p->follow_factor/100;
             const int dy=(y-get_i32(p,q+0x60))*p->follow_factor/100;
@@ -215,6 +220,7 @@ void player_options_update(Player* p) {
         for(AnmVm* vm:{g_option_vm[i],g_option_max_vm[i]})if(vm) {
             vm->extra_x=get_i32(p,q+0x5c)/128.0f;
             vm->extra_y=get_i32(p,q+0x60)/128.0f;
+            vm->extra_z=0.0f;
         }
     }
 }
@@ -296,20 +302,34 @@ bool status_add_power(GameStatusBlock* s, int32_t value) {
     if (s->power_max <= s->power) {
         return false;
     }
-    const int32_t old = s->power;
-    s->power = old + value;
+    s->power += value;
     if (s->power_max < s->power) {
         s->power = s->power_max;
+        stage::hud_show_full_power(); // 45741d: strict overflow replaces the current GUI+BC notice.
     }
-    return old / s->power_step != s->power / s->power_step;
+    return (s->power - value) / s->power_step != s->power / s->power_step;
 }
 
 void player_refresh_power_options() {
     player_options_rebuild(g_player);
 }
+namespace {
+void set_warp_state(Player* player, int side) {
+    // 409a60 is called for entry from either edge and with 0 on exit.
+    if ((player->script_clock_flags & 1u) == 0) {
+        player->script_clock_domain = 0;
+        player->script_clock_flags |= 1u;
+    }
+    player->script_offset = -1;
+    player->script_timer = 0;
+    player->script_value = 0.0f;
+    player->flags_4779c = (player->flags_4779c & ~0x180u) |
+                          ((static_cast<uint32_t>(side) << 7) & 0x180u);
+}
+}
+
 void player_start_warp(int side) {
-    g_player->flags_4779c=(g_player->flags_4779c&~0x180u)|(side==1?0x80u:0x100u);
-    g_player->script_offset=-1;g_player->script_timer=0;g_player->script_value=0;
+    set_warp_state(g_player, side);
 }
 void player_set_shop_active(bool active) {
     if(active)g_player->flags_4779c|=2u;else g_player->flags_4779c&=~2u;
@@ -370,6 +390,11 @@ void status_add_bomb_fragment(GameStatusBlock* s) {
     if(s->unk_07c>=s->unk_088){s->unk_080=0;return;}
     if(++s->unk_080>2){s->unk_080=0;status_add_bomb(s);}
     if(stage::g_stage)stage::hud_refresh_bombs();
+}
+void status_sub_bomb(GameStatusBlock* s) {
+    const int32_t left = static_cast<int32_t>(static_cast<uint32_t>(s->unk_07c) - 1u);
+    s->unk_07c = std::min(left < 0 ? 0 : left, s->unk_088);
+    if (stage::g_stage) stage::hud_refresh_bombs();
 }
 int32_t player_sakuya_option_update(void* option) {
     // 45dd10: both the main Sakuya options and Card12 install this callback.
@@ -558,7 +583,7 @@ int32_t player_init_from_sht(Player* p) {
     put_i32(p, 0x4779c, get_i32(p, 0x4779c) & ~4);
     put_i32(p, 0x47974, 0);
     put_i32(p, 0x4797c, 0x3f800000); // 1.0f
-    put_f32(p,0x47980,1.0f); // 45adb8：Enemy 42ed40 消费的本帧伤害倍率
+    p->damage_multiplier=1.0f;
     // 0x400 个攻击/子弹槽的序号表（stride 0xF8）。
     for (int32_t i = 0; i < 0x400; ++i) {
         put_i32(p, 0x1574 + i * 0xf8, i);
@@ -640,7 +665,7 @@ void player_shot_update(Player* p) {
         // 45b170: border warp advances its timer before the 1/8/16 events.
         const bool left = (p->flags_4779c & kFlagScriptX) == 0x80;
         if(p->script_timer==0)player_set_shop_active(true);
-        put_i32(p,0x477ac,0);
+        p->script_clock_domain = 0;
         p->script_offset=p->script_timer;
         const float speed=stage::g_speed_scale;
         const bool unit=speed>0.99f && speed<1.01f;
@@ -650,12 +675,13 @@ void player_shot_update(Player* p) {
         int32_t vx = left ? -0x100 : 0x100;
         if (p->script_timer == 8) {
             vx = left ? 0xc000 : -0xc000;
+            // 45a600/45a660 reset the options' follow flags. The movement
+            // history advances once below, including the teleport frame.
             player_reset(p);
-            for(auto& point:p->trail){point[0]=p->x_sub;point[1]=p->y_sub;}
         }
         if (p->script_timer > 0xf) {
-            player_set_shop_active(false);p->flags_4779c&=~0x180u;
-            p->script_offset=-1;p->script_timer=0;p->script_value=0;
+            player_set_shop_active(false);
+            set_warp_state(p, 0);
             normal_move_velocity(p, dx, dy);
         } else {
             dx = vx;
@@ -728,9 +754,6 @@ void player_shot_update(Player* p) {
     }
     player_options_update(p);
     card_manager_on_player_move();
-    card_manager_player_update();
-    // 原版随后调 FUN_0045bc90 更新 4+12 个子机对象（需要 ANM 句柄），
-    // 以及拖尾/受击表现句柄；等 ANM 运行时接入后补。
     if (p->follow_stun > 0x1d) {
         put_i32(p, 0x476f8, 0);
     }
@@ -955,6 +978,7 @@ int32_t player_laser_hit(AttackObject& a, PlayerBullet& b, const float* pos,
         // 460791..4607e4 publishes the initialized VM before the hit animation writes.
         anm_queue_add(spark);
         anm_manage_vm(spark,nullptr);
+        register_effect(spark);
         spark->rot_z = a.motion.angle;
         spark->flags2 |= 4u;
         auto* block = reinterpret_cast<uint8_t*>(spark)+0x90;
@@ -979,6 +1003,12 @@ int32_t player_bullet_count() {
 
 const PlayerBullet* player_bullet_at(int32_t index) {
     return player_bullet_pool(g_player) + index;
+}
+
+PlayerBullet* player_bullet_from_index(int32_t index) {
+    if (index == 0)
+        return reinterpret_cast<PlayerBullet*>(reinterpret_cast<uint8_t*>(g_player) + 0x47610);
+    return player_bullet_pool(g_player) + (index - 1);
 }
 
 int32_t player_bullet_hit_test(const float* pos, const float* size, float radius,
@@ -1113,10 +1143,18 @@ int32_t player_bullet_hit_test(const float* pos, const float* size, float radius
                         if(a.handler_d==3){auto* motion=reinterpret_cast<Motion*>(splash.motion);motion->speed=0.3f;motion->angle=-1.57079637f;}
                         anm_set_label(a.anm_vm,1);
                         a.active=2;
-                        a.motion.speed=a.handler_d==3?0.3f:2.0f;
-                        // 460cb0 -> 40c720: the expanding hitbox travels with the slowed shot.
-                        if(a.handler_d==4)std::memcpy(splash.motion,&a.motion,sizeof(Motion));
-                        b.flags&=~1u;a.bullet_index=0;
+                        if(a.handler_d==4) {
+                            a.motion.speed=2.0f;
+                            std::memcpy(splash.motion,&a.motion,sizeof(Motion));
+                        }
+                        PlayerBullet& old_hitbox=*player_bullet_from_index(a.bullet_index);
+                        old_hitbox.flags&=~1u;
+                        a.bullet_index=0;
+                        // 460a92 copies to the retired shot; the new circle keeps its own Motion.
+                        if(a.handler_d==3) {
+                            a.motion.speed=0.3f;
+                            std::memcpy(old_hitbox.motion,&a.motion,sizeof(Motion));
+                        }
                         sound_play_se_at(65,a.motion.x);
                     } else {
                         a.active=2;
@@ -1274,9 +1312,12 @@ void player_fire_instruction(Player* p, const PlayerSht* sht, int32_t script, ui
 
 } // namespace
 
+int32_t player_damage_circle_index(const float* pos, float radius, float growth, int life, int damage) {
+    return player_bullet_alloc(pos, 0, life, damage, radius, growth, true);
+}
+
 PlayerBullet* player_damage_circle(const float*pos,float radius,float radius_per_frame,int life,int damage) {
-    const int index=player_bullet_alloc(pos,0,life,damage,radius,radius_per_frame,true);
-    return player_bullet_pool(g_player)+index-1;
+    return player_bullet_from_index(player_damage_circle_index(pos, radius, radius_per_frame, life, damage));
 }
 
 PlayerBullet* player_damage_rectangle(const float*pos,float angle,float width,float height,int life,int damage) {
@@ -1595,7 +1636,7 @@ void player_attack_update(Player* p) {
             }
         }
         if(a->handler_update==5 && a->active==1 && (a->motion.x < -192 || a->motion.x>192))
-            a->motion.angle=std::remainder(-kPiF-a->motion.angle,kTwoPiF);
+            a->motion.angle=motion_angle(-kPiF-a->motion.angle);
         if(a->handler_update==2) {
             auto* option=reinterpret_cast<const uint8_t*>(static_cast<uintptr_t>(a->param));
             a->motion.x=*reinterpret_cast<const int32_t*>(option+0x5c)/128.0f;
@@ -1686,12 +1727,6 @@ void player_attack_update(Player* p) {
             }
             continue;
         }
-        if (a->anm_vm != nullptr) {
-            a->anm_vm->extra_x = a->motion.x;
-            a->anm_vm->extra_y = a->motion.y;
-            a->anm_vm->extra_z = a->motion.z;
-            if(a->anm_vm->flags3&0x200u)a->anm_vm->rot_z=a->motion.angle;
-        }
         if (a->bullet_index != 0 && (a->flags & 1u) != 0) {
             b = &bullets[a->bullet_index - 1];
             Motion* bm = reinterpret_cast<Motion*>(b->motion);
@@ -1702,6 +1737,15 @@ void player_attack_update(Player* p) {
             b->half_width = a->half_width;
             b->half_height = a->half_height;
             b->damage = a->damage;
+        }
+        if (a->anm_vm != nullptr) {
+            a->anm_vm->extra_x = a->motion.x;
+            a->anm_vm->extra_y = a->motion.y;
+            a->anm_vm->extra_z = a->motion.z;
+            if(a->anm_vm->flags3&0x200u) {
+                a->anm_vm->flags2|=4u;
+                a->anm_vm->rot_z=a->motion.angle;
+            }
         }
         // 45f050..45f0a7 inlines the same timer advance as 405990.
         player_timer_advance(&a->life_prev, &a->life_i, &a->life);
@@ -1819,15 +1863,21 @@ update_secondary_timer:
     p->script_b = -2;
 }
 
+void player_invulnerability(Player* p, int frames) {
+    if ((p->flags_47784 & 1) == 0) {
+        p->flags_47780 = 0;
+        p->flags_47784 |= 1;
+    }
+    p->invuln = frames;
+    p->invuln_value = static_cast<float>(frames);
+    p->anim_id = frames - 1;
+}
+
 namespace {
 // 45d3a0 / 45d090 / 45d590 use the original timer latch and previous-frame value.
 void player_state_timer(Player* p, int frame) {
     if ((p->flags_644 & 1) == 0) { p->flags_640=0; p->flags_644|=1; }
     p->unk_634=frame-1; p->timer_state=frame; p->timer_float=float(frame);
-}
-void player_invulnerability(Player* p, int frames) {
-    if ((p->flags_47784 & 1) == 0) { p->flags_47780=0; p->flags_47784|=1; }
-    p->anim_id=frames-1; p->invuln=frames; p->invuln_value=float(frames);
 }
 void player_tick_timer(Player* p, int offset) {
     const float speed=stage::g_speed_scale;
@@ -1838,30 +1888,41 @@ void player_tick_timer(Player* p, int offset) {
     put_f32(p,offset+8,time);
     put_i32(p,offset+4,unit?get_i32(p,offset+4)+1:int(time));
 }
-void player_hit_effect(Player* p, int script) {
+AnmVm* player_hit_effect(Player* p, int script) {
     AnmResource* resource=anm_get(8,"effect.anm");
+    anm_lock();
     AnmVm* vm=anm_vm_alloc(resource);
     anm_vm_bind_script(vm,resource,script);
     vm->flags3|=0x1000u;
     // These scripts use layer 20's game origin; the renderer supplies 224/16.
     vm->extra_x=p->x; vm->extra_y=p->y; vm->extra_z=p->z;
     vm->rot_z=0;
-    anm_vm_update(vm);
-    anm_queue_add(vm); anm_manage_vm(vm,nullptr);
+    anm_vm_update_self(vm);
+    vm->node_flags=0;
+    anm_queue_add(vm);
+    anm_unlock();
+    anm_manage_vm(vm,nullptr);
+    return vm;
 }
 void player_confirm_death(Player* p) {
-    player_hit_effect(p,28);
+    const int slot=reserve_effect_slot();
+    if(slot>=0)store_effect(slot,player_hit_effect(p,28));
     --g_status.lives;
-    if (g_status.lives>=0)
+    if (g_status.lives>=0) {
+        stage::hud_refresh_lives();
         g_status.unk_07c=std::clamp(g_status.unk_084,0,g_status.unk_088);
+        // 45d1f9 and 45d217 both notify the HUD with the replenished stock.
+        if(stage::g_stage)stage::hud_refresh_bombs();
+        stage::hud_refresh_bombs();
+    }
     p->state=2; player_state_timer(p,0); player_invulnerability(p,180);
     anm_vm_bind_script(player_anm_vm(p),player_anm(p),0);
     anm_vm_update(player_anm_vm(p));
     // 488be0(handle,1) schedules the exit label; A22 advances it once this tick.
     for (int i=0;i<4;++i) {
         put_i32(p,0x670+i*0xf0,0);
-        for (AnmVm** slot : {&g_option_vm[i],&g_option_max_vm[i]})
-            if (*slot) { anm_set_label(*slot,1); anm_manage_vm(*slot,nullptr); }
+        for (AnmVm* vm : {g_option_vm[i],g_option_max_vm[i]})
+            if (vm) anm_set_label(vm,1);
     }
     p->unk_476f8=0;
     for (int i=0;i<12;++i) {
@@ -1869,7 +1930,7 @@ void player_confirm_death(Player* p) {
         put_i32(p,offset,0);
         for (int j=0;j<2;++j) {
             auto** slot=reinterpret_cast<AnmVm**>(reinterpret_cast<uint8_t*>(p)+offset+0xb0+j*4);
-            if (*slot) { anm_set_label(*slot,1); anm_manage_vm(*slot,nullptr); *slot=nullptr; }
+            if (*slot) anm_set_label(*slot,1);
         }
     }
     spell_on_sun_card();
@@ -1958,7 +2019,8 @@ void player_update(Player* p) {
         if (p->timer_state>=p->respawn_wait) {
             if (card_manager_on_death()!=0) goto player_tick_tail;
             player_confirm_death(p);
-        } else if ((input_battle_state().pressed&ACTION_BOMB)!=0 && bomb_try_activate()) {
+        } else if ((input_battle_state().pressed&ACTION_BOMB)!=0 && bomb_available()) {
+            bomb_try_activate(); // 45be90 recovers even when 420360 rejects a card-owned Bomb.
             p->state=1; player_state_timer(p,60);
             // Native jumps to the common tail; no normal movement this tick.
             goto player_tick_tail;
@@ -1988,12 +2050,15 @@ void player_update(Player* p) {
     case 1:
         if ((input_battle_state().pressed&ACTION_BOMB)!=0) bomb_try_activate();
         card_manager_handle_input();
-        player_shot_update(p);
+        if (!stage::shop_active()) player_shot_update(p);
+        card_manager_player_update();
         break;
     case 2:
         if (p->timer_state==3) {
             status_sub_power(&g_status,g_status.power_step);
-            const float angle=std::atan2(-224.0f,-p->x);
+            const float dx=0.0f-p->x;
+            const float dy=(p->y-224.0f)-p->y; // 45cb20 takes the difference from the supplied target.
+            const float angle=dx==0.0f && dy==0.0f?kPiF*0.5f:float(std::atan2(double(dy),double(dx)));
             for (int i=0;i<7;++i)
                 stage::spawn_item(1,&p->x,float(i)*kPiF/28.0f+angle-kPiF/8.0f,3.0f,0);
             g_status.money-=std::min(g_status.money/3,100);
@@ -2082,7 +2147,7 @@ player_tick_tail:
 }
 
 ThreadStatus player_logic_task(void* ctx) {
-    // 原版 LAB_0045caa0：暂停对象非 0 时直接返回 1，否则进 FUN_0045be90。
+    // 45caa0 skips the entire Player task while the shop exists.
     if(stage::shop_active())return THREAD_CONTINUE;
     player_update(static_cast<Player*>(ctx));
     return THREAD_CONTINUE;
@@ -2121,10 +2186,10 @@ void player_stage_start() {
         put_i32(p,offset,frame-1);put_i32(p,offset+4,frame);put_f32(p,offset+8,float(frame));
     }
     p->flags_4779c&=~9u;
-    if(g_focus_vm)anm_vm_free(g_focus_vm);
+    anm_vm_retire(g_focus_vm);
     p->focus_handle=0;
-    anm_queue_remove(p->handle_476b4);p->handle_476b4=0;
-    stage::hud_refresh_lives();stage::hud_refresh_bombs();
+    anm_vm_delete(anm_vm_from_handle(p->handle_476b4));p->handle_476b4=0;
+    stage::hud_refresh_lives();
     // 416d50 schedules label 2 without advancing the option animations here.
     p->flags_4779c&=~2u;p->follow_stun=0;
     for(int i=0;i<4;++i)for(AnmVm* vm:{g_option_vm[i],g_option_max_vm[i]})if(vm)anm_set_label(vm,2);
@@ -2136,7 +2201,7 @@ void player_stage_start() {
     p->flags_4779c&=~4u;p->move_scale=1;
     std::memset(p->unk_476fc,0,sizeof(p->unk_476fc));
     for(int offset:{0x479bc,0x479c0,0x479c4,0x20570,0x47974})put_i32(p,offset,0);
-    p->invuln_alpha=1;put_f32(p,0x47980,1);
+    p->invuln_alpha=1;p->damage_multiplier=1;
     for(auto& point:p->trail){point[0]=p->x_sub;point[1]=p->y_sub;}
     p->respawn_wait=8;p->shot_angle=-1.57079637f;p->shot_offset=0;
     for(int i=0;i<4;++i)put_i32(p,0x477b4+i*4,
@@ -2186,7 +2251,7 @@ bool player_system_init(uint32_t difficulty, uint32_t stage, uint32_t load_flags
     status[0xc4/4]=-1;
     if((status[0xe8/4]&1)==0){status[0xe8/4]|=1;status[0xe4/4]=0;}
     status[0xdc/4]=0;
-    status[0xe0/4]=0;
+    g_status.timer_d8_value=0.0f;
     status[0xd8/4]=-1;
     static constexpr int max_point_value[]={200000,500000,700000,1000000,500000};
     g_status.extend_score_2=1000000;

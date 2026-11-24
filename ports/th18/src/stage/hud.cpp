@@ -26,18 +26,12 @@
 namespace stage {
 namespace {
 AnmVm* g_frame;
-AnmVm* g_extend;
 AnmVm* g_rank;
 AnmVm* g_character;
 AnmVm* g_demo;
 AnmVm* g_lives[7];
 AnmVm* g_bombs[7];
 AnmVm* g_timer_positions[2]; // Stage+84/+88, ASCII2/3 countdown digits.
-AnmVm* g_active;
-CardId g_active_id;
-AnmVm* g_cards[256];
-AbilityCard* g_card_objects[256];
-int g_card_count;
 int g_previous_lives[3];
 int g_previous_bombs[3];
 AnmVm* g_boss_rings[2][7];
@@ -59,16 +53,31 @@ AnmVm* create(AnmResource* resource, int script, bool second_queue) {
     return vm;
 }
 
-void clear_card_icons() {
-    for (int i = 0; i < g_card_count; ++i) {
-        // 408d20..408d67 marks each icon tree; A0b/A22 reclaim it later.
-        if(g_cards[i]) {
-            anm_vm_delete(g_cards[i]);
-            anm_manage_vm(g_cards[i],nullptr);
-        }
-        g_card_objects[i] = nullptr;
-    }
-    g_card_count = 0;
+AnmVm* create_card_icon(CardManager* manager, int script, float x, float y) {
+    auto* resource = reinterpret_cast<AnmResource*>(manager->anm_abcard);
+    anm_lock();
+    AnmVm* vm = anm_vm_alloc(resource);
+    anm_vm_bind_script(vm, resource, script);
+    vm->flags3 |= 0x1000u;
+    vm->extra_x = x;
+    vm->extra_y = y;
+    vm->extra_z = vm->rot_z = 0.0f;
+    anm_vm_update_self(vm);
+    vm->node_flags = script == 5 ? 4u : 0u;
+    anm_queue_add(vm);
+    if (script == 5) vm->flags3 &= ~0x30000u;
+    anm_manage_vm(vm, nullptr);
+    anm_unlock();
+    return vm;
+}
+
+void retire_hud_handle(uint32_t& handle) {
+    anm_vm_delete(anm_vm_from_handle(handle));
+    handle = 0;
+}
+
+void clear_card_icons(CardManager* manager) {
+    for (uint32_t& handle : manager->icon_handles) retire_hud_handle(handle);
 }
 
 void set_gauge(AnmVm** cells, int value, int fragments, int maximum) {
@@ -84,9 +93,12 @@ void set_gauge(AnmVm** cells, int value, int fragments, int maximum) {
 }
 
 void assign_icon(AnmVm* root, int first, int second, int sprite) {
-    AnmResource* resource = anm_manager()->resources[root->anm_table_index];
-    if (AnmVm* vm = anm_find_child(root, first)) anm_set_sprite(vm, resource, sprite);
-    if (AnmVm* vm = anm_find_child(root, second)) anm_set_sprite(vm, resource, sprite);
+    for (int script : {first, second}) {
+        if (AnmVm* vm = anm_find_child(root, script)) {
+            if (AnmResource* resource = anm_manager()->resources[vm->anm_table_index])
+                anm_set_sprite(vm, resource, sprite);
+        }
+    }
 }
 
 void active_card_visible(AnmVm* vm, bool visible) {
@@ -96,38 +108,41 @@ void active_card_visible(AnmVm* vm, bool visible) {
 }
 
 void cooldown_visual(AnmVm* root, int front_script, int back_script, const AbilityCard* card, bool rotated) {
-    const float progress = card->flags_50 & 0x20 ? 1.0f :
-        1.0f - card->count_f / card->param_48;
-    // 0x408890：图案从底部显露，冷却完毕后变绿，发动期间闪红。
-    anm_set_label(root,(card->flags_50&0x20) || card->count==0 ? 2 : 3);
-    const int scripts[] = {front_script, back_script};
-    for (int script : scripts) {
-        AnmVm* vm = anm_find_child(root, script);
-        if (vm == nullptr) continue;
-        // Native +58/+70/+80: scale geometry and UVs, keeping sprite bounds.
-        vm->scale_y=vm->uv_scale_v=progress;
-        vm->uv_offset_v=0.625f*(1.0f-progress);
-        vm->flags2|=0x18u;
-        if(rotated) {
-            const float rotation=vm->rot_z+root->rot_z;
-            const float offset=40.0f*(1.0f-progress);
-            vm->pos_x=-std::sin(rotation)*offset;
-            vm->pos_y=std::cos(rotation)*offset;
-            vm->pos_z=0;
-        }
-        if (vm->script->id != front_script)
-            continue;
-        uint32_t rgb;
-        if (card->flags_50 & 0x20)
-            rgb = card_manager()->visual_frame % 4 < 3 ? 0xff0000u : 0xffffffu;
-        else if (card->count == 0)
-            rgb = 0x40ff40u;
-        else {
-            const uint32_t red_blue = static_cast<uint32_t>(progress * 64.0f);
-            const uint32_t green = static_cast<uint32_t>(progress * 64.0f + 128.0f);
-            rgb = red_blue << 16 | green << 8 | red_blue;
-        }
-        vm->color = (vm->color & 0xff000000u) | rgb;
+    AnmVm* front = anm_find_child(root, front_script);
+    AnmVm* back = anm_find_child(root, back_script);
+    float progress = 1.0f - card->count_f / card->param_48;
+    uint32_t rgb;
+    if (card->flags_50 & 0x20u) {
+        progress = 1.0f;
+        rgb = card_manager()->visual_frame % 4 < 3 ? 0xff0000u : 0xffffffu;
+        anm_set_label(root, 2);
+    } else if (card->count == 0) {
+        anm_set_label(root, 2);
+        rgb = 0x40ff40u;
+    } else {
+        anm_set_label(root, 3);
+        const float shade = progress * 64.0f;
+        const uint32_t red_blue = static_cast<int32_t>(shade) & 0xff;
+        const uint32_t green = static_cast<int32_t>(shade + 128.0f) & 0xff;
+        rgb = red_blue << 16 | green << 8 | red_blue;
+    }
+    front->color = (front->color & 0xff000000u) | rgb;
+    if (rotated) {
+        // 4089af rotates (0, offset) by the front child's inherited angle
+        // once, then copies the same position to both halves of the icon.
+        const double angle = anm_vm_rotation_z(front);
+        const float sine = static_cast<float>(std::sin(angle));
+        const float cosine = static_cast<float>(std::cos(angle));
+        const float offset = (1.0f - progress) * 40.0f;
+        front->pos_x = back->pos_x = cosine * 0.0f - offset * sine;
+        front->pos_y = back->pos_y = offset * cosine + sine * 0.0f;
+        front->pos_z = back->pos_z = 0.0f;
+    }
+    const float uv_offset = 0.625f - progress * 0.625f;
+    for (AnmVm* vm : {front, back}) {
+        vm->scale_y = vm->uv_scale_v = progress;
+        vm->uv_offset_v = uv_offset;
+        vm->flags2 |= 0x18u;
     }
 }
 
@@ -350,21 +365,31 @@ void hud_refresh_bombs() {
     g_previous_bombs[0]=g_status.unk_07c;g_previous_bombs[1]=g_status.unk_080;g_previous_bombs[2]=g_status.unk_088;
 }
 
-void hud_show_extend() {
-    // 4575f0 / 445a80 case 5：405bf0 创建 front53 入第一队列并存入 stage+0xbc。
-    // 释放旧通知，再新建并推进初帧（478580），与原版替代语义一致。
-    anm_vm_free(g_extend);
-    AnmResource* front=anm_get(5,"front.anm");
+namespace {
+void show_stock_notice(int script) {
+    retire_hud_handle(g_stage->stock_notice_handle);
+    auto* front = static_cast<AnmResource*>(g_stage->front_anm);
     anm_lock();
-    g_extend=anm_vm_alloc(front);anm_vm_bind_script(g_extend,front,53);
-    g_extend->flags3|=0x1000u;
-    g_extend->rot_z=0;
-    g_extend->extra_x=0;g_extend->extra_y=0;g_extend->extra_z=0;
-    anm_vm_update(g_extend);
-    g_extend->node_flags=0;
-    anm_queue_add(g_extend);
-    anm_manage_vm(g_extend,&g_extend);
+    AnmVm* vm=anm_vm_alloc(front);
+    anm_vm_bind_script(vm,front,script);
+    vm->flags3|=0x1000u;
+    vm->rot_z=0;
+    vm->extra_x=0;vm->extra_y=0;vm->extra_z=0;
+    anm_vm_update_self(vm);
+    vm->node_flags=0;
+    const uint32_t handle = anm_queue_add(vm);
+    anm_manage_vm(vm, nullptr);
     anm_unlock();
+    g_stage->stock_notice_handle = handle;
+}
+}
+
+void hud_show_extend() {
+    show_stock_notice(53);
+}
+
+void hud_show_full_power() {
+    show_stock_notice(51);
 }
 
 void hud_create(int difficulty, int player) {
@@ -406,7 +431,7 @@ void hud_create(int difficulty, int player) {
         anm_manage_vm(g_boss_marker,&g_boss_marker);
     }
     // 43aeeb..43b090: the first live stage or ItemLine's pending hint.
-    if ((g_status.current_stage == 1 && app_context()->stage_param == 0 &&
+    if ((g_status.current_stage == 1 && stage_session_parameter() == 0 &&
          g_status.continues == 0) || (g_stage->flags & 0x2000u) != 0) {
         AnmVm* hint = create(front, 0x39, false);
         const float line_y = *reinterpret_cast<const float*>(
@@ -427,18 +452,11 @@ void hud_create(int difficulty, int player) {
 }
 
 void hud_start_cards() {
-    static_cast<Thread*>(card_manager()->thread_a)->flags |= 2; // 407f10 enables A16/B33.
-    static_cast<Thread*>(card_manager()->thread_b)->flags |= 2;
-    // 407f10 creates a fresh script0, retaining manager +40 and its clock.
-    // This stage-entry action is not repeated after Blank clears the HUD.
-    // 407f30: retire only the old active VM here. 408d00 retires the icons
-    // after the new script0 has executed its first tick.
-    if(g_active) {
-        anm_vm_delete(g_active);
-        anm_manage_vm(g_active,nullptr);
-    }
-    g_active = create(anm_get(0x1f, "abcard.anm"), 0, false);
-    anm_manage_vm(g_active, &g_active);
+    CardManager* manager = card_manager();
+    static_cast<Thread*>(manager->thread_a)->flags |= 2; // 407f10 enables A16/B33.
+    static_cast<Thread*>(manager->thread_b)->flags |= 2;
+    retire_hud_handle(manager->active_hud_handle);
+    manager->active_hud_handle = create_card_icon(manager, 0, 0.0f, 0.0f)->handle;
     card_manager_remove_null_cards(); // 407f10: after publishing script0, before 408c30/408d00.
     hud_select_card();
     hud_refresh_cards(true);
@@ -446,96 +464,74 @@ void hud_start_cards() {
 
 void hud_clear_cards() {
     // 407da0 has destroyed the Card instances before clearing their handles.
-    if(g_active) {
-        anm_vm_delete(g_active);
-        anm_manage_vm(g_active,nullptr);
-    }
+    CardManager* manager = card_manager();
+    retire_hud_handle(manager->active_hud_handle);
     if(anm_manager()->resources[31]!=nullptr)anm_mark_resource_vms(31);
-    for(int i=0;i<g_card_count;++i) {
-        if(g_cards[i]) {
-            anm_vm_delete(g_cards[i]);
-            anm_manage_vm(g_cards[i],nullptr);
-        }
-        g_card_objects[i]=nullptr;
-    }
-    g_card_count=0;
+    clear_card_icons(manager);
 }
 
 void hud_end_cards() {
     // 408020 retains the card instances, selected card and A16/B33 flags.
-    if(g_active) {
-        anm_vm_delete(g_active);
-        anm_manage_vm(g_active,nullptr);
-    }
-    for(int i=0;i<256;++i) {
-        if(g_cards[i]) {
-            anm_vm_delete(g_cards[i]);
-            anm_manage_vm(g_cards[i],nullptr);
-        }
-        g_card_objects[i]=nullptr;
-    }
-    g_card_count=0;
+    CardManager* manager = card_manager();
+    retire_hud_handle(manager->active_hud_handle);
+    clear_card_icons(manager);
     for(int resource:{30,31,32})anm_mark_resource_vms(resource);
 }
 
 void hud_forget_card_icons() {
     // 4080e0 has already marked resources 30/31 and updated the active icon.
-    for(int i=0;i<256;++i) {
-        if(g_cards[i])anm_manage_vm(g_cards[i],nullptr);
-        g_card_objects[i]=nullptr;
-    }
-    g_card_count=0;
+    std::fill_n(card_manager()->icon_handles, 256, 0u);
 }
 
 void hud_hide_cards() {
-    // 4094c0: hide the roots and descendants without retiring their VMs.
-    // Native +458 aliases the active-category roots already held in g_cards.
-    for (int i = 0; i < g_card_count; ++i)
-        if (g_cards[i]) active_card_visible(g_cards[i], false);
-    if (g_active) active_card_visible(g_active, false);
+    CardManager* manager = card_manager();
+    for (int i = 0; i < manager->count; ++i) {
+        for (uint32_t handle : {manager->icon_handles[i], manager->active_icon_handles[i]})
+            if (AnmVm* vm = anm_vm_from_handle(handle)) anm_set_tree_visible(vm, false);
+    }
+    if (AnmVm* vm = anm_vm_from_handle(manager->active_hud_handle))
+        anm_set_tree_visible(vm, false);
 }
 
 void hud_refresh_cards(bool animate) {
-    clear_card_icons();
+    CardManager* manager = card_manager();
+    clear_card_icons(manager);
     // 408d75 gates creation on Session, including Extra's pre-GUI grant.
     if (stage_session() == nullptr) return;
-    AnmResource* cards = anm_get(0x1f, "abcard.anm");
-    const CardManager* manager = card_manager();
     const int category_count[] = {manager->count_kind8, manager->count_kind40, manager->count_other};
-    g_card_count = 0;
-    // 00408de0 groups by instance flags, not the shop's display category.
-    // MOKOU/NARUMI/PACHE are shop category 3 but belong to the third HUD row.
     for (int category = 0; category < 3; ++category) {
+        if (category_count[category] == 0) continue;
         const int intervals = category_count[category] - 1;
         const float span = std::min(intervals * 80.0f, 304.0f);
-        const float spacing = intervals > 0 ? span / intervals : 80.0f;
-        int category_index = 0;
-        for (int index = 0; index < card_manager_card_count(); ++index) {
-            AbilityCard* card = card_manager_card_at(index);
+        const float spacing = intervals * 80.0f > 304.0f ? 304.0f / intervals : 80.0f;
+        float x = span * 0.5f;
+        int index = 0, active_index = 0;
+        for (CardNode* node = manager->list.next; node; node = node->next, ++index) {
+            AbilityCard* card = node->card;
             const CardInfo* info = card->info;
             const int kind = card->flags_50 & 8u ? 0 : (card->flags_50 & 0x40u ? 1 : 2);
             if (kind != category || (category == 2 && info->unk_28 == 0)) continue;
-            const int i = g_card_count++;
-            g_card_objects[i] = card;
-            g_cards[i] = create(cards, 5, true);
-            g_cards[i]->extra_x = span * 0.5f - category_index++ * spacing;
-            g_cards[i]->extra_y = static_cast<float>(category) * 130.0f;
-            g_cards[i]->flags3 &= ~0x30000u;
-            anm_manage_vm(g_cards[i], &g_cards[i]);
-            anm_vm_update(g_cards[i]); // 00408de0's second root tick.
-            assign_icon(g_cards[i], 6, 7, info->text_desc);
-            if (card->id == Mukade) card->extra_58 = static_cast<int32_t>(g_cards[i]->handle); // 00411090
-            if (!animate) anm_set_label(g_cards[i], 4);
+            AnmVm* icon = create_card_icon(manager, 5, x, category * 130.0f);
+            manager->icon_handles[index] = icon->handle;
+            anm_vm_update_self(icon); // 408f62 advances just the published root.
+            assign_icon(icon, 6, 7, info->text_desc);
+            if (card->id == Mukade) card->extra_58 = static_cast<int32_t>(icon->handle);
+            if (!animate) anm_set_label(icon, 4);
+            if (category == 0) {
+                manager->active_icon_handles[active_index] = icon->handle;
+                manager->active_icon_cards[active_index++] = card;
+            }
+            x -= spacing;
         }
     }
 }
 
 void hud_render_cards() {
     // 408ab0 / slot18 (4110a0), at B0x33 after the ordinary HUD text.
-    for (int i = 0; i < g_card_count; ++i) {
-        AbilityCard* card = g_card_objects[i];
+    for (CardNode* node = card_manager()->list.next; node; node = node->next) {
+        AbilityCard* card = node->card;
         if (card->id != Mukade) continue;
-        AnmVm* icon = g_cards[i];
+        AnmVm* icon = anm_vm_from_handle(static_cast<uint32_t>(card->extra_58));
         if (icon == nullptr) {
             card->extra_58 = 0;
             continue;
@@ -582,24 +578,29 @@ void hud_update() {
 void hud_update_cards() {
     // 408640 runs at A0x16 after card effects, before the ANM tick.
     CardManager* manager = card_manager();
-    if (g_active == nullptr || manager->special == nullptr) return;
+    AnmVm* active = anm_vm_from_handle(manager->active_hud_handle);
+    if (!active) {
+        manager->active_hud_handle = 0;
+        return;
+    }
+    if (!manager->special) return;
     // 4086cc..408740: world-coordinate hysteresis, with immediate interrupts.
     if (g_player != nullptr) {
         if (manager->active_hud_near == 0) {
             if (g_player->y > 368.0f && g_player->x < -64.0f) {
-                anm_interrupt(g_active, 5);
+                anm_interrupt(active, 5);
                 manager->active_hud_near = 1;
             }
         } else if (g_player->y < 352.0f || g_player->x > -48.0f) {
-            anm_interrupt(g_active, 4);
+            anm_interrupt(active, 4);
             manager->active_hud_near = 0;
         }
     }
-    cooldown_visual(g_active, 2, 3, manager->special, false);
-    for (int i = 0; i < g_card_count; ++i) {
-        AbilityCard* card = g_card_objects[i];
-        if ((card->flags_50 & 8u) == 0) continue;
-        AnmVm* icon = g_cards[i];
+    cooldown_visual(active, 2, 3, manager->special, false);
+    for (int i = 0; i < manager->count_kind8; ++i) {
+        AbilityCard* card = manager->active_icon_cards[i];
+        if (!card) continue;
+        AnmVm* icon = anm_vm_from_handle(manager->active_icon_handles[i]);
         cooldown_visual(icon, 9, 7, card, true);
         // 4087c3..40881a: clear +4e4, then lift only the selected instance.
         auto* offset = reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(icon) + 0x4e4);
@@ -623,13 +624,14 @@ void hud_spell_end() {
 }
 
 void hud_select_card() {
-    // Replay restores selection before hud_create; retain the old icon until
-    // stage_session_start -> 407f10 creates this stage's card VMs.
-    if (g_active == nullptr || g_frame == nullptr) return;
-    g_active_id = static_cast<CardId>(card_manager_selected_id());
-    active_card_visible(g_active, static_cast<int>(g_active_id) >= 0);
-    if (static_cast<int>(g_active_id) >= 0)
-        assign_icon(g_active, 3, 4, card_info_by_id(g_active_id)->text_desc);
+    CardManager* manager = card_manager();
+    AnmVm* active = anm_vm_from_handle(manager->active_hud_handle);
+    if (active) {
+        anm_set_tree_visible(active, manager->special != nullptr);
+        if (manager->special) assign_icon(active, 4, 3, manager->special->info->text_desc);
+    } else if (manager->special) {
+        manager->active_hud_handle = 0; // 489230 clears an expired handle while looking up script 4.
+    }
 }
 
 void hud_render() {
@@ -677,7 +679,7 @@ void hud_destroy() {
     anm_vm_free(g_demo);g_demo=nullptr;
     anm_vm_free(g_boss_marker);g_boss_marker=nullptr;
     anm_vm_free(g_boss_name);g_boss_name=nullptr; // 43b350 clears Stage+0xc8 on stage exit.
-    anm_vm_free(g_extend);g_extend=nullptr;
+    retire_hud_handle(g_stage->stock_notice_handle); // 43b405 marks the tree, then clears GUI+BC.
     for(auto& ring:g_boss_rings)for(auto*& vm:ring){anm_vm_free(vm);vm=nullptr;}
     for(auto*& vm:g_boss_stars){anm_vm_free(vm);vm=nullptr;}
     anm_vm_free(g_frame);

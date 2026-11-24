@@ -26,7 +26,7 @@ struct AnmVm;
 // +0x18/+0x1c/+0x20 波次三元组、+0x24 计数。每帧更新 0x00448760。状态位 6（bit1|bit2）
 // 是双缓冲切换：((flags+2)^flags)&6^flags；切换后 bit1|bit2 >= 4 时销毁对象。
 // 消弹：0x00449090（遍历链表，对状态 !=1 的对象调用 vtable+0x28(1,0)）
-//   调用点：ECL opcode 518（解释器 0x434d5d 附近）与 613（0x434e16 附近）、0x0045be90。
+//   调用点：ECL opcode 613（0x434d5d）与 518（0x434e16）、0x0045be90。
 // 创建（曲线激光）：ECL opcode 702/703/711/713 → 0x00448920 构造 → 0x00449e00 分发器。
 namespace laser {
 
@@ -66,7 +66,11 @@ struct Object {
     float wave_frac; // +0x20
     int32_t field24; // +0x24
     uint32_t wave_flags; // +0x28, 448170 initializes the common clock's bit0.
-    uint8_t pad02c[0x54-0x2c];
+    int32_t graze_previous,graze_current; // +0x2c/+0x30
+    float graze_fraction;
+    int32_t graze_clock_source;
+    uint32_t graze_clock_flags;
+    uint8_t pad040[0x54-0x40];
     float x,y,z,vx,vy,vz,angle,length,width,speed,traveled;
     int32_t label;
 };
@@ -95,6 +99,7 @@ inline Manager* manager = nullptr;  // 原版 DAT_004cf3f4
 // 载入 "bullet.anm"、注册 A 队 0x00448870(prio 0x1c) 与 B 队 0x004488e0(prio 0x24)、
 // 尾指针指向 +0xc 哨兵。
 Manager* create_manager();
+void reset_manager(Manager* mgr); // 442480: clear the list and retain the next laser ID.
 
 // 管理器析构（0x00448650）：停 A/B 队任务、DAT_004cf3f4 清 0、释放。
 void destroy_manager(Manager* mgr);

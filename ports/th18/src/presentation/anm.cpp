@@ -116,6 +116,30 @@ ThreadStatus update_managed(void* context)
 }
 
 AnmManager* g_manager = nullptr;
+
+AnmVmPoolSlot* pool_slot(AnmVm* vm)
+{
+    const auto first = reinterpret_cast<uintptr_t>(g_manager) + offsetof(AnmManager, vm_pool);
+    const auto address = reinterpret_cast<uintptr_t>(vm);
+    if (address < first || address >= first + sizeof(g_manager->vm_pool)) return nullptr;
+    return &g_manager->vm_pool[(address - first) / sizeof(AnmVmPoolSlot)];
+}
+
+void unlink_queued_vm(AnmVm* vm)
+{
+    AnmManager* manager = anm_manager();
+    auto* previous = static_cast<AnmVm*>(vm->node_prev);
+    auto* next = static_cast<AnmVm*>(vm->node_next);
+    // 4885d0 tests the node itself against each queue's endpoints.
+    if (manager->queue_head == vm) manager->queue_head = next;
+    if (manager->queue_head2 == vm) manager->queue_head2 = next;
+    if (manager->queue_tail == vm) manager->queue_tail = previous;
+    if (manager->queue_tail2 == vm) manager->queue_tail2 = previous;
+    if (previous != nullptr) previous->node_next = next;
+    if (next != nullptr) next->node_prev = previous;
+    vm->node_next = vm->node_prev = nullptr;
+}
+
 int g_last_blend = -1;
 int g_last_filter = -1;
 uint8_t g_last_address_u = 0,g_last_address_v = 0;
@@ -523,7 +547,14 @@ AnmManager* anm_manager()
     g_manager = static_cast<AnmManager*>(calloc(1, sizeof(AnmManager)));
     g_manager->resources.slots = new std::atomic<AnmResource*>[kResourceSlots]{};
     for(auto& request:g_manager->copy_requests)request.resource_index=-1; // 483b29..483b3e.
-    g_manager->queue_id = 1;
+    // 4839f2 initializes generation to zero; 483b70 inserts each free slot at the head.
+    for (uint32_t i = 0; i < kAnmHeapSlot; ++i) {
+        AnmVmPoolSlot& slot = g_manager->vm_pool[i];
+        slot.index = i;
+        slot.vm.handle_mask = i;
+        slot.next_free = g_manager->free_vm_slots;
+        g_manager->free_vm_slots = &slot;
+    }
     g_manager->color_r = 0x80;
     g_manager->color_g = 0x80;
     g_manager->color_b = 0x80;
@@ -713,38 +744,23 @@ uint32_t anm_queue_add(AnmVm* vm)
     manager->queue_id = (manager->queue_id + 1) & 0x1ffff;
     if (manager->queue_id == 0)
         manager->queue_id = 1;
-    vm->handle = (manager->queue_id << 15) | (vm->handle_mask & 0x7fff);
+    vm->handle = (manager->queue_id << 15) | (vm->handle_mask & kAnmHeapSlot);
     return vm->handle;
 }
 
-// sub_488cf0：按句柄从队列移除。
-void anm_queue_remove(uint32_t handle)
+AnmVm* anm_vm_from_handle(uint32_t handle)
 {
-    AnmManager* manager = anm_manager();
-    for (int second = 0; second < 2; ++second) {
-    for (AnmVm* vm = static_cast<AnmVm*>(second ? manager->queue_head2 : manager->queue_head); vm != nullptr;
-         vm = static_cast<AnmVm*>(vm->node_next))
-    {
-        if (vm->handle != handle)
-            continue;
-
-        AnmVm* prev = static_cast<AnmVm*>(vm->node_prev);
-        AnmVm* next = static_cast<AnmVm*>(vm->node_next);
-        if (prev != nullptr)
-            prev->node_next = next;
-        else
-            (second ? manager->queue_head2 : manager->queue_head) = next;
-        if (next != nullptr)
-            next->node_prev = prev;
-        else
-            (second ? manager->queue_tail2 : manager->queue_tail) = prev;
-        vm->node_self = nullptr;
-        vm->node_next = nullptr;
-        vm->node_prev = nullptr;
-        vm->handle = 0;
-        return;
+    if (!handle) return nullptr;
+    auto* manager = anm_manager();
+    const uint32_t index = handle & kAnmHeapSlot;
+    if (index != kAnmHeapSlot) {
+        AnmVmPoolSlot& slot = manager->vm_pool[index];
+        return slot.occupied && slot.vm.handle == handle ? &slot.vm : nullptr;
     }
-    }
+    for (void* head : {manager->queue_head, manager->queue_head2})
+        for (auto* vm = static_cast<AnmVm*>(head); vm; vm = static_cast<AnmVm*>(vm->node_next))
+            if (vm->handle == handle) return vm;
+    return nullptr;
 }
 
 // sub_488260：按层号绘制队列中匹配的 VM。
@@ -762,6 +778,35 @@ void anm_begin_batch() {
     manager->primitive_current=manager->primitive_first=manager->primitive_vertices;
 }
 void anm_flush_batch() {flush_sprite_batch();}
+// 4754e0 for a full native screen rectangle, using the current target and camera.
+void anm_draw_screen_cover(uint32_t color) {
+    struct Vertex { float x, y, z, rhw; uint32_t color; };
+    const GfxAnmCamera& camera = gfx_anm_camera();
+    const float x = camera.scene_x;
+    const float y = camera.scene_y;
+    const float width = 640*gfx_render_scale()*camera.scene_scale;
+    const float height = 480*gfx_render_scale()*camera.scene_scale;
+    const Vertex vertices[] = {{x,y,0,1,color},{x+width,y,0,1,color},
+                               {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
+    anm_flush_batch();
+    gfx_set_texture(nullptr);
+    gfx_set_render_state(GfxDepthTest, false);
+    gfx_set_render_state(GfxBlend, true);
+    gfx_set_texture_stage(GfxColorOperation, GfxSelectArgument2);
+    gfx_set_texture_stage(GfxColorArgument2, GfxDiffuse);
+    gfx_set_texture_stage(GfxAlphaOperation, GfxSelectArgument2);
+    gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
+    gfx_set_render_state(GfxDestinationBlend, GfxInverseSourceAlpha); // 475689; inherit other factors/test.
+    gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor);
+    gfx_draw_vertices(GfxTriangleStrip, 2, vertices, sizeof(Vertex));
+    anm_manager()->cached_sprite=nullptr; // 4756cb: the rectangle invalidates Texture0's pointer.
+    anm_reset_blend_cache(); // 4756df, after the fade rectangle's direct state override.
+    gfx_set_texture_stage(GfxAlphaOperation, GfxModulate);
+    gfx_set_texture_stage(GfxColorOperation, GfxModulate);
+    gfx_set_texture_stage(GfxAlphaArgument1, GfxTexture);
+    gfx_set_texture_stage(GfxColorArgument1, GfxTexture);
+}
+
 void anm_end_batch() {
     flush_sprite_batch();
     gfx_set_texture(nullptr); // 471bdb/472f31/47308a, before EndScene.
@@ -1463,6 +1508,9 @@ void anm_draw_vm(AnmVm* vm)
 {
     // 481233: callbacks run before the flags gate; their return is ignored.
     switch(vm->callback_index) {
+    case kLoadingTransitionCallback:
+        if ((vm->flags3 & 0x180u) == 0) app_draw_loading_transition(vm); // 4882e5
+        break;
     case 8: msg_position_word(vm);break;
     case 3: extra_lightning_draw(vm);break;
     case 7: extra_maple_draw(vm);break;
@@ -1811,6 +1859,11 @@ void anm_vm_native_position(const AnmVm* vm, float position[3])
     native_sprite_position(vm,position);
 }
 
+float anm_vm_rotation_z(AnmVm* vm)
+{
+    return total_rotation(vm)[2];
+}
+
 void anm_vm_scene_position(const AnmVm* vm, float position[3])
 {
     scene_position(vm, position);
@@ -1964,38 +2017,48 @@ void anm_process_copy_requests() {
     }
 }
 
-// sub_488be0：设置要等待的 label（脚本流里的 type 5 指令）。
-void anm_set_label(AnmVm* vm, int label)
+static void set_vm_label(AnmVm* vm, int label)
 {
+    if (vm->callback_index == kLoadingTransitionCallback) app_label_loading_transition(vm, label);
     if(vm->callback_index==2)extra_charge_label(vm,label);
     vm->label = label;
-    for(AnmVm* child=vm->child_head;child;child=child->sibling_next)anm_set_label(child,label);
+}
+
+// 488be0: a missing handle is a no-op; +598 lists this VM's direct children.
+void anm_set_label(AnmVm* vm, int label)
+{
+    if (vm == nullptr) return;
+    set_vm_label(vm, label);
+    for (AnmVm* child = vm->child_head; child; child = child->sibling_next)
+        set_vm_label(child, label);
 }
 
 void anm_interrupt(AnmVm* vm, int label)
 {
-    if (managed_vm(vm)) {
-        // 488c60：根先立即执行，再依次对子VM设置同一label并立即执行。
-        if(vm->callback_index==2)extra_charge_label(vm,label);
-        vm->label = label;
-        anm_vm_update_self(vm);
-        for(AnmVm* child=vm->child_head;child;child=child->sibling_next)anm_interrupt(child,label);
-        return;
+    if (vm == nullptr) return;
+    // 488c60 dispatches each label immediately before that VM's own script step.
+    set_vm_label(vm, label);
+    anm_vm_update_self(vm);
+    for (AnmVm* child = vm->child_head; child; child = child->sibling_next) {
+        set_vm_label(child, label);
+        anm_vm_update_self(child);
     }
-    anm_set_label(vm, label);
-    anm_vm_update(vm);
 }
 
 AnmVm* anm_find_child(AnmVm* vm, int script, int index)
 {
+    // 489140/489230 resolve the root handle before 4890b0 searches its children.
+    if (vm == nullptr) return nullptr;
     for(AnmVm* child=vm->child_head;child;child=child->sibling_next) {
-        if (script == -1 || child->script->id == script) {
+        if (script == -1 || static_cast<int16_t>(child->script_index) == script) {
             if (index == 0)
                 return child;
             --index;
         }
         if (AnmVm* found = anm_find_child(child, script, index))
             return found;
+        if (static_cast<int16_t>(vm->script_index) == -2 && child->sibling_next == nullptr)
+            return child;
     }
     return nullptr;
 }
@@ -2042,24 +2105,34 @@ void anm_vm_reset(AnmVm* vm)
     vm->matrix_world[15] = 1.0f;
 }
 
-// sub_4885d0：释放 VM（摘出绘制队列并清零）。
-void anm_free_vm(AnmVm* vm)
-{
-    if (vm->handle != 0)
-        anm_queue_remove(vm->handle);
-    std::free(vm->draw_buffer); // 4885d0 -> 41b6f0.
-    anm_vm_reset(vm);
-}
-
-// —— 动态 VM（原版 sub_489320 从管理器池取 / sub_4885d0 归还） ——
-// 原版池是 manager+0xd0c 起、槽步长 0x624 的数组；端口用堆分配，
-// 对外语义相同：取一个已重置的 VM、绑定资源下标，用完归还。
-AnmVm* anm_vm_alloc(AnmResource* res)
+AnmVm* anm_vm_alloc_raw(AnmResource* res)
 {
     AnmVm* vm = static_cast<AnmVm*>(calloc(1, sizeof(AnmVm)));
     anm_vm_reset(vm);
     vm->anm_index = static_cast<int32_t>(res->index);
     vm->anm_table_index = static_cast<int32_t>(res->index);
+    return vm;
+}
+
+AnmVm* anm_vm_alloc(AnmResource* res)
+{
+    AnmManager* manager = anm_manager();
+    anm_lock();
+    AnmVmPoolSlot* slot = manager->free_vm_slots;
+    if (slot != nullptr) {
+        manager->free_vm_slots = slot->next_free;
+        slot->next_free = nullptr;
+        slot->vm = {};
+        anm_vm_reset(&slot->vm);
+        slot->vm.anm_index = slot->vm.anm_table_index = static_cast<int32_t>(res->index);
+        slot->vm.handle_mask = slot->index;
+        slot->occupied = 1;
+        anm_unlock();
+        return &slot->vm;
+    }
+    anm_unlock();
+    AnmVm* vm = anm_vm_alloc_raw(res);
+    vm->handle_mask = kAnmHeapSlot;
     return vm;
 }
 
@@ -2079,6 +2152,13 @@ void anm_manage_vm(AnmVm* vm, AnmVm** owner_slot)
     anm_unlock();
 }
 
+void anm_set_tree_visible(AnmVm* vm, bool visible) {
+    if (visible) vm->flags2 |= 2u;
+    else vm->flags2 &= ~2u;
+    for (AnmVm* child = vm->child_head; child; child = child->sibling_next)
+        anm_set_tree_visible(child, visible);
+}
+
 void anm_vm_delete(AnmVm* vm) {
     if (vm == nullptr || (vm->flags3 & 0x10000000u)) return;
     vm->flags3 = (vm->flags3 & ~0x100u) | 0x80u;
@@ -2086,10 +2166,21 @@ void anm_vm_delete(AnmVm* vm) {
         anm_vm_delete(child);
 }
 
+void anm_vm_retire(AnmVm*& slot)
+{
+    if (AnmVm* vm = slot) {
+        anm_vm_delete(vm);
+        anm_manage_vm(vm, nullptr);
+        slot = nullptr;
+    }
+}
+
 void anm_vm_free(AnmVm* vm)
 {
     if (vm == nullptr)
         return;
+    AnmVmPoolSlot* slot = pool_slot(vm);
+    if (slot != nullptr) anm_lock();
     unlink_independent(vm);
     if(vm->callback_index==7)extra_maple_free(vm);
     if(vm->callback_index==2)extra_charge_free(vm);
@@ -2097,17 +2188,20 @@ void anm_vm_free(AnmVm* vm)
     if (vm->owner_slot != nullptr) *vm->owner_slot = nullptr;
     while(vm->child_head)anm_vm_free(vm->child_head);
     unlink_child(vm);
-    if(vm->handle!=0) {
-        auto* manager=anm_manager();const bool second=(vm->node_flags&4u)!=0;
-        auto* previous=static_cast<AnmVm*>(vm->node_prev);
-        auto* next=static_cast<AnmVm*>(vm->node_next);
-        if(previous)previous->node_next=next;
-        else (second?manager->queue_head2:manager->queue_head)=next;
-        if(next)next->node_prev=previous;
-        else (second?manager->queue_tail2:manager->queue_tail)=previous;
-    }
+    if (vm->handle != 0) unlink_queued_vm(vm);
     std::free(vm->draw_buffer); // 41b6f0, after callback/queue teardown.
-    free(vm);
+    if (slot != nullptr) {
+        vm->draw_buffer = nullptr;
+        vm->draw_buffer_size = 0;
+        vm->script_cursor = -1;
+        vm->handle = 0;
+        slot->occupied = 0;
+        slot->next_free = g_manager->free_vm_slots;
+        g_manager->free_vm_slots = slot;
+        anm_unlock();
+    } else {
+        std::free(vm);
+    }
 }
 
 // 407420: replace script state with the resource template. Queue links and owner
@@ -3528,13 +3622,13 @@ bool anm_execute_script(AnmVm* vm)
 void anm_mark_resource_vms(int index)
 {
     // 488da0 marks both queues; A0b/A22 retire them in their normal traversal.
-    const AnmResource* resource = anm_manager()->resources[index];
-    if (resource == nullptr) return;
-    const int32_t resource_id = static_cast<int32_t>(resource->index);
+    const AnmResource* resource=anm_manager()->resources[index];
+    if(!resource)return;
     for (void* head : {anm_manager()->queue_head, anm_manager()->queue_head2})
         for (auto* vm = static_cast<AnmVm*>(head); vm != nullptr;
              vm = static_cast<AnmVm*>(vm->node_next))
-            if (vm->anm_index == resource_id || vm->anm_table_index == resource_id)
+            if (vm->anm_index == static_cast<int32_t>(resource->index) ||
+                vm->anm_table_index == static_cast<int32_t>(resource->index))
                 vm->flags3 = (vm->flags3 & ~0x100u) | 0x80u;
 }
 
@@ -3584,6 +3678,8 @@ bool anm_vm_update(AnmVm* vm)
 
 static bool update_vm_scaled(AnmVm* vm)
 {
+    if (vm->callback_index == kLoadingTransitionCallback && app_update_loading_transition(vm))
+        return true;
     if(vm->callback_index==3 && extra_lightning_update(vm)) {
         return true;
     }

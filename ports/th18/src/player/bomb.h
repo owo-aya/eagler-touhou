@@ -14,3 +14,4 @@ int bomb_elapsed_frames(); // Original Bomb+0x38, item auto-collect window.
 bool bomb_spell_penalty(); // Original Bomb+0x68; finite Boss damage observation.
 // 0x420360 的 +0xa0：自动Bomb/六文钱之庇护占用同一发动窗口。
 void bomb_set_card_active(bool active);
+void bomb_enable_magic_scroll(); // 40cbd0 slot8 latches Bomb+A4 until the next Bomb owner.

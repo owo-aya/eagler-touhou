@@ -79,6 +79,16 @@ void gfx_release_texture(void* texture) {
     static_cast<IDirect3DTexture9*>(texture)->Release();
 }
 
+void gfx_clear_texture(void* texture) {
+    auto* t=static_cast<IDirect3DTexture9*>(texture);
+    D3DSURFACE_DESC desc;
+    D3DLOCKED_RECT lock;
+    t->GetLevelDesc(0,&desc);
+    t->LockRect(0,&lock,nullptr,0);
+    std::memset(lock.pBits,0,size_t(lock.Pitch)*desc.Height);
+    t->UnlockRect(0);
+}
+
 void gfx_write_text_texture(const void* handle, const float* uv,
                             const uint16_t* pixels, int stride) {
     auto* texture=static_cast<IDirect3DTexture9*>(const_cast<void*>(handle));
@@ -110,10 +120,10 @@ static void create_scene_surface() {
     g_render_scale = platform_display_scale();
     const UINT width = UINT(640 * g_render_scale), height = UINT(480 * g_render_scale);
     g_dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &g_backbuffer);
-    g_dev->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+    g_dev->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, static_cast<D3DFORMAT>(kGfxSceneColorFormat),
                         D3DPOOL_DEFAULT, &g_scene_texture, nullptr);
     g_scene_texture->GetSurfaceLevel(0, &g_scene_surface);
-    g_dev->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,
+    g_dev->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,static_cast<D3DFORMAT>(kGfxSceneColorFormat),
                         D3DPOOL_DEFAULT,&g_scene_sample_texture,nullptr);
     g_scene_sample_texture->GetSurfaceLevel(0,&g_scene_sample_surface);
     gfx_create_camera_state();

@@ -5,6 +5,7 @@
 
 #include "cards/ability_card.h"
 #include "cards/card_manager.h"
+#include "core/x87.h"
 #include "player/player.h"
 #include "presentation/anm.h"
 #include "stage/enemy.h"
@@ -14,6 +15,14 @@ namespace {
 constexpr float kPi = 3.1415927410125732f;
 constexpr float kTwoPi = 6.2831854820251465f;
 constexpr float kOrbitStep = 0.03490658476948738f;
+
+enum OptionMotion : uint32_t {
+    SakuyaMotion = 0x45dd10,
+    YoumuMotion = 0x45dde0,
+    AliceMotion = 0x40b6d0,
+    NueMotion = 0x40bd50,
+    MagatamaMotion = 0x40c080,
+};
 
 // Player+0xa30, twelve 0xf0-byte slots. Card+0x54/+0x58 own their slots.
 struct CardOption {
@@ -52,9 +61,21 @@ CardOption* second_option(const AbilityCard* card) {
 }
 
 float wrap_angle(float angle) {
-    while (angle > kPi) angle -= kTwoPi;
-    while (angle < -kPi) angle += kTwoPi;
+    int wraps = 0;
+    while (angle > kPi) {
+        angle -= kTwoPi;
+        if (wraps++ > 0x20) break;
+    }
+    while (angle < -kPi) {
+        angle += kTwoPi;
+        if (wraps++ > 0x20) break;
+    }
     return angle;
+}
+
+void polar_position(float angle, float radius, float* xy) {
+    // 413290: round each component after multiplication in x87.
+    x87_polar(angle,radius,xy);
 }
 
 // 0040a790: first free slot, fixed normal/focused offsets, ability.anm layer 14.
@@ -82,42 +103,24 @@ CardOption* create_option(AbilityCard* card, int y, int script) {
     option->normal_y = option->focus_y = y * 128;
     option->target_x = option->x = g_player->x_sub;
     option->target_y = option->y = g_player->y_sub + y * 128;
-    option->target_enemy = 0;
-    option->death_notified = 0;
-    option->flags &= ~2u;
-    option->snap = 1;
-
     AnmResource* ability = card_manager_ability();
     anm_lock();
     option->vm = anm_vm_alloc(ability);
     anm_vm_bind_script(option->vm, ability, script);
     option->vm->draw_layer = 14;
     option->vm->flags3 = (option->vm->flags3 & ~0x200000u) | 0x101000u;
-    anm_vm_update(option->vm);
     option->vm->extra_x = 0.0f;
     option->vm->extra_y = 0.0f;
     option->vm->extra_z = 0.0f;
+    option->vm->rot_z = 0.0f;
+    anm_vm_update_self(option->vm);
     const uint32_t handle=anm_queue_add(option->vm);
     anm_manage_vm(option->vm, &option->vm);
     anm_unlock();
     card->unk_1c = static_cast<int32_t>(handle);
     option->vm->extra_y = -999.0f; // 40a999: C479C000, after publication/unlock.
+    option->target_enemy = 0;
     return option;
-}
-
-void release_option(CardOption* option) {
-    if (option == nullptr) return;
-    anm_lock();
-    if (option->vm != nullptr) {
-        anm_vm_delete(option->vm);
-        anm_manage_vm(option->vm, nullptr);
-    }
-    option->vm = nullptr;
-    anm_unlock();
-    option->active = 0;
-    option->flags &= ~2u;
-    option->death_notified = 0;
-    option->snap = 1;
 }
 
 // 0040b6e0: retain the selected enemy until it disappears or becomes untargetable.
@@ -159,34 +162,25 @@ void alice_follow(CardOption* option) {
     if (distance >= 64.0f) speed = distance < 128.0f ? 2.0f : 5.0f;
     else if (distance < 48.0f) return;
     else speed = -2.0f;
-    const float angle = std::atan2(dy, dx);
-    option->target_x = static_cast<int>((x + std::cos(angle) * speed) * 128.0f);
-    option->target_y = static_cast<int>((y + std::sin(angle) * speed) * 128.0f);
+    const float angle = static_cast<float>(std::atan2(double(dy), double(dx)));
+    float xy[2];
+    polar_position(angle, speed, xy);
+    option->target_x = static_cast<int>((x + xy[0]) * 128.0f);
+    option->target_y = static_cast<int>((y + xy[1]) * 128.0f);
     option->normal_x = option->focus_x = option->target_x;
     option->normal_y = option->focus_y = option->target_y;
 }
 
-void death_animation(CardOption* option) {
-    if ((g_player->flags_4779c & 2u) != 0) {
-        if (option->death_notified == 0) {
-            option->death_notified = 1;
-            if (option->vm != nullptr) anm_set_label(option->vm, 3);
-        }
-    } else {
-        option->death_notified = 0;
-    }
-}
-
-// 0045bc90, with the callbacks installed by each card's slot 6.
-void move_option(CardOption* option, CardId id) {
-    if (option == nullptr || option->active == 0) return;
-    death_animation(option);
+// 45bc90 dispatches the slot's +e8 even after an ordinary option reuses it.
+void move_option(CardOption* option) {
+    if (option->active == 0) return;
     if ((g_player->flags_4779c & 2u) != 0) {
         option->target_x = g_player->x_sub;
         option->target_y = g_player->y_sub;
         if (g_player->follow_stun > 29) {
             option->active = 0;
             if (option->vm != nullptr) anm_set_label(option->vm, 1);
+            if (option->full_vm != nullptr) anm_set_label(option->full_vm, 1);
             return;
         }
     } else {
@@ -194,11 +188,11 @@ void move_option(CardOption* option, CardId id) {
             option->target_x = g_player->x_sub + (g_player->focus_mode ? option->focus_x : option->normal_x);
             option->target_y = g_player->y_sub + (g_player->focus_mode ? option->focus_y : option->normal_y);
         }
-        switch (id) {
-        case SakuyaOp:
+        switch (option->motion_callback) {
+        case SakuyaMotion:
             player_sakuya_option_update(option);
             break;
-        case YoumuOp:
+        case YoumuMotion:
             if (g_player->focus_mode == 0) {
                 option->normal_x = g_player->trail[16][0] - g_player->x_sub;
                 option->normal_y = g_player->trail[16][1] - g_player->y_sub;
@@ -207,17 +201,18 @@ void move_option(CardOption* option, CardId id) {
             option->target_y = g_player->y_sub + option->normal_y;
             option->previous_focus = g_player->focus_mode;
             break;
-        case AliceOp: alice_follow(option); break;
-        case NueOp:
-            option->target_x = g_player->x_sub + static_cast<int>(std::cos(option->angle) * 96.0f * 128.0f);
-            option->target_y = g_player->y_sub + static_cast<int>(std::sin(option->angle) * 96.0f * 128.0f);
-            option->angle = wrap_angle(option->angle + kOrbitStep);
+        case AliceMotion: alice_follow(option); break;
+        case NueMotion:
+        case MagatamaMotion: {
+            const bool nue = option->motion_callback == NueMotion;
+            float xy[2];
+            polar_position(option->angle, nue ? 96.0f : 8.0f, xy);
+            option->target_x = g_player->x_sub - static_cast<int>((nue ? xy[0] : option->side) * -128.0f);
+            option->target_y = g_player->y_sub - static_cast<int>(xy[1] * -128.0f);
+            // 40bd50 and 40c080 both normalize three times before the store.
+            option->angle = wrap_angle(wrap_angle(wrap_angle(option->angle + kOrbitStep)));
             break;
-        case Magatama:
-            option->target_x = g_player->x_sub + static_cast<int>(option->side * 128.0f);
-            option->target_y = g_player->y_sub + static_cast<int>(std::sin(option->angle) * 8.0f * 128.0f);
-            option->angle = wrap_angle(option->angle + kOrbitStep);
-            break;
+        }
         }
     }
 
@@ -236,16 +231,13 @@ void move_option(CardOption* option, CardId id) {
             option->y += dy;
         }
     }
-    if (option->vm != nullptr) {
-        option->vm->extra_x = option->x / 128.0f;
-        option->vm->extra_y = option->y / 128.0f;
-        option->vm->extra_z = 0.0f;
+    AnmVm* visuals[] = {option->vm, option->full_vm};
+    for (AnmVm* vm : visuals) {
+        if (vm == nullptr) continue;
+        vm->extra_x = option->x / 128.0f;
+        vm->extra_y = option->y / 128.0f;
+        vm->extra_z = 0.0f;
     }
-}
-
-void advance_visual(CardOption* option) {
-    if (option == nullptr || option->vm == nullptr) return;
-    death_animation(option);
 }
 
 // 0040a9c0: card shots use the current character's SHT and ability.anm.
@@ -266,84 +258,89 @@ void fire_option(CardOption* option, int script, int timer_a, int timer_b) {
 } // namespace
 
 void card_options_create(AbilityCard* card) {
-    CardOption* option;
+    const auto create_first = [card](int y, int script) {
+        CardOption* option = create_option(card, y, script);
+        card->extra_54 = static_cast<int32_t>(reinterpret_cast<uintptr_t>(option));
+        return option;
+    };
     switch (card_id(card)) {
-    case ReimuOp: option = create_option(card, 48, 2); break;
-    case ReimuOp2: option = create_option(card, -24, 2); break;
-    case MarisaOp: option = create_option(card, 16, 6); break;
-    case MarisaOp2: option = create_option(card, 32, 6); break;
-    case SakuyaOp:
-        option = create_option(card, 16, 7);
+    case ReimuOp: create_first(48, 2); break;
+    case ReimuOp2: create_first(-24, 2); break;
+    case MarisaOp: create_first(16, 6); break;
+    case MarisaOp2: create_first(32, 6); break;
+    case SakuyaOp: {
+        CardOption* option = create_first(16, 7);
         option->angle = 0.0f;
         option->radius = 20.0f;
+        option->motion_callback = SakuyaMotion;
         break;
-    case SakuyaOp2: option = create_option(card, 32, 7); break;
-    case SanaeOp: option = create_option(card, 28, 14); break;
-    case SanaeOp2: option = create_option(card, -20, 14); break;
-    case YoumuOp:
-        option = create_option(card, 28, 23);
+    }
+    case SakuyaOp2: create_first(32, 7); break;
+    case SanaeOp: create_first(28, 14); break;
+    case SanaeOp2: create_first(-20, 14); break;
+    case YoumuOp: {
+        CardOption* option = create_first(28, 23);
+        option->motion_callback = YoumuMotion;
         option->owner_number = 2;
         break;
-    case AliceOp:
-        option = create_option(card, 28, 16);
+    }
+    case AliceOp: {
+        CardOption* option = create_first(28, 16);
+        option->motion_callback = AliceMotion;
         option->flags |= 2u;
         break;
-    case CirnoOp: option = create_option(card, -60, 20); break;
-    case OkinaOp: option = create_option(card, 36, 18); break;
-    case NueOp:
-        option = create_option(card, -60, 22);
+    }
+    case CirnoOp: create_first(-60, 20); break;
+    case OkinaOp: create_first(36, 18); break;
+    case NueOp: {
+        CardOption* option = create_first(-60, 22);
+        option->motion_callback = NueMotion;
         option->flags |= 2u;
         break;
-    case Magatama:
-        option = create_option(card, -60, 64);
+    }
+    case Magatama: {
+        CardOption* option = create_first(-60, 64);
+        option->motion_callback = MagatamaMotion;
         option->flags |= 2u;
         option->side = -60.0f;
-        card->extra_54 = static_cast<int32_t>(reinterpret_cast<uintptr_t>(option));
         option = create_option(card, 60, 65);
+        card->extra_58 = static_cast<int32_t>(reinterpret_cast<uintptr_t>(option));
+        option->motion_callback = MagatamaMotion;
         option->flags |= 2u;
         option->side = 60.0f;
-        card->extra_58 = static_cast<int32_t>(reinterpret_cast<uintptr_t>(option));
-        return;
+        break;
+    }
     // MAGATAMA2 has the base vtable and no option; its EX acquisition is external.
-    default: return;
+    default: break;
     }
-    card->extra_54 = static_cast<int32_t>(reinterpret_cast<uintptr_t>(option));
 }
 
-void card_options_reset(AbilityCard* card) {
-    if (!has_options(card)) return;
-    release_option(first_option(card));
-    card->extra_54 = 0;
-    if (card_id(card) == Magatama) {
-        release_option(second_option(card));
-        card->extra_58 = 0;
-    }
-    card->unk_1c = 0;
-    card->flags_50 &= ~2u;
+void card_options_move_all() {
+    auto* slots = reinterpret_cast<CardOption*>(g_player->option_b);
+    for (int i = 0; i < 12; ++i) move_option(&slots[i]);
 }
 
-void card_options_player_move(AbilityCard* card) {
-    if (!has_options(card)) return;
-    const CardId id = card_id(card);
-    CardOption* option = first_option(card);
-    move_option(option, id);
-    if (id == Magatama) move_option(second_option(card), id);
-    if (option == nullptr) return;
-    const float position[3] = {option->x / 128.0f, option->y / 128.0f, 0.0f};
-    switch (id) {
+void card_options_player_update(AbilityCard* card) {
+    switch (card_id(card)) {
     case OkinaOp:
-        stage::cancel_ordinary_bullets_rectangle(position[0], position[1], 20.0f, 6.0f, 0.0f, 0, 1);
-        player_damage_rectangle(position, 0.0f, 20.0f, 6.0f, 2, 4);
+        if (const CardOption* option = first_option(card)) {
+            const float position[3] = {option->x / 128.0f, option->y / 128.0f, 0.0f};
+            stage::cancel_ordinary_bullets_rectangle(position[0], position[1], 20.0f, 6.0f, 0.0f, 0, 1);
+            player_damage_rectangle(position, 0.0f, 20.0f, 6.0f, 2, 4);
+        }
         break;
     case NueOp:
-        stage::cancel_ordinary_bullets_circle(position[0], position[1], 6.0f, 0, 1);
+        if (const CardOption* option = first_option(card))
+            stage::cancel_ordinary_bullets_circle(option->x / 128.0f, option->y / 128.0f, 6.0f, 0, 1);
         break;
-    case Magatama:
-        stage::cancel_one_enemy_bullet(position[0], position[1], 3.0f, 0);
-        option = second_option(card);
-        if (option != nullptr)
-            stage::cancel_one_enemy_bullet(option->x / 128.0f, option->y / 128.0f, 3.0f, 0);
+    case Magatama: {
+        const CardOption* options[] = {first_option(card), second_option(card)};
+        for (const CardOption* option : options) {
+            if (option != nullptr)
+                stage::cancel_one_enemy_bullet(option->x / 128.0f, option->y / 128.0f, 3.0f, 0);
+        }
         break;
+    }
     }
 }
 
@@ -381,10 +378,11 @@ void card_options_shoot(AbilityCard* card, int timer_a, int timer_b) {
     fire_option(option, script, timer_a, timer_b);
 }
 
-void card_options_update(AbilityCard* card) {
+void card_options_stage_start(AbilityCard* card) {
     if (!has_options(card)) return;
-    advance_visual(first_option(card));
-    if (card_id(card) == Magatama) advance_visual(second_option(card));
+    card_options_unload(card);
+    card->extra_54 = 0;
+    if (card_id(card) == Magatama) card->extra_58 = 0;
 }
 
 void card_options_unload(AbilityCard* card) {
@@ -395,6 +393,20 @@ void card_options_unload(AbilityCard* card) {
 void card_options_destroy(AbilityCard* card) {
     // Option scalar destructors retire +1c without reading the old Player slots.
     if (!has_options(card)) return;
-    anm_queue_remove(static_cast<uint32_t>(card->unk_1c));
+    const auto handle = static_cast<uint32_t>(card->unk_1c);
+    if (handle != 0) {
+        anm_lock();
+        const AnmManager* manager = anm_manager();
+        void* queues[] = {manager->queue_head, manager->queue_head2};
+        for (void* head : queues) {
+            for (auto* vm = static_cast<AnmVm*>(head); vm; vm = static_cast<AnmVm*>(vm->node_next)) {
+                if (vm->handle == handle) {
+                    anm_vm_delete(vm);
+                    break;
+                }
+            }
+        }
+        anm_unlock();
+    }
     card->unk_1c = 0;
 }

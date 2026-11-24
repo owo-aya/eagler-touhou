@@ -12,6 +12,7 @@
 
 #include "core/app.h"
 #include "dev/compare.h"
+#include "presentation/ending.h"
 #include "presentation/title.h"
 #include "storage/storage.h"
 #include "presentation/msg.h"
@@ -31,6 +32,7 @@
 #include "player/player.h"
 #include "player/bomb.h"
 #include "cards/card_manager.h"
+#include "cards/card_menu.h"
 #include "cards/card_profile.h"
 #include "presentation/trophy.h"
 #include "core/game_session.h"
@@ -40,6 +42,7 @@
 #include "stage/session.h"
 #include "stage/ecl_format.h"
 #include "stage/ecl_vm.h"
+#include "stage/extra_effects.h"
 #include "stage/hud.h"
 #include "stage/background.h"
 #include "storage/storage.h"
@@ -60,14 +63,8 @@ uint32_t g_hud_high_score;
 int32_t g_hud_high_score_continues;
 float g_speed_scale = 1.0f;
 
-static void set_pause_tree_visible(AnmVm* vm, bool visible) {
-    if(visible)vm->flags2|=2u;else vm->flags2&=~2u;
-    for(AnmVm* child=vm->child_head;child;child=child->sibling_next)
-        set_pause_tree_visible(child,visible);
-}
-
 void stage_set_pause_vm_visible(bool visible) {
-    if(g_stage->vm114)set_pause_tree_visible(g_stage->vm114,visible);
+    if(g_stage->vm114)anm_set_tree_visible(g_stage->vm114,visible);
 }
 
 // .data 0x4c93f0 资源名表：每关 std/ecl/msg a-d/logo.anm 这些文件名。
@@ -274,8 +271,17 @@ void stage_destroy(Stage* stage) {
     thread_remove(stage->task_logic);
     thread_remove(stage->task_bg);
     thread_remove(stage->task_hud);
-    if (stage->clear_vm) anm_vm_free(stage->clear_vm);
-    if (stage->clear_secondary_vm) anm_vm_free(stage->clear_secondary_vm);
+    if (stage->clear_secondary_vm) {
+        anm_vm_delete(stage->clear_secondary_vm);
+        anm_manage_vm(stage->clear_secondary_vm, nullptr);
+    }
+    // 43b560 retires the primary clear tree with the rest of slot 5.
+    if (stage->clear_vm) anm_manage_vm(stage->clear_vm, nullptr);
+    for (AnmVm* vm : stage->spell_bonus_digits) {
+        if (vm) { anm_vm_delete(vm); anm_manage_vm(vm, nullptr); }
+    }
+    if (stage->spell_result_heading) anm_manage_vm(stage->spell_result_heading, nullptr);
+    if (stage->spell_result_time) anm_manage_vm(stage->spell_result_time, nullptr);
     anm_mark_resource_vms(5);
     g_stage = nullptr;
     delete stage;
@@ -319,6 +325,7 @@ ThreadStatus stage_logic(void* ctx) {
         stage.wave_frac = 0.0f;
         stage.wave_prev = 0;
     }
+    if(stage.spell_result_visible && !stage.spell_result_time)stage.spell_result_visible=0;
     if(!stage_session_started())return THREAD_CONTINUE;
     static int logic_calls = 0;
     if (logic_calls < 8) { storage_log("stage_logic #%d", logic_calls); ++logic_calls; }
@@ -334,8 +341,9 @@ ThreadStatus stage_logic(void* ctx) {
 
 // 0x0043cd00：B 队 0x31；清关数字沿 +0x108 的 alpha 绘制，直到 VM 被删除。
 ThreadStatus stage_hud_render(void* ctx) {
-    hud_render();
     draw_clear_bonus();
+    spell_draw_result_time();
+    hud_render();
     return THREAD_CONTINUE;
 }
 
@@ -370,10 +378,6 @@ static_assert(sizeof(StageSession) == 0xd8);
 
 static StageSession* g_stage_session = nullptr;
 static Thread* g_input_dispatcher;
-static Thread* g_clear_fade_logic;
-static Thread* g_clear_fade_render;
-static float g_clear_fade_time;
-static uint32_t g_clear_fade_alpha;
 static int64_t g_play_time_frequency;
 static int64_t g_play_time_origin;
 static double g_play_time_started; // Original GameStatus +0x120 (004ccde0).
@@ -507,39 +511,6 @@ static void draw_clear_bonus() {
     text_set_group(0);
 }
 
-// 475820 / 475750, effect kind 5: 200 scaled frames from clear tick 180.
-static ThreadStatus clear_fade_update(void*) {
-    const float duration = app_context()->demo_playback ? 60.0f : 200.0f;
-    g_clear_fade_alpha = g_clear_fade_time < duration ?
-        static_cast<uint32_t>(g_clear_fade_time * 255.0f / duration) : 255u;
-    g_clear_fade_time += stage::g_speed_scale;
-    return THREAD_CONTINUE;
-}
-
-static ThreadStatus clear_fade_render(void*) {
-    gfx_select_camera(2);
-    struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const uint32_t color = g_clear_fade_alpha << 24;
-    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
-    const Vertex vertices[] = {{0,0,0,1,color}, {width,0,0,1,color},
-                              {0,height,0,1,color}, {width,height,0,1,color}};
-    gfx_set_texture(nullptr);
-    gfx_set_render_state(GfxDepthTest, false);
-    gfx_set_render_state(GfxAlphaTest, false);
-    gfx_set_render_state(GfxBlend, true);
-    gfx_set_render_state(GfxSourceBlend, GfxSourceAlpha);
-    gfx_set_render_state(GfxDestinationBlend, GfxInverseSourceAlpha);
-    gfx_set_render_state(GfxBlendOperation, GfxBlendAdd);
-    gfx_set_render_state(GfxSeparateAlphaBlend, false);
-    gfx_set_texture_stage(GfxColorOperation, GfxSelectArgument2);
-    gfx_set_texture_stage(GfxColorArgument2, GfxDiffuse);
-    gfx_set_texture_stage(GfxAlphaOperation, GfxSelectArgument2);
-    gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
-    gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor);
-    gfx_draw_vertices(GfxTriangleStrip, 2, vertices, sizeof(Vertex));
-    return THREAD_CONTINUE;
-}
-
 StageSession* stage_session() {
     return g_stage_session;
 }
@@ -550,18 +521,23 @@ bool stage_session_logic_enabled() {
 }
 uint32_t stage_load_flags(){return g_stage_load_flags;}
 uint32_t stage_session_flags(){return g_stage_session->flags;}
+uint32_t stage_session_parameter(){return g_stage_session->param;}
 void stage_session_fps_window_end() {
     if(g_stage_session!=nullptr)g_stage_session->flags&=~0x80u;
 }
 bool stage_session_started(){return g_stage_started;}
 bool stage_session_can_pause() {
-    return !app_context()->demo_playback && (g_stage_session->task_logic->flags&2)!=0 && (g_stage_session->flags&0x10000)==0 && g_stage_session->event_timer>29;
+    return !app_context()->demo_playback && stage_session_logic_enabled() &&
+        (g_stage_session->flags & 0x10000) == 0 && g_stage_session->event_timer > 29;
 }
 void stage_session_set_paused(bool paused) {
     // 458680 / 458a30 / 458bd0 settle before opening Pause or either result.
     if (paused) record_play_time();
     if(paused)g_stage_session->flags|=0x10;else g_stage_session->flags&=~0x10u;
-    if(paused && stage::active_shop)shop_set_paused(stage::active_shop,true);
+}
+
+void stage_session_pause_shop() {
+    if(stage::active_shop)shop_set_paused(stage::active_shop,true);
 }
 
 void stage_session_reset_play_time() {
@@ -608,14 +584,19 @@ void stage_finish() {
         return;
     }
     if (!spell_practice) {
-        auto* front = anm_get(5, "front.anm");
+        auto* front = static_cast<AnmResource*>(st.front_anm);
+        anm_lock();
         AnmVm* clear_vm = anm_vm_alloc(front);
         // 4446cc..444722: copy 407420's initialized template before the
         // caller flags and the first 478580 execution, as for the other GUI VMs.
         anm_vm_bind_script(clear_vm, front, 0x6f);
         clear_vm->flags3 |= 0x1000;
-        anm_vm_update(clear_vm);
+        clear_vm->extra_x = clear_vm->extra_y = clear_vm->extra_z = 0.0f;
+        clear_vm->rot_z = 0.0f;
+        anm_vm_update_self(clear_vm);
+        clear_vm->node_flags = 0;
         anm_queue_add(clear_vm);
+        anm_unlock();
         anm_manage_vm(clear_vm, &st.clear_vm);
         // 44474d..444781: publish the running VM before either award field.
         st.clear_bonus = uint32_t(stage) * 1000000u;
@@ -623,6 +604,10 @@ void stage_finish() {
         g_status.score = std::min(score, 999999999u);
         session().score = g_status.score;
         st.flags |= 0x100;
+        if ((st.wave_flags & 1u) == 0) {
+            st.field1a4 = 0;
+            st.wave_flags |= 1;
+        }
         st.wave_current = 0;
         st.wave_frac = 0;
         st.wave_prev = -1;
@@ -661,17 +646,13 @@ void stage_finish() {
         const bool has_blank = card_manager_owned(Blank);
         app_context()->ending_index = continued ? session().player + 8 :
             session().player * 2 + (has_blank ? 0 : 1);
-        const uint64_t acquired = card_profile_record_clear(session().player, difficulty,
-            false, continued, has_blank, g_status.miss);
-        for (int id = 0; id < 56; ++id)
-            if ((acquired & (uint64_t{1} << id)) != 0)
-                trophy_notify(static_cast<CardId>(id), 1);
+        card_profile_record_clear(session().player, difficulty, continued, has_blank, g_status.miss);
     } else {
         st.flags |= 0x10;
         // 444b97: only Extra's ending viewer skips the remaining-life award.
         if (app_context()->extra_ending_view >= 0) {
             app_context()->extra_ending_view = -1;
-            app_context()->next_state = 4;
+            app_context()->next_state = (app_context()->runtime_flags & 0x800u) != 0 ? 2 : 4;
             return;
         }
         // 444bd3: Mukade is acquired before Extra's final award.
@@ -696,27 +677,24 @@ void stage_finish() {
         s->flags |= 0x4000;
         s->retry_counter = 0;
     }
-    if (playback) return;
-    if (stage == 7) {
-        app_context()->ending_index = continued ? session().player + 8 :
-            session().player * 2 + (card_manager_owned(Blank) ? 0 : 1);
-    }
-    app_context()->run_cleared = true;
-    replay_finish_run(true);
 }
 
 // 00418c20 / 00417880: Shop runs before the pause controller and Session.
 static ThreadStatus shop_dispatch(void*) {
     if (!shop_update(stage::active_shop)) return THREAD_CONTINUE;
-    replay_shop_result();
-    card_manager_shop_exit();
-    player_set_shop_active(false);
-    player_refresh_power_options();player_refresh_power_options();
-    stage::hud_refresh_lives();stage::hud_refresh_bombs();
+    card_description_clear();
+    if (replay_shop_result()) {
+        card_manager_shop_exit();
+        player_set_shop_active(false);
+        player_refresh_power_options();player_refresh_power_options();
+        stage::hud_refresh_lives();stage::hud_refresh_bombs();
+    }
+    thread_remove(stage::shop_task);
     shop_destroy(stage::active_shop);
     stage::active_shop = nullptr;
     stage::shop_task = nullptr;
-    return THREAD_DONE;
+    // 4176e0 already removed the current task; the dispatcher continues with its saved next task.
+    return THREAD_CONTINUE;
 }
 
 // 00443860: session A0x10, including the 120/180/380-frame clear sequence.
@@ -726,20 +704,9 @@ ThreadStatus session_update(void* ctx) {
     if ((s->flags & 0x4000) != 0) {
         if ((s->flags & 0x10) != 0) return THREAD_QUIT;
         ++s->retry_counter;
-        if (s->param != 0) {
-            if (s->retry_counter == 120) laser::open_replay_end();
-        } else {
-            if (s->retry_counter == 180) {
-                g_clear_fade_time = 0;
-                g_clear_fade_alpha = 0;
-                g_clear_fade_logic = thread_create(clear_fade_update);
-                g_clear_fade_logic->flags |= 2;
-                thread_set_priority(g_clear_fade_logic, 0x14);
-                thread_enqueue_logic(g_clear_fade_logic);
-                g_clear_fade_render = thread_create(clear_fade_render);
-                thread_set_priority(g_clear_fade_render, 0x59);
-                thread_enqueue_render(g_clear_fade_render);
-            }
+        if (s->param != 0 && s->retry_counter == 120) laser::open_replay_end();
+        if (s->param == 0) {
+            if (s->retry_counter == 180) screen_fade_start(200, ScreenFadeKind::Out, 0x59);
             if (s->retry_counter > 379) {
                 // 443902..44393d: hide before restoring the selected saved deck.
                 stage::hud_hide_cards();
@@ -768,19 +735,10 @@ ThreadStatus session_update(void* ctx) {
 
     // 443b05: physical input interrupts Demo; battle input remains replay-fed.
     if (app_context()->demo_playback) {
-        if ((input_state().held & 0x80103u) != 0 || (s->flags & 0x70u) != 0)
-            app_context()->next_state = 4;
-        if (s->event_timer == 0xdd4) {
-            g_clear_fade_time = 0;
-            g_clear_fade_alpha = 0;
-            g_clear_fade_logic = thread_create(clear_fade_update);
-            g_clear_fade_logic->flags |= 2;
-            thread_set_priority(g_clear_fade_logic, 0x14);
-            thread_enqueue_logic(g_clear_fade_logic);
-            g_clear_fade_render = thread_create(clear_fade_render);
-            thread_set_priority(g_clear_fade_render, 0x5b);
-            thread_enqueue_render(g_clear_fade_render);
-        } else if (s->event_timer == 0xe10) app_context()->next_state = 4;
+        if ((input_state().held & 0x80103u) != 0 || (s->flags & 0x70u) != 0 ||
+            s->event_timer == 0xe10)
+            app_context()->next_state = (app_context()->runtime_flags & 0x800u) != 0 ? 2 : 4;
+        if (s->event_timer == 0xdd4) screen_fade_start(60, ScreenFadeKind::Out, 0x5b);
     }
 
     // 443a61..443aff: Session A0x10 advances the visible score before
@@ -820,13 +778,22 @@ ThreadStatus session_update(void* ctx) {
     // 退出流程：bit4..6 任一置位 → 原版返回 3（THREAD_QUIT）结束会话任务。
     if ((s->flags & 0x70) != 0) return THREAD_QUIT;
 
-    // 结束等待（+0xb0 bit0x10000）：+0xb4 帧计数递增，到 +0xb8 后原版播 BGM/清标志。
+    // 443c2b..443ce0: close the pattern, wait, and restart stage BGM in place.
     if ((s->flags & 0x10000) != 0) {
         if (s->ending_frame == 0) {
-            // 原版此处置 BGM/停止音效，端口等 sound 接口。
+            if (static_cast<int32_t>(g_status.unk_008) < 43) bgm_stop();
+            app_finish_stage_loading(); // label 1 on the 42b0a0 transition root.
         }
         ++s->ending_frame;
-        if (s->ending_frame >= s->ending_wait) {
+        if (s->ending_frame < s->ending_wait) {
+            if (s->ending_frame > 1) return THREAD_QUIT;
+        } else {
+            if (static_cast<int32_t>(g_status.unk_008) < 43) {
+                bgm_play_registered(0);
+                bgm_flush();
+                if (static_cast<int32_t>(g_status.unk_008) < 43)
+                    bgm_seek(static_cast<int32_t>(g_status.counter_00c) / 60.0);
+            }
             s->flags &= ~0x10000u;
             s->ending_frame = 0;
         }
@@ -840,6 +807,10 @@ ThreadStatus session_update(void* ctx) {
 
 static ThreadStatus session_dispatch(void* context) {
     auto* s=static_cast<StageSession*>(context);
+    if ((app_context()->runtime_flags & 0x180u) != 0) {
+        s->task_logic = nullptr;
+        return THREAD_DONE; // 443869: detach A10 while the application exits.
+    }
     if((g_stage_loaded || (s->flags&8)!=0) && !g_stage_started) {
         auto& st=*stage::g_stage;
         // 443860: the retained GUI clock gates the new session's time-zero entry.
@@ -892,8 +863,7 @@ static ThreadStatus battle_input_dispatch(void*) {
             if (replay_finished()) laser::open_replay_end();
         }
     } else {
-        input_battle_update(input_state().held&0xffffu);
-        if(!stage::active_shop)replay_record_input(input_battle_frame(),platform_frame_fps());
+        replay_record_input(platform_frame_fps(), stage::active_shop != nullptr);
     }
     return THREAD_CONTINUE;
 }
@@ -909,7 +879,7 @@ void stage_dispatchers_init() {
     g_play_time_origin=origin.QuadPart;
 #endif
 }
-void stage_dispatchers_shutdown() {stage_replay_input_destroy();}
+void stage_dispatchers_shutdown() {stage_replay_input_destroy();effect_slots_destroy();}
 
 void stage_replay_input_create() {
     Thread* task=thread_create(battle_input_dispatch);task->flags&=~2u;
@@ -956,13 +926,17 @@ int32_t stage_session_load(StageSession* s) {
     if (new_run) app_context()->run_cleared = false;
 
     session().stage = static_cast<int32_t>(stage_index);
-    session().difficulty = static_cast<::Difficulty>(app_context()->difficulty);
     session().player = app_context()->selected_player;
     session().logic_frame = 0;
     session().score = 0;
     if(replay_mode()==ReplayMode::Playback)session().mode=GameMode::Replay;
     if (s->param == 0)
         score_data().character[session().player][0x12ef5 + (app_context()->difficulty * 9 + stage_index) * 8] = 1;
+    // 44264d: direct stage-7 entry (including the ending viewer) only raises
+    // the rank after marking the selected rank's stage visit.
+    if (new_run && stage_index == 7 && app_context()->difficulty < 4)
+        app_context()->difficulty = g_status.difficulty = 4;
+    session().difficulty = static_cast<::Difficulty>(app_context()->difficulty);
     stage::g_difficulty = app_context()->difficulty;
     if(new_run && replay_mode()==ReplayMode::Playback)card_manager_begin_playback();
     if(!player_system_init(app_context()->difficulty,stage_index,g_stage_load_flags))break;
@@ -988,6 +962,8 @@ int32_t stage_session_load(StageSession* s) {
     }
     if(stage::g_hud_high_score<g_status.score)stage::g_hud_high_score=g_status.score;
     if(new_run) {
+        if (s->param == 0 && app_context()->extra_ending_view < 0)
+            score_record_play(session().player);
         // 4424e0: Extra's default Magatama2 is added before the replay card
         // checkpoint, before playback replaces the title's equipped deck.
         if (stage_index == 7 && !card_manager_owned(Magatama2)) {
@@ -1034,6 +1010,7 @@ int32_t stage_session_load(StageSession* s) {
     if(g_stage_load_flags&9)stage::prepare_retained_enemy_manager();
     else stage::create_enemy_manager(res.ecl);
     spell_create();
+    score_save(); // 4430fe, before registering stage music.
     storage_log("session: enemy mgr ok");
     // 443103..44316d: Demo skips music setup; spell practice skips only
     // the ordinary stop, then both native resource slots are registered.
@@ -1054,6 +1031,7 @@ int32_t stage_session_load(StageSession* s) {
     player_refresh_power_options();
     s->ending_wait=0x3c; // 4431a8, after Player's final loading refresh.
     g_stage_loaded=true;s->flags&=~4u;g_stage_load_flags&=~0xbu;
+    ending_set_fade_stop(false); // 44322c
     app_finish_worker();
     // 44327e: every successful live load, including cross-stage/retry, starts
     // a fresh interval. 4432c0 saves accumulated time without settling it.
@@ -1074,9 +1052,14 @@ void stage_session_start(StageSession* s) {
     // 444198 / 4443fa: clear the transfer flag before Player/card callbacks
     // and the 462ea0 replay restoration boundary.
     const bool music_transition=(s->flags&0x800u)!=0;
+    anm_mark_resource_vms(30);
+    anm_mark_resource_vms(31);
     s->flags&=~0x800u;
     stage::reset_enemy_bullets(); // 4441ba / 444404, before Player/replay restoration.
     player_stage_start();
+    stage::pickups_reset();
+    stage::retain_enemy_manager();
+    laser::reset_manager(laser::manager);
     // 4441e5..444203 / 44442f..44444d: both entry branches reset these
     // clocks before 462ea0 restores the replay's recorded starting status.
     g_status.counter_00c = g_status.counter_010 = g_status.counter_014 = 0;
@@ -1096,16 +1079,18 @@ void stage_session_start(StageSession* s) {
     stage::pickups_start();
     laser::manager->task_logic->flags |= 2;
     laser::manager->task_render->flags |= 2;
+    effect_slots_start();
     stage::pickup_popups_start();
     spell_manager()->logic->flags |= 2;
     spell_manager()->render->flags |= 2;
     stage::hud_start_cards(); // 443e60/4443c0: player -> replay -> main -> HUD (407f10).
     s->event_timer=0;*reinterpret_cast<float*>(s->pad014)=0;
-    text_loading_stop();app_finish_stage_loading();
     if(g_status.spell_id<0 && !app_context()->demo_playback) {
         if(music_transition)bgm_stop(); // 4445b9, unlike the first-entry 444398 path.
         bgm_play_registered(0);
     }
+    text_loading_stop();
+    if (!music_transition) app_finish_stage_loading(); // 4443ae; 4443c0 only closes ascii17.
 }
 
 // 0x004432c0 的端口子集：停会话任务、销毁对象管理器/敌机管理器/关卡对象与会话对象。
@@ -1113,6 +1098,7 @@ void stage_session_destroy(StageSession* s) {
     platform_set_frame_wait_slot(0); // 443830, including a null session
     if (s == nullptr) return;
     app_join_worker();
+    score_save(); // 443300, before changing the teardown mode.
     // 4432c0 clears bits 1/2, then chooses the destructor's real mode.
     g_stage_load_flags&=~3u;
     stage::g_speed_scale=1.0f;
@@ -1120,17 +1106,22 @@ void stage_session_destroy(StageSession* s) {
     case 0xa:
     case 0xb:
         card_manager_reset_initial(); // 4433e2 -> 4080e0 preserves the initial instances.
+        text_loading_start(480.0f, 392.0f);
         if(app_context()->start_stage==app_context()->current_stage)g_stage_load_flags|=1;
         break;
-    case 2:
     case 4:
     case 0x10:
+        text_loading_start(480.0f, 392.0f);
+        [[fallthrough]];
+    case 2:
         stage::hud_end_cards(); // 443381/4433db -> 408020 only retires presentation.
         break;
     case 0xc:
+        text_loading_start(480.0f, 392.0f);
         g_stage_load_flags|=2;
         break;
     case 0xe:
+        text_loading_start(480.0f, 392.0f);
         if(app_context()->start_stage!=app_context()->current_stage) {
             if(g_status.continues<9)++g_status.continues;
             g_stage_load_flags|=8;
@@ -1161,16 +1152,6 @@ void stage_session_destroy(StageSession* s) {
     }
     gfx_set_camera_shake(1, 0, 0);
     gfx_set_camera_shake(3, 0, 0);
-    if (g_clear_fade_logic != nullptr) {
-        thread_remove(g_clear_fade_logic);
-        thread_remove(g_clear_fade_render);
-        g_clear_fade_logic = g_clear_fade_render = nullptr;
-    }
-    if(stage::active_shop) {
-        thread_remove(stage::shop_task);stage::shop_task=nullptr;
-        shop_destroy(stage::active_shop);stage::active_shop=nullptr;
-    }
-    score_save();
     if(!carry) {
         // 443415..4434ad applies the same owner checks to a complete session
         // and one whose loading worker reached a real failure return.
@@ -1210,7 +1191,16 @@ void stage_session_destroy(StageSession* s) {
     spell_destroy();
     thread_remove(s->task_logic);thread_remove(s->task_render);
     if (g_stage_session == s) g_stage_session = nullptr;
+    if (stage::active_shop) {
+        // 443711..443725: the shop closes without restoring a departed session.
+        input_battle_reset();
+        thread_remove(stage::shop_task);
+        stage::shop_task = nullptr;
+        shop_destroy(stage::active_shop);
+        stage::active_shop = nullptr;
+    }
     // 44372x/443762: Demo/transfers and the spell-practice retain branch keep music.
     if(stop_music){bgm_stop();bgm_clear_stream_name();}
+    ending_set_fade_stop(true); // 44377f; A14 retires the screen effect.
     delete s;g_stage_loaded=g_stage_started=false;
 }

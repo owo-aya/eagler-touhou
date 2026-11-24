@@ -6,9 +6,11 @@
 #include "core/app.h"
 #include "core/x87.h"
 #include "core/game_session.h"
+#include "gameplay/score_data.h"
 #include "cards/card_manager.h"
 #include "core/input.h"
 #include "presentation/title.h"
+#include "presentation/achievement_menu.h"
 #include "presentation/ending.h"
 #include "presentation/sound.h"
 #include "presentation/trophy.h"
@@ -68,129 +70,159 @@ void app_finish_worker() { g_worker.working = 0; g_worker.done = 1; }
 static GameData* g_game_data = nullptr;
 
 namespace {
-// 406ad0's payload contains five embedded VMs. They are drawn by 406d00,
-// rather than being inserted into the ordinary ANM drawing queues.
+// 406ad0: five VMs and three words in the root VM's draw buffer.
 struct LoadingTransition {
-    AnmVm* panels[4];
-    AnmVm* pattern;
-    Thread* logic;
-    Thread* render;
-    bool closing;
-    int frames;
+    AnmVm panels[4];
+    AnmVm pattern;
+    int32_t mode;
+    int32_t frames;
+    int32_t closing;
 };
-LoadingTransition* g_loading_transition;
+uint32_t g_loading_transition;
 
-void release_transition_vms(LoadingTransition* transition) {
-    for (AnmVm* vm : transition->panels) anm_vm_free(vm);
-    anm_vm_free(transition->pattern);
+LoadingTransition& loading_transition(AnmVm* root) {
+    return *static_cast<LoadingTransition*>(root->draw_buffer);
 }
 
-ThreadStatus update_transition(void* context) {
-    auto* transition = static_cast<LoadingTransition*>(context);
-    int finished = 0;
-    for (AnmVm* vm : transition->panels) {
-        finished += anm_vm_update(vm);
+void center_loading_panels(LoadingTransition& transition) {
+    for (auto& panel : transition.panels) {
+        panel.extra_x = 320.0f;
+        panel.extra_y = 240.0f;
+        panel.extra_z = 0;
     }
-    // 406cb7 skips both the pattern and +1e40 when all four calls return 1.
-    if (finished < 4) {
-        anm_vm_update(transition->pattern);
-        ++transition->frames;
-        if (!transition->closing || transition->frames < 60)
-            return THREAD_CONTINUE;
-    }
-    // 4880b6/4880c2 retires the native root before the next render pass.
-    thread_remove(transition->render);
-    release_transition_vms(transition);
-    g_loading_transition = nullptr;
-    delete transition;
-    return THREAD_DONE;
 }
 
-ThreadStatus draw_transition(void* context) {
-    auto* transition = static_cast<LoadingTransition*>(context);
-    gfx_select_camera(2);
-    // 406d00 clears destination alpha while preserving the existing RGB, then
-    // the four sliding panels write the mask used by effect194's blend 7.
+void clear_loading_alpha(int mode) {
+    anm_flush_batch(); // 406d2f/406f20: finish drawing before changing the blend.
+    const auto& viewport = gfx_anm_camera().main_viewport;
+    const float left = mode == 2 ? 128.0f : float(viewport.X);
+    const float top = mode == 2 ? 16.0f : float(viewport.Y);
+    const float right = mode == 2 ? 512.0f : left + viewport.Width;
+    const float bottom = mode == 2 ? 464.0f : top + viewport.Height;
     struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const float width = 640*gfx_render_scale(), height = 480*gfx_render_scale();
-    const Vertex vertices[4] = {{0,0,0,1,0},{width,0,0,1,0},{0,height,0,1,0},{width,height,0,1,0}};
-    gfx_set_texture(nullptr);
-    gfx_set_render_state(GfxDepthTest, false);
+    const Vertex vertices[] = {{left,top,0,1,0},{right,top,0,1,0},
+                               {left,bottom,0,1,0},{right,bottom,0,1,0}};
     gfx_set_render_state(GfxAlphaTest, false);
-    gfx_set_render_state(GfxBlend, true);
-    gfx_set_render_state(GfxSourceBlend, GfxSourceAlpha);
-    gfx_set_render_state(GfxDestinationBlend, GfxInverseSourceAlpha);
+    gfx_set_render_state(GfxSourceBlend, GfxBlendZero);
+    gfx_set_render_state(GfxDestinationBlend, GfxBlendOne);
     gfx_set_render_state(GfxBlendOperation, GfxBlendAdd);
     gfx_set_render_state(GfxSeparateAlphaBlend, true);
     gfx_set_render_state(GfxSourceAlphaBlend, GfxBlendOne);
     gfx_set_render_state(GfxDestinationAlphaBlend, GfxBlendZero);
     gfx_set_render_state(GfxAlphaBlendOperation, GfxBlendAdd);
-    gfx_set_texture_stage(GfxColorOperation, GfxSelectArgument2);
-    gfx_set_texture_stage(GfxColorArgument2, GfxDiffuse);
-    gfx_set_texture_stage(GfxAlphaOperation, GfxSelectArgument2);
-    gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
+    gfx_set_texture_stage(GfxColorOperation, GfxSelectArgument1);
+    gfx_set_texture_stage(GfxColorArgument1, GfxDiffuse);
+    gfx_set_texture_stage(GfxAlphaOperation, GfxSelectArgument1);
+    gfx_set_texture_stage(GfxAlphaArgument1, GfxDiffuse);
     gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor);
     gfx_draw_vertices(GfxTriangleStrip, 2, vertices, sizeof(Vertex));
-    for (AnmVm* vm : transition->panels) anm_draw_vm(vm);
-    // 47d910's mode7 switch restores ONE/ZERO for the pattern's output alpha.
-    anm_apply_blend(transition->pattern);
-    anm_draw_vm(transition->pattern);
-    return THREAD_CONTINUE;
+    gfx_set_render_state(GfxAlphaTest, true);
+    gfx_set_texture_stage(GfxColorOperation, GfxModulate);
+    gfx_set_texture_stage(GfxColorArgument1, GfxTexture);
+    gfx_set_texture_stage(GfxAlphaOperation, GfxModulate);
+    gfx_set_texture_stage(GfxAlphaArgument1, GfxTexture);
+    gfx_set_render_state(GfxSourceAlphaBlend, GfxSourceAlpha);
+    gfx_set_render_state(GfxDestinationAlphaBlend, GfxBlendOne);
+    anm_reset_blend_cache(); // 4071cd: the next ANM applies its own blend.
+}
 }
 
-void destroy_transition() {
-    if (g_loading_transition == nullptr) return;
-    thread_remove(g_loading_transition->logic);
-    thread_remove(g_loading_transition->render);
-    release_transition_vms(g_loading_transition);
-    delete g_loading_transition;
-    g_loading_transition = nullptr;
+bool app_update_loading_transition(AnmVm* root) {
+    auto& transition = loading_transition(root);
+    int finished = 0;
+    for (auto& panel : transition.panels)
+        finished += anm_vm_update_self(&panel);
+    // 406cb7: finishing all four skips both the pattern and its frame counter.
+    if (finished == 4) return true;
+    anm_vm_update_self(&transition.pattern);
+    ++transition.frames;
+    return transition.closing && transition.frames >= 60;
 }
+
+void app_draw_loading_transition(AnmVm* root) {
+    auto& transition = loading_transition(root);
+    // 406d1a/406f0d: only these paths clear alpha and composite script 194.
+    const bool use_mask = transition.mode == 2 ||
+                          (transition.mode == 0 && kGfxSceneColorFormat == GfxArgb8888);
+    if (use_mask) clear_loading_alpha(transition.mode);
+    for (auto& panel : transition.panels) anm_draw_vm(&panel);
+    if (use_mask) {
+        gfx_set_render_state(GfxSeparateAlphaBlend, true);
+        anm_draw_vm(&transition.pattern);
+        anm_flush_batch(); // 40727e
+    }
+}
+
+void app_label_loading_transition(AnmVm* root, int label) {
+    auto& transition = loading_transition(root);
+    if (label == 1) {
+        AnmResource* resource = anm_manager()->resources[8];
+        for (int i = 0; i < 4; ++i) {
+            // 4072e2 preserves the panel origin through the template copy.
+            anm_vm_bind_script(&transition.panels[i], resource, 7 + i);
+            anm_vm_update_self(&transition.panels[i]);
+        }
+        transition.closing = 1;
+        transition.frames = 0;
+        return;
+    }
+    // 40732b..4073ee: the label changes both the composite and the draw layer.
+    switch (label) {
+    case 7: transition.mode = 0; root->draw_layer = 0x1f; break;
+    case 8: transition.mode = 1; root->draw_layer = 0x17; break;
+    case 9: transition.mode = 0; root->draw_layer = 0x25; break;
+    case 10: transition.mode = 3; root->draw_layer = 0x1f; break;
+    default: return;
+    }
+    root->flags3 = (root->flags3 & (label == 8 ? 0xfe6fffffu : 0xfe4fffffu)) |
+                   (label == 8 ? 0x600000u : 0x400000u);
+    center_loading_panels(transition);
 }
 
 void app_begin_stage_loading() {
     text_loading_start(480.0f, 392.0f);
-    auto* transition = new LoadingTransition{};
+    app_begin_loading_transition();
+}
+
+void app_begin_loading_transition() {
     AnmResource* resource = anm_get(8, "effect.anm");
+    anm_lock();
+    // 416a10: first execute effect script 0, then publish in the second queue.
+    AnmVm* root = anm_vm_alloc(resource);
+    anm_vm_bind_script(root, resource, 0);
+    root->flags3 |= 0x1000u;
+    anm_vm_update_self(root);
+    root->node_flags = 4;
+    const uint32_t handle = anm_queue_add(root);
+    root->flags3 &= ~0x30000u;
+    anm_manage_vm(root, nullptr);
+    anm_unlock();
+
+    // 406ad0: these five VMs live in the root's buffer and never enter a queue.
+    root = anm_vm_from_handle(handle); // 42b0a0 resolves the published handle.
+    root->draw_buffer_size = sizeof(LoadingTransition);
+    root->draw_buffer = std::calloc(1, sizeof(LoadingTransition));
+    auto& transition = loading_transition(root);
+    root->draw_layer = 0;
+    root->flags3 &= ~0x300000u;
     for (int i = 0; i < 4; ++i) {
-        transition->panels[i] = anm_vm_alloc(resource);
-        // 406ad0 copies the already advanced -1-frame template before ticking.
-        anm_vm_bind_script(transition->panels[i], resource, 3 + i);
-        anm_vm_update(transition->panels[i]);
-        transition->panels[i]->extra_x = 320.0f;
-        transition->panels[i]->extra_y = 240.0f;
+        auto& panel = transition.panels[i];
+        anm_vm_bind_script(&panel, resource, 3 + i);
+        anm_vm_update_self(&panel);
+        panel.extra_x = 320.0f;
+        panel.extra_y = 240.0f;
     }
-    transition->pattern = anm_vm_alloc(resource);
-    anm_vm_bind_script(transition->pattern, resource, 194);
-    anm_vm_update(transition->pattern);
-    transition->logic = thread_create(update_transition);
-    transition->logic->flags |= 2; // Native second-queue ANM A0x0b uses flags 3.
-    thread_set_ctx(transition->logic, transition);
-    thread_set_priority(transition->logic, 0x0b);
-    thread_enqueue_logic(transition->logic);
-    // Label 7 selects native second-queue layer 31, displayed in pass B0x57.
-    transition->render = thread_create(draw_transition);
-    thread_set_ctx(transition->render, transition);
-    thread_set_priority(transition->render, 0x57);
-    thread_enqueue_render(transition->render);
-    g_loading_transition = transition;
-    // Title A0x08 creates the native root before the existing A0x0b pass.
-    // This newly inserted task lies before the manager's cached next task.
-    update_transition(transition);
+    root->draw_layer = 0x2b;
+    root->flags3 = (root->flags3 & 0xfe4fffffu) | 0x400000u;
+    anm_vm_bind_script(&transition.pattern, resource, 194);
+    anm_vm_update_self(&transition.pattern);
+    root->callback_index = kLoadingTransitionCallback;
+    g_loading_transition = handle;
+    anm_set_label(anm_vm_from_handle(handle), 7);
 }
 
 void app_finish_stage_loading() {
-    if (g_loading_transition != nullptr) {
-        AnmResource* resource = anm_get(8, "effect.anm");
-        for (int i = 0; i < 4; ++i) {
-            AnmVm* vm = g_loading_transition->panels[i];
-            // 4072b0 retains each panel's origin across the template copy.
-            anm_vm_bind_script(vm, resource, 7 + i);
-            anm_vm_update(vm);
-        }
-        g_loading_transition->closing = true;
-        g_loading_transition->frames = 0;
-    }
+    anm_set_label(anm_vm_from_handle(g_loading_transition), 1);
 }
 
 AppContext* app_context() {
@@ -206,10 +238,6 @@ void app_context_init() {
 
 static void destroy_stage_session(AppContext* app) {
     if (app->stage_session != nullptr) {
-        // 432c0 starts ASCII17 before replacing a session or returning to title.
-        if (app->next_state == 0xa || app->next_state == 0xb || app->next_state == 0xc ||
-            app->next_state == 0xe || app->next_state == 4 || app->next_state == 0x10)
-            text_loading_start(480.0f, 392.0f);
         stage_session_destroy(static_cast<StageSession*>(app->stage_session));
         app->stage_session = nullptr;
     }
@@ -240,13 +268,14 @@ void app_context_shutdown() {
     app_join_worker();
     platform_set_frame_wait_slot(0); // 453c70
     g_app.next_state = 0x11;
+    achievement_notice_shutdown(); // 453c70: notice owner outlives individual title menus.
     if (g_app.state == 0xf) ending_destroy();
     destroy_stage_session(&g_app);
     destroy_title(&g_app);
     ending_finish_fade_shutdown();
-    destroy_transition();
     trophy_shutdown();
     card_manager_shutdown();
+    score_save(); // 452f80/4530e8, after the global owners finish updating ScoreData.
     reset_app_context();
 }
 
@@ -302,6 +331,9 @@ static uint32_t app_state_machine(AppContext* app) {
         return 4;
 
     case 4:
+        // 455040 case 4 restores the title deck before destroying the old owner.
+        card_manager_restore_deck(0);
+        app->run_cleared = false;
         if (prev == 1 || prev == 2) {
             app->title_menu = title_menu_create();
             break;
@@ -310,6 +342,8 @@ static uint32_t app_state_machine(AppContext* app) {
             destroy_stage_session(app);
         } else if (prev == 0xf) {
             ending_destroy();
+        } else {
+            break;
         }
         app->title_menu = title_menu_create();
         break;
@@ -377,9 +411,12 @@ static uint32_t app_state_machine(AppContext* app) {
         break;
 
     case 0x10:
-        destroy_stage_session(app);
-        if (prev == 0xf) ending_destroy();
+        card_manager_restore_deck(0);
+        if (prev == 7) destroy_stage_session(app);
+        else if (prev == 0xf) ending_destroy();
+        else if (prev != 2) break;
         app->next_state = 4;
+        app->run_cleared = true; // 455040 case 0x10: title return reason 3.
         app->title_menu = title_menu_create();
         break;
 

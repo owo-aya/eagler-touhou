@@ -677,6 +677,12 @@ void gfx_load_texture_image(void* handle,const void* data,size_t size) {
     glBindTexture(GL_TEXTURE_2D,texture->id);
     write_pixels(texture->format,0,0,texture->width,texture->height,expanded.data());
 }
+void gfx_clear_texture(void* handle) {
+    auto* texture=static_cast<Texture*>(handle);
+    std::vector<uint32_t> zeros(size_t(texture->width)*texture->height,0u);
+    glBindTexture(GL_TEXTURE_2D,texture->id);
+    write_pixels(texture->format,0,0,texture->width,texture->height,zeros.data());
+}
 void gfx_texture_size(const void* handle,uint32_t& width,uint32_t& height) {
     const auto* texture=static_cast<const Texture*>(handle);width=texture->width;height=texture->height;
 }

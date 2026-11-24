@@ -19,6 +19,7 @@
 #include "core/thread.h"
 #include "presentation/anm.h"
 #include "platform/gfx.h"
+#include "platform/app.h"
 #include "resources/anm_file.h"
 #include "resources/dat.h"
 #include "storage/storage.h"
@@ -91,6 +92,7 @@ static std::list<EnemyBullet*> g_enemy_bullets;
 static EnemyBullet* g_bullet_render_heads[6];
 static EnemyBullet* g_bullet_render_tails[6];
 static float g_bullet_spawn_clearance_squared;
+static float g_bullet_bounce_width,g_bullet_bounce_height; // BulletManager +48/+4c
 static std::list<AnmVm*> g_cancel_effects;
 static AnmResource* g_bullet_anm;
 static AnmResource* g_effect_anm;
@@ -200,6 +202,7 @@ static void enemy_set_animation(Enemy& self,int slot,int script,int resource_ind
 static void bullet_extra_start(EnemyBullet& bullet);
 static void bullet_extra_update(EnemyBullet& bullet);
 static int g_cancel_count,g_graze_cancel_count;
+static bool g_graze_cancel_enabled; // BulletManager+7a41f0, set by Yuyuko slot11.
 int32_t enemy_count() {return g_enemy_manager->count;}
 // 4028f0/404d10/404d70：原循环共用计数，保留正负 π 两个端点。
 static float bullet_turn_angle(float angle) {
@@ -208,9 +211,12 @@ static float bullet_turn_angle(float angle) {
     while(angle<-3.14159265f){angle+=6.283185307f;if(counter++>0x20)break;}
     return angle;
 }
-// 429bc0 writes XY only, rounding after multiplying the x87 trig results.
+// 43a1e0 rounds each x87 result after scaling by its own axis.
+static void polar_offset(float angle,float width,float height,float* destination) {
+    x87_polar_axes(angle,width,height,destination,destination+1);
+}
 static void bullet_polar(float angle,float radius,float* destination) {
-    x87_polar(angle,radius,destination);
+    polar_offset(angle,radius,radius,destination); // 429bc0
 }
 // 425b40 is shared by acceleration and stop/turn ET commands.
 static float bullet_resolve_angle(const EnemyBullet& b,float value,float spread) {
@@ -262,18 +268,52 @@ static void motion_position(Enemy& e,int offset,const Motion& motion,float x,flo
 }
 static void position_evaluate(uint8_t* raw,float out[3]) {
     auto* q=reinterpret_cast<float*>(raw);auto* i=reinterpret_cast<int32_t*>(raw);
-    const int duration=i[20];i[15]=i[16];i[18]=0;
-    q[17]+=g_speed_scale>0.99f && g_speed_scale<1.01f?1.0f:g_speed_scale;i[16]=int32_t(q[17]);
-    const bool done=i[16]>=duration;
-    if(done){i[16]=duration;i[15]=duration-1;q[17]=float(duration);i[20]=0;i[19]|=1;}
+    if(i[20]>0) {
+        const int duration=i[20];
+        i[18]=0;
+        i[15]=i[16];
+        const float speed=g_speed_scale;
+        if(speed>0.99f && speed<1.01f) {
+            ++i[16];
+            q[17]+=1.0f;
+        } else {
+            q[17]+=speed;
+            i[16]=int32_t(q[17]);
+        }
+        if(i[16]>=duration) {
+            i[16]=duration;
+            i[15]=duration-1;
+            q[17]=float(duration);
+            i[20]=0;
+            i[19]|=1;
+        }
+    }
+    const int duration=i[20];
+    if(duration==0) {
+        // 439acb uses the global mode and leaves the cached position intact.
+        const int mode=i[24];
+        std::memcpy(out,q+(mode==7 || mode==17?3:6),3*sizeof(float));
+        return;
+    }
     for(int axis=0;axis<3;++axis) {
         const int mode=(i[25]&1)?i[21+axis]:i[24];
-        if(done)q[axis]=mode==7 || mode==17?q[3+axis]:q[6+axis];
-        else if(mode==7){q[3+axis]+=q[6+axis];q[axis]=q[3+axis];}
+        if(mode==7){q[3+axis]+=q[6+axis];q[axis]=q[3+axis];}
         else if(mode==17){q[3+axis]+=q[12+axis];q[12+axis]+=q[6+axis];q[axis]=q[3+axis];}
         else if(mode==8) {
-            const float t=q[17]/float(duration),u=t-1;
-            q[axis]=q[3+axis]*u*u*(2*t+1)+q[6+axis]*t*t*(3-2*t)+q[9+axis]*(1-t)*(1-t)*t+q[12+axis]*u*t*t;
+            // 439c03 and 439dbc round the Hermite weights before multiplying the endpoints and tangents.
+            const float t = q[17] / static_cast<float>(duration);
+            const float t_minus_one = t - 1.0f;
+            const float one_minus_t = 1.0f - t;
+            const float twice_t = t + t;
+            const float start_weight = (t_minus_one * t_minus_one) * (twice_t + 1.0f);
+            const float end_weight = (t * t) * (3.0f - twice_t);
+            const float start_tangent_weight = (one_minus_t * one_minus_t) * t;
+            const float end_tangent_weight = (t_minus_one * t) * t;
+
+            float position = q[3+axis] * start_weight + q[6+axis] * end_weight;
+            position += q[9+axis] * start_tangent_weight;
+            position += q[12+axis] * end_tangent_weight;
+            q[axis] = position;
         } else {const float t=easing_ratio(mode,q[17],float(duration));q[axis]=q[3+axis]+(q[6+axis]-q[3+axis])*t;}
         out[axis]=q[axis];
     }
@@ -610,15 +650,20 @@ static void initialize_enemy_bullet_pool() {
         g_enemy_bullet_free_head=i;
     }
     g_cancel_count=g_graze_cancel_count=0;
+    g_graze_cancel_enabled=false;
 }
 void reset_enemy_bullets() {
     clear_enemy_bullet_vms();initialize_enemy_bullet_pool();
+}
+void enable_graze_cancel() {
+    if (g_bullet_manager_present) g_graze_cancel_enabled = true;
 }
 // 423af0 / 423ce0: the ordinary-bullet manager survives stage transfers.
 bool create_enemy_bullet_manager() {
     g_bullet_manager_present=true;
     initialize_enemy_bullet_pool();g_enemy_bullet_count=0;
     g_bullet_spawn_clearance_squared=0;
+    g_bullet_bounce_width=g_bullet_bounce_height=0;
     g_bullet_anm=anm_get(7,"bullet.anm");
     if(g_bullet_anm==nullptr) {destroy_enemy_bullet_manager();return false;}
     g_bullet_logic=thread_create(bullets_logic_task);g_bullet_logic->flags&=~2u;
@@ -657,6 +702,7 @@ void effect_manager_load() {
     g_bullet_anm = anm_get(7, "bullet.anm");
     g_effect_anm = anm_get(8, "effect.anm");
     g_effect_resources_ready = 1;
+    effect_slots_create();
 }
 
 bool effect_manager_ready() {
@@ -737,14 +783,13 @@ void destroy_enemy_manager(EnemyManager* manager) {
 }
 
 // 0x0042df50：敌机管理器每帧更新（A 队 0x1b）。
-//   原版门条件：DAT_004cf2e4（场景更新对象）非空且其 +0xb0 的 bit0/bit1/bit2/bit0x400 全清，
-//   且 DAT_004cf2a4（练习对象）为空。端口等 core 层接入场景状态后再补这两个全局判断。
+//   会话 +0xb0 的 0x407 与商店对象共同控制本次遍历。
 //   每帧：清 +0xac/+0xb0 → 遍历 +0x18c 链表（节点 +0x00 = Enemy，+0x04 = next）：
 //   非 0x2000000 标志的敌机调 0x0042fe80 表现刷新并清 +0x40000 位，否则 vtable[5](1) 删除；
 //   末尾清 +0xa4，再推进波次计数（+0x98 存旧索引，+0x9c/+0xa0 按 DAT_004ccbf0 步进）。
 ThreadStatus enemy_manager_update(void* ctx) {
-    if(!stage_session_started())return THREAD_CONTINUE;
-    if(shop_active())return THREAD_CONTINUE;
+    if(stage_session()==nullptr || (stage_session_flags()&0x407u)!=0 || shop_active())
+        return THREAD_CONTINUE;
     auto* manager = static_cast<EnemyManager*>(ctx);
     for(auto it=g_cancel_effects.begin();it!=g_cancel_effects.end();)if(*it==nullptr)it=g_cancel_effects.erase(it);else ++it;
     manager->field_ac = 0;
@@ -764,6 +809,10 @@ ThreadStatus enemy_manager_update(void* ctx) {
         node = next;
     }
 
+    // 42dffc: every enemy sees the same multiplier before the player consumes it.
+    if(g_player->damage_multiplier>1.01f)g_player->flags_4779c|=0x20u;
+    else g_player->flags_4779c&=~0x20u;
+    g_player->damage_multiplier=1.0f;
     if (manager->field_a4 != 0) manager->field_a4 = 0;
 
     manager->field98 = manager->wave_index;
@@ -871,7 +920,8 @@ static int32_t enemy_update(Enemy& e) {
             } else if(b.cursor==11) {
                 const float dx=g_player->x-b.x,dy=g_player->y-b.y;
                 b.angle=bullet_turn_angle(dx==0 && dy==0?1.57079637f:std::atan2(dy,dx));
-                b.speed=0.01f;b.vx=std::cos(b.angle)*b.speed;b.vy=std::sin(b.angle)*b.speed;
+                b.speed=0.01f;
+                bullet_polar(b.angle,b.speed,&b.vx); // 438fba -> 43a2b0
             }
         }
     } else if(e.special_callback==2 || e.special_callback==3) {
@@ -912,7 +962,7 @@ static int32_t enemy_update(Enemy& e) {
             damage=player_bullet_hit_test(pos,(e.flag&0x1000)?e.hurtbox:nullptr,
                 (e.flag&0x1000)?0:e.hurtbox[0]*0.5f,&hit,&e.last_hit_x,0,e.id,
                 (e.flag&0x1000)?e.collision_angle:0.0f);
-            damage=int(float(damage) * *reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(g_player)+0x47980));
+            damage=int(float(damage) * g_player->damage_multiplier);
         }
         if(e.damage_callback)damage+=e.damage_callback(e,damage);
         if(e.pending_damage>0){damage+=e.pending_damage;e.pending_damage=0;}
@@ -947,7 +997,7 @@ static int32_t enemy_update(Enemy& e) {
     }
     if(e.flags6238&2){enemy_defeat(e);return 1;}
     if((e.flag&0x4000022u)==0 && *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(&e)+0x6334)<1 &&
-       (!card_manager_owned(Koishi) || (e.flag&0x800000)!=0)) {
+       (g_enemy_manager->contact_disabled == 0 || (e.flag&0x800000)!=0)) {
         int collision;
         if((e.flag&0x1000)==0)collision=player_collision_circle(e.x,e.y,e.hitbox[0]*0.5f,false);
         else {
@@ -1032,10 +1082,20 @@ static int32_t enemy_update(Enemy& e) {
 // 00424fe0: fan/ring order and speed layers are read directly from the ECL firing slot.
 static void bullet_fire(Enemy& e,int index) {
     const bool fixed=e.fire_target[index][2]>0.9f;
+    auto& slot=e.bullets[index];
+    // 433f5b / 433f9e: the coordinates remain in the slot after firing.
+    if(fixed) {
+        slot.x=e.fire_offset[index][0]+e.fire_target[index][0];
+        slot.y=e.fire_target[index][1]+e.fire_offset[index][1];
+        slot.z=0;
+    } else {
+        slot.x=e.x+e.fire_offset[index][0];
+        slot.y=e.y+e.fire_offset[index][1];
+        slot.z=e.z+e.fire_offset[index][2];
+    }
     // 434008 / 434028: only ECL601 brackets a batch with Enemy+6370.
     g_bullet_spawn_clearance_squared=*reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(&e)+0x6370);
-    fire_enemy_bullet_slot(e.bullets[index],(fixed?e.fire_target[index][0]:e.x)+e.fire_offset[index][0],
-                          (fixed?e.fire_target[index][1]:e.y)+e.fire_offset[index][1]);
+    fire_enemy_bullet_slot(slot);
     g_bullet_spawn_clearance_squared=0;
 }
 static int bullet_cancel_script(int type,int color) {
@@ -1046,10 +1106,10 @@ static int bullet_cancel_script(int type,int color) {
     static constexpr int scripts[]={260,263,266,275};
     return scripts[mode-7];
 }
-void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin_y) {
+void fire_enemy_bullet_slot(const bullet::Slot& slot) {
     const auto* raw=reinterpret_cast<const uint8_t*>(&slot);
     int count=*reinterpret_cast<const int16_t*>(raw+0x46c),layers=*reinterpret_cast<const int16_t*>(raw+0x46e),mode=*reinterpret_cast<const int16_t*>(raw+0x470);
-    const float dx=g_player->x-origin_x,dy=g_player->y-origin_y;
+    const float dx=g_player->x-slot.x,dy=g_player->y-slot.y;
     const float aim=dx==0 && dy==0?1.57079637f:std::atan2(dy,dx);
     const int type=int(slot.f000),color=int(slot.f004);const BulletType& def=kBulletTypes[type];
     // 424fe0 consumes one of the 2000 native slots before evaluating any RNG.
@@ -1069,7 +1129,13 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
             if(mode==4||mode==5)ring+=3.14159265f/float(count);
             angle=(ring+float(n)*6.28318531f/float(count))+(slot.f018*layer+slot.f014);break;
         }
-        case 6:case 8:angle+=rng_float_pm1()*slot.f018;if(mode==8)speed=slot.f01c+rng_float01()*(*reinterpret_cast<const float*>(&slot.i020));break;
+        case 6:case 8: {
+            // 4253f8 / 4254a5 round the product before ADDSS adds the base angle.
+            const volatile float offset=rng_float_pm1()*slot.f018;
+            angle+=offset;
+            if(mode==8)speed=slot.f01c+rng_float01()*(*reinterpret_cast<const float*>(&slot.i020));
+            break;
+        }
         case 7:angle=float(n)*6.28318531f/float(count)+slot.f018*layer+slot.f014;speed=slot.f01c+rng_float01()*(*reinterpret_cast<const float*>(&slot.i020));break;
         case 9:case 10: {
             float ring=float(n)*6.28318531f/float(count);
@@ -1090,8 +1156,8 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         }
         const float velocity_angle=angle;
         angle=bullet_turn_angle(bullet_turn_angle(angle));
+        float position[2]={slot.x,slot.y};
         const float radius=*reinterpret_cast<const float*>(raw+0x24);
-        float position[2]={origin_x,origin_y};
         if(radius!=0) {
             float offset[2];bullet_polar(angle,radius,offset);
             position[0]+=offset[0];position[1]+=offset[1];
@@ -1107,7 +1173,7 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         if(g_bullet_spawn_clearance_squared>0 && px*px+py*py<g_bullet_spawn_clearance_squared) {
             recycle_enemy_bullet(g_enemy_bullets.begin());continue;
         }
-        AnmVm* vm=anm_vm_alloc(g_bullet_anm);b.vm=vm;
+        AnmVm* vm=anm_vm_alloc_raw(g_bullet_anm);b.vm=vm;
         b.radius=def.radius;b.type=type;b.color=color;
         b.collision_height=def.radius;
         b.collision_flags=(b.collision_flags&0xfffffff3u)|2u;
@@ -1140,7 +1206,7 @@ void fire_enemy_bullet_slot(const bullet::Slot& slot,float origin_x,float origin
         bullet_extra_start(b);anm_vm_update_self(vm);
     }
 finished:
-    if(slot.const474&0x20)sound_play_se_at(int(slot.const478),origin_x);
+    if(slot.const474&0x20)sound_play_se_at(int(slot.const478),slot.x);
 }
 int bullet_sprite_for_vm(const AnmVm* vm,int logical) {
     const auto* b=static_cast<const EnemyBullet*>(vm->callback_object);
@@ -1221,7 +1287,8 @@ void laser_cancel_animation(float x,float y,float z,int type,int color,bool rect
     if(script>=0) {
         auto* vm=anm_vm_alloc(g_bullet_anm);vm->extra_x=x;vm->extra_y=y;vm->extra_z=z;
         anm_vm_bind_script(vm,g_bullet_anm,script);vm->flags3|=0x1000u;vm->rot_z=0;
-        anm_vm_update_self(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
+        anm_vm_update_self(vm);anm_queue_add(vm);anm_manage_vm(vm,nullptr);
+        if(rectangle)register_effect(vm);
     }
 }
 void player_graze(float x,float y) {
@@ -1335,12 +1402,12 @@ static void enemy_drop_items(Enemy& e) {
         const int bonus=*reinterpret_cast<int32_t*>(drop+0x54+(kind-1)*4);
         if(duration!=0 && time<duration && bonus>0)count+=bonus-bonus*time/duration;
         for(int n=0;n<count;++n) {
+            float offset[2];
+            polar_offset(angle,width,height,offset);
             const float factor=0.5f+rng_float01()*0.5f;
-            const float drop_position[3]={e.x+std::cos(angle)*width*factor,e.y+std::sin(angle)*height*factor,e.z};
+            const float drop_position[3]={e.x+offset[0]*factor,e.y+offset[1]*factor,e.z};
             spawn_item(kind,drop_position,-1.57079637f,2.2f,0);
-            angle=angle+1.57079637f+rng_float_pm1()*3.14159265f*0.25f;
-            if(angle>3.14159265f)angle-=6.283185307f;
-            if(angle<-3.14159265f)angle+=6.283185307f;
+            angle=bullet_turn_angle(angle+1.57079637f+rng_float_pm1()*3.14159265f*0.25f);
         }
     }
     card_manager_on_drops(position,counts);
@@ -1358,7 +1425,8 @@ static float enemy_death_effect(Enemy& e) {
         vm->draw_layer=3;vm->flags3=(vm->flags3&~0x200000u)|0x101000u;
         vm->extra_x=e.x;vm->extra_y=e.y;vm->extra_z=e.z;
         vm->rot_z=angle;
-        anm_vm_update(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
+        anm_vm_update_self(vm);anm_queue_add(vm);anm_manage_vm(vm,nullptr);
+        register_effect(vm);
     }
     return angle;
 }
@@ -1374,6 +1442,7 @@ static void enemy_defeat(Enemy& e) {
         script_threads_run(e.thread,0.0f);
         e.death_sub=nullptr;
     }
+    if(e.death_callback)e.death_callback(&e);
 }
 // 488d50 marks the visual tree; A22, rather than the cleanup caller, frees it.
 static void mark_enemy_visual(AnmVm* vm) {
@@ -1521,7 +1590,7 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x8000000: {
             // 4270xx..427530: the following ET holds the rest of the laser arguments.
             if(x.i[0]!=0 && x.i[0]!=1)break;
-            const BulletExtra next=b.extras[b.cursor++];
+            const BulletExtra next=b.extras[b.cursor];
             float angle=x.f[0];
             if(angle<=-999990)angle=b.angle;
             else {
@@ -1538,6 +1607,7 @@ static void bullet_extra_start(EnemyBullet& b) {
                 a.type=x.i[1];a.color=x.i[2];a.cursor=next.i[2];a.flags=1;
                 a.se=next.i[0];a.transform_se=next.i[1];std::memcpy(a.extras,b.extras,sizeof(a.extras));
                 laser::create_laser(0,&a);
+                ++b.cursor;
                 if(x.i[3]!=0)bullet_cancel(b,0);
             } else {
                 laser::InfiniteArgs a{};a.origin[0]=b.x;a.origin[1]=b.y;a.origin[2]=b.z;a.angle=angle;a.growth=speed;
@@ -1545,6 +1615,7 @@ static void bullet_extra_start(EnemyBullet& b) {
                 a.delay=next.i[0];a.expand=next.i[1];a.hold=next.i[2];a.shrink=next.i[3];
                 a.type=x.i[1];a.color=x.i[2];a.flags=(uint32_t(x.i[3])&0xfdu)|2u;a.cursor=(x.i[3]>>8)&255;
                 a.se=18;a.transform_se=-1;std::memcpy(a.extras,b.extras,sizeof(a.extras));laser::create_laser(1,&a);
+                ++b.cursor;
                 if(x.i[3]&0x10000)bullet_cancel(b,0);
             }
             break;
@@ -1553,6 +1624,7 @@ static void bullet_extra_start(EnemyBullet& b) {
             // 425c60: ET spawns at the bullet, carrying the four integer and
             // four float parameters as the new enemy's ECL variables.
             SpawnArgs args{};args.x=b.x;args.y=b.y;args.health=10000;
+            std::memcpy(&args.arg2,&b.z,sizeof(args.arg2)); // 426f65 keeps the bullet's Z bits.
             std::memcpy(args.vars,x.i,sizeof(x.i));
             std::memcpy(args.vars+4,x.f,sizeof(x.f));
             create_enemy(reinterpret_cast<const char*>(x.sub),args);
@@ -1594,8 +1666,9 @@ static void bullet_extra_start(EnemyBullet& b) {
         case 0x800:sound_play_se_at(x.i[0],b.x);break;
         case 0x2000: {
             // 425c60 consumes the following ET4000 as shot type/color data.
-            const BulletExtra next=b.extras[b.cursor++];
+            const BulletExtra next=b.extras[b.cursor];
             bullet::Slot slot{};slot.f000=next.i[0];slot.f004=next.i[1];slot.type=-1;
+            slot.x=b.x;slot.y=b.y;slot.z=b.z; // 426700..426737
             const float dx=g_player->x-b.x,dy=g_player->y-b.y;
             slot.f014=x.f[0]<=-999990?b.angle:
                 x.f[0]>=999990 && x.f[0]<1999990?(dx==0 && dy==0?1.57079637f:std::atan2(dy,dx)):bullet_turn_angle(x.f[0]);
@@ -1606,7 +1679,8 @@ static void bullet_extra_start(EnemyBullet& b) {
             *reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(x.i[3]);
             *reinterpret_cast<int16_t*>(raw+0x470)=int16_t(x.i[0]);
             *reinterpret_cast<int32_t*>(raw+0x480)=x.i[1];
-            fire_enemy_bullet_slot(slot,b.x,b.y);
+            fire_enemy_bullet_slot(slot);
+            ++b.cursor;
             if(next.i[2]!=0)bullet_cancel(b,0);
             break;
         }
@@ -1670,7 +1744,7 @@ static void bullet_extra_update(EnemyBullet& b) {
                 break;
             case 1:
                 if(time>=17)end=true;
-                else {const float speed=b.speed+5-time*5*0.0625f;bullet_polar(b.angle,speed,&b.vx);time+=timer_step;}
+                else {const float speed=(5.0f-time*5.0f*0.0625f)+b.speed;bullet_polar(b.angle,speed,&b.vx);time+=timer_step;}
                 break;
             case 4:case 0x200000:
                 if(time>=x.i[0])end=true;
@@ -1747,36 +1821,42 @@ static void bullet_extra_update(EnemyBullet& b) {
                 auto* q=reinterpret_cast<float*>(b.move_interp);
                 if(time>=x.i[0]){b.x=q[3];b.y=q[4];b.z=q[5];b.speed=b.move_speed;b.vz=0;end=true;}
                 else {
-                    if(time==0){q[0]=b.x;q[1]=b.y;q[2]=b.z;}
+                    if(int32_t(time)==0){q[0]=b.x;q[1]=b.y;q[2]=b.z;}
                     float position[3];interp_eval3(b.move_interp,position);
                     b.vx=position[0]-b.x;b.vy=position[1]-b.y;b.vz=position[2]-b.z;
                     if(std::fabs(b.vx)>0.0001f || std::fabs(b.vy)>0.0001f)b.angle=std::atan2(b.vy,b.vx);
                     b.vz=0; // 4288ca
-                    time+=g_speed_scale;
+                    time+=timer_step;
                 }
                 break;
             }
             case 0x40: {
                 // 427f40: reflect at the selected sides, count one bounce
                 // per update (including a corner), then release the next ET.
-                const float width=(x.i[1]&0x20)?x.f[1]:384.0f;
-                const float height=(x.i[1]&0x20)?x.f[2]:448.0f;
+                const float local_width=(x.i[1]&0x20)?x.f[1]:384.0f;
+                const float local_height=(x.i[1]&0x20)?x.f[2]:448.0f;
+                const float width=g_bullet_bounce_width>0?g_bullet_bounce_width:local_width;
+                const float region_height=g_bullet_bounce_width>0?g_bullet_bounce_height:local_height;
                 if(b.x>-width*0.5f && b.x<width*0.5f &&
-                   b.y>224-height*0.5f && b.y<224+height*0.5f)break;
+                   b.y>224-region_height*0.5f && b.y<224+region_height*0.5f)break;
+                const float height=g_bullet_bounce_height>0?g_bullet_bounce_height:local_height;
+                const bool reflect=(x.i[1]&0x10)==0;
                 bool bounced=false;
-                if((x.i[1]&0x10)==0) {
-                    if((x.i[1]&1) && b.y<224-height*0.5f) {
-                        b.angle=bullet_turn_angle(-b.angle);b.y=448-height-b.y;bounced=true;
-                    }
-                    if((x.i[1]&2) && b.y>=224+height*0.5f) {
-                        b.angle=bullet_turn_angle(-b.angle);b.y=448+height-b.y;bounced=true;
-                    }
-                    if((x.i[1]&8) && b.x>=width*0.5f) {
-                        b.angle=bullet_turn_angle(-b.angle-3.14159265f);b.x=width-b.x;bounced=true;
-                    }
-                    if((x.i[1]&4) && b.x<-width*0.5f) {
-                        b.angle=bullet_turn_angle(-b.angle-3.14159265f);b.x=-width-b.x;bounced=true;
-                    }
+                if((x.i[1]&1) && b.y<224-height*0.5f) {
+                    if(reflect){b.angle=bullet_turn_angle(-b.angle);b.y=448-height-b.y;}
+                    bounced=true;
+                }
+                if((x.i[1]&2) && b.y>=224+height*0.5f) {
+                    if(reflect){b.angle=bullet_turn_angle(-b.angle);b.y=448+height-b.y;}
+                    bounced=true;
+                }
+                if((x.i[1]&8) && b.x>=width*0.5f) {
+                    if(reflect){b.angle=bullet_turn_angle(-b.angle-3.14159265f);b.x=width-b.x;}
+                    bounced=true;
+                }
+                if((x.i[1]&4) && b.x<-width*0.5f) {
+                    if(reflect){b.angle=bullet_turn_angle(-b.angle-3.14159265f);b.x=-width-b.x;}
+                    bounced=true;
                 }
                 if(x.f[0]>-990)b.speed=x.f[0];
                 bullet_polar(b.angle,b.speed,&b.vx);
@@ -1803,7 +1883,7 @@ static int bullet_player_collision(EnemyBullet& b,bool query) {
         if(collision!=2 || b.grazed)return collision;
         b.grazed=true;
         player_graze(b.x,b.y);
-        if(!card_manager_owned(Yuyuko) || ++g_graze_cancel_count%6!=0)return collision;
+        if(!g_graze_cancel_enabled || ++g_graze_cancel_count%6!=0)return collision;
         b.cancel_flag=1;
     }
     b.cancel_state=3;
@@ -2204,24 +2284,44 @@ static int32_t enemy_exec(void* host) {
         if(slot==0){e.flag|=0x100000;e.primary_anm_index=e.anm_index;e.primary_anm_script=e.primary_base_script=script;e.primary_anim_state=0;}
         break;
     }
-    case 307:case 308:case 338: {
-        // 430d30 case5 -> 488770: no Enemy position, original script layer,
-        // one initial update, then prepend to the ordinary ANM queue.
-        AnmResource* resource=enemy_anm_resource(e,arg_int(e,0));
-        AnmVm* vm=anm_vm_alloc(resource);
-        anm_vm_bind_script(vm,resource,arg_int(e,1));
-        vm->flags3|=0x1000u;
-        if(op!=308) {
-            vm->extra_x=e.x+(op==338?arg_float(e,2):0);
-            vm->extra_y=e.y+(op==338?arg_float(e,3):0);
-            vm->extra_z=e.z;
+    case 307:case 308:case 314:case 315:case 338:case 339: {
+        float x=e.x,y=e.y,angle=0.0f;
+        if(op==338) {
+            y+=arg_float(e,3);
+            x+=arg_float(e,2);
+            angle=arg_float(e,4);
         }
-        vm->rot_z=op==338?arg_float(e,4):0.0f;
-        anm_vm_update(vm);
-        vm->node_flags=2;
+        int file,script;
+        if(op==308 || op==339) {
+            file=arg_int(e,0);script=arg_int(e,1);
+        } else {
+            script=arg_int(e,1);file=arg_int(e,0);
+        }
+        AnmResource* resource=enemy_anm_resource(e,file);
+        anm_lock();
+        AnmVm* vm=anm_vm_alloc(resource);
+        anm_vm_bind_script(vm,resource,script);
+        vm->flags3|=0x1000u;
+        if(op!=308 && op!=339) {
+            vm->extra_x=x;vm->extra_y=y;vm->extra_z=e.z;
+        } else {
+            vm->extra_x=vm->extra_y=vm->extra_z=0;
+        }
+        vm->rot_z=angle;
+        anm_vm_update_self(vm);
+        vm->node_flags=op==314?0u:2u;
         anm_queue_add(vm);
-        g_cancel_effects.push_back(vm);
-        anm_manage_vm(vm,&g_cancel_effects.back());
+        anm_unlock();
+        anm_manage_vm(vm,nullptr);
+        if(op==315) {
+            vm->extra_x=e.x;vm->extra_y=e.y;vm->extra_z=e.z;
+            vm->rot_z=arg_float(e,2);vm->flags2|=4u;
+        }
+        register_effect(vm);
+        if(op==339) {
+            // 43149c/4314c3 re-read the count after each additional update.
+            for(int i=0;i<arg_int(e,2);++i)anm_vm_update_self(vm);
+        }
         break;
     }
     case 313:enemy_set_animation(e,arg_int(e,0),e.primary_base_script+5,e.anm_index);break;
@@ -2666,11 +2766,22 @@ static int32_t enemy_exec(void* host) {
         }
         laser::cancel_circle(e.x,e.y,radius,kind,1);break;
     }
-    case 624:{int i=arg_int(e,0),rank=g_difficulty<3?g_difficulty:3;float values[8];for(int n=0;n<8;n++)values[n]=arg_float(e,n+1);e.bullets[i].f01c=values[rank];*reinterpret_cast<float*>(&e.bullets[i].i020)=values[4+rank];break;}
-    case 625:{int i=arg_int(e,0),rank=g_difficulty<3?g_difficulty:3;int values[8];for(int n=0;n<8;n++)values[n]=arg_int(e,n+1);auto* raw=reinterpret_cast<uint8_t*>(&e.bullets[i]);*reinterpret_cast<int16_t*>(raw+0x46c)=int16_t(values[rank]);*reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(values[4+rank]);break;}
+    case 624:case 625: {
+        auto& slot=e.bullets[arg_int(e,0)];
+        const int rank=uint32_t(g_difficulty)<3u?g_difficulty:3;
+        if(op==624) {
+            slot.f01c=arg_float(e,1+rank);
+            *reinterpret_cast<float*>(&slot.i020)=arg_float(e,5+rank);
+        } else {
+            auto* raw=reinterpret_cast<uint8_t*>(&slot);
+            *reinterpret_cast<int16_t*>(raw+0x46c)=int16_t(arg_int(e,1+rank));
+            *reinterpret_cast<int16_t*>(raw+0x46e)=int16_t(arg_int(e,5+rank));
+        }
+        break;
+    }
     case 626: {
         const int slot=arg_int(e,0);const float angle=arg_float(e,1),radius=arg_float(e,2);
-        e.fire_offset[slot][0]=std::cos(angle)*radius;e.fire_offset[slot][1]=std::sin(angle)*radius;break;
+        bullet_polar(angle,radius,e.fire_offset[slot]);break;
     }
     case 627:*reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&e.bullets[arg_int(e,0)])+0x24)=arg_float(e,1);break;
     case 628: {
@@ -3069,12 +3180,9 @@ static void open_menu(IngameMenuReason reason) {
     g_menu_reason=reason;
     g_pause_speed=stage::g_speed_scale;stage::g_speed_scale=1;
     stage_session_set_paused(true);g_pause_started=std::chrono::steady_clock::now();
-    sound_pause_se();if(g_status.spell_id<0) {
-        bgm_pause();
-        if(reason==IngameMenuReason::GameOver){g_game_over_track=bgm_current_track();g_game_over_position=bgm_position();bgm_play(17);}
-    }
+    sound_pause_se();if(g_status.spell_id<0) bgm_pause();
     if(msg_active())msg_set_paused(true);
-    if(reason!=IngameMenuReason::GameOver)stage::stage_set_pause_vm_visible(false);
+    stage::stage_set_pause_vm_visible(false);
     const int credits=g_continue_credits; // 4cccd0, initialized by 4428d9 and consumed at 45a38a.
     ingame_menu_open(g_ingame_menu,reason,credits,-1);
     if(reason==IngameMenuReason::PracticeClear) {
@@ -3082,8 +3190,30 @@ static void open_menu(IngameMenuReason reason) {
            (replay_mode()==ReplayMode::Playback && (replay_info().mode_flags&3)==0))
             anm_queue_game_region(ingame_menu_background(g_ingame_menu));
     } else anm_copy_game_region(ingame_menu_background(g_ingame_menu));
+    if(reason==IngameMenuReason::Pause)stage_session_pause_shop();
 }
-void open_game_over() {open_menu(IngameMenuReason::GameOver);}
+void open_game_over() {
+    if(stage_session_parameter()==1) { // 458a45: the replay session returns directly.
+        app_context()->next_state=(app_context()->runtime_flags&0x800u)?2:4;
+        return;
+    }
+    g_menu_reason=IngameMenuReason::GameOver;
+    stage_session_set_paused(true);g_pause_started=std::chrono::steady_clock::now();
+    sound_pause_se();
+    sound_play_se(14);
+    const bool spell_practice=session().mode==GameMode::SpellPractice;
+    if(spell_practice)bgm_flush();else bgm_pause();
+    ingame_menu_open(g_ingame_menu,g_menu_reason,g_continue_credits,-1);
+    anm_copy_game_region(ingame_menu_background(g_ingame_menu));
+    if(!spell_practice) {
+        g_game_over_track=bgm_current_track();
+        g_game_over_position=bgm_position();
+        bgm_play(17);
+    }
+    g_pause_speed=stage::g_speed_scale;
+    stage::g_speed_scale=1;
+    platform_set_frame_wait_slot(1);
+}
 void open_replay_end() {
     if(replay_end_menu_opened())return; // 458900: an already-ended replay cannot reopen it.
     open_menu(IngameMenuReason::ReplayEnd);
@@ -3155,7 +3285,7 @@ ThreadStatus laser_update_task(void* ctx) {
     // 457a60: Extra ending playback exits directly on Escape, without Pause.
     if(app_context()->extra_ending_view>=0 && (input_state().pressed&ACTION_MENU_CANCEL)) {
         app_context()->extra_ending_view=-1;
-        app_context()->next_state=4;
+        app_context()->next_state=(app_context()->runtime_flags&0x800u)?2:4;
         return THREAD_CONTINUE;
     }
     if(ingame_menu_active(g_ingame_menu)) {

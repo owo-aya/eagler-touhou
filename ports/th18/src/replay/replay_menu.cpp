@@ -4,13 +4,17 @@
 #include <cstring>
 #include <vector>
 
+#include "core/app.h"
+#include "core/game_session.h"
 #include "core/input.h"
 #include "gameplay/score_data.h"
+#include "player/player.h"
 #include "presentation/anm.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "replay/replay.h"
 #include "replay/replay_date.h"
+#include "stage/ecl_vm.h"
 
 enum class ReplayPage { Enter, Slots, Stages, Name, Starting, Leaving };
 
@@ -25,7 +29,6 @@ struct ReplayMenu {
     int character;
     int name_length;
     char name[9];
-    ReplayInfo save_info;
     std::vector<ReplayEntry> entries;
     AnmVm* heading;
 };
@@ -60,13 +63,12 @@ void move_stage(ReplayMenu* menu, int direction) {
 
 void enter_name(ReplayMenu* menu) {
     menu->selected_slot = menu->row;
+    replay_finish_run(menu->mode == ReplayMenuMode::ClearSave);
     std::memcpy(menu->name, score_data().state + 0xc, 9);
     menu->name_length = 8;
     while (menu->name_length > 0 && menu->name[menu->name_length - 1] == ' ')
         --menu->name_length;
     menu->character = std::memcmp(menu->name, "        ", 8) == 0 ? 0 : 90;
-    replay_finish_run(menu->mode == ReplayMenuMode::ClearSave);
-    menu->save_info = replay_info();
     change_page(menu, ReplayPage::Name);
     sound_play_se(7);
 }
@@ -106,11 +108,10 @@ void update_name(ReplayMenu* menu, const FrameInput& input) {
             } else return;
         } else {
             sound_play_se(17);
-            if (replay_save(menu->row, menu->name)) {
-                std::memcpy(score_data().state + 0xc, menu->name, 9);
-                menu->entries = replay_list();
-                change_page(menu, ReplayPage::Slots);
-            }
+            replay_save(menu->row, menu->name, menu->mode == ReplayMenuMode::InGameSave);
+            replay_reload_slot(menu->entries, menu->row);
+            std::memcpy(score_data().state + 0xc, menu->name, 9);
+            change_page(menu, ReplayPage::Slots);
             sound_play_se(7);
         }
         if (menu->mode == ReplayMenuMode::InGameSave) return;
@@ -138,8 +139,8 @@ void draw_row(const ReplayMenu* menu, int slot, const ReplayInfo* info,
                          "User  -------- --/--/-- --:-- ------  ------- --- ---%%"), slot + 1);
         return;
     }
-    // 457d8c / 4681cf / 46ac8e use the full replay timestamp with _localtime64.
-    const std::tm time = replay_local_time(info->date);
+    // 457d8c / 4681cf / 46ac8e call 49b739, which is _gmtime32 over the low 32 bits.
+    const std::tm time = replay_gmtime32(info->date);
     const char* name = menu->page == ReplayPage::Name ? "        " : info->name;
     const bool spell = (info->mode_flags & 2) != 0;
     if (in_game) {
@@ -177,8 +178,14 @@ void draw_row(const ReplayMenu* menu, int slot, const ReplayInfo* info,
 ReplayMenu* replay_menu_create(ReplayMenuMode mode) {
     ReplayMenu* menu = new ReplayMenu{};
     menu->mode = mode;
-    menu->entries = replay_list();
+    if (mode == ReplayMenuMode::ClearSave) {
+        app_context()->current_stage = app_context()->start_stage = 8;
+        g_status.current_stage = g_status.start_stage = 8;
+        session().stage = 8;
+    }
+    menu->entries = replay_list(mode == ReplayMenuMode::Browse);
     menu->page = mode == ReplayMenuMode::InGameSave ? ReplayPage::Slots : ReplayPage::Enter;
+    if (mode == ReplayMenuMode::InGameSave) menu->timer = 1; // 457a78 advances the new state this frame.
     if (mode == ReplayMenuMode::Browse) {
         menu->row = g_return_slot % 25;
         menu->bank = g_return_slot / 25;
@@ -228,11 +235,15 @@ ReplayMenuResult replay_menu_update(ReplayMenu* menu) {
         }
         if (previous_row != menu->row) sound_play_se(10);
         if (previous_bank != menu->bank) sound_play_se(10);
-        if (input.pressed & (ACTION_BOMB | ACTION_MENU_CANCEL)) {
+        const bool confirm = (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) != 0;
+        const bool cancel = (input.pressed & (ACTION_BOMB | ACTION_MENU_CANCEL)) != 0;
+        if (menu->mode == ReplayMenuMode::InGameSave && confirm) {
+            enter_name(menu);
+        } else if (cancel) {
             sound_play_se(9);
             if (menu->mode == ReplayMenuMode::InGameSave) result.action = ReplayMenuAction::Back;
             else change_page(menu, ReplayPage::Leaving);
-        } else if (input.pressed & (ACTION_SHOT | ACTION_MENU_OK)) {
+        } else if (confirm) {
             if (menu->mode == ReplayMenuMode::Browse) {
                 menu->selected_slot = menu->bank * 25 + menu->row;
                 const ReplayEntry* entry = slot_entry(menu, menu->selected_slot);
@@ -266,7 +277,11 @@ ReplayMenuResult replay_menu_update(ReplayMenu* menu) {
             update_name(menu, input);
         break;
     case ReplayPage::Starting:
-        if (menu->timer == 2) text_loading_start(480.0f, 392.0f);
+        if (!stage::effect_manager_ready()) return result; // 467ef2: hold the selection timer.
+        if (menu->timer == 2) {
+            app_begin_loading_transition(); // 467f2a: publish the transition before ascii17.
+            text_loading_start(480.0f, 392.0f);
+        }
         if (menu->timer > 31) {
             g_return_slot = menu->selected_slot;
             replay_select(*slot_entry(menu,menu->selected_slot),menu->selected_stage+1);
@@ -275,10 +290,8 @@ ReplayMenuResult replay_menu_update(ReplayMenu* menu) {
         }
         break;
     case ReplayPage::Leaving:
-        if (menu->timer > 5) {
-            if (menu->mode == ReplayMenuMode::ClearSave) bgm_play(0);
+        if (menu->timer > 5)
             result.action = ReplayMenuAction::Back;
-        }
         break;
     }
     ++menu->timer;
@@ -328,7 +341,8 @@ void replay_menu_render(ReplayMenu* menu) {
         const float origin = (in_game ? 64.0f : 80.0f) + menu->row * 15.0f;
         const float target = in_game ? 224.0f : 240.0f;
         const float y = menu->timer < 10 ? origin + (target - origin) * menu->timer / 10.0f : target;
-        draw_row(menu, menu->row, &menu->save_info, nullptr, y, true);
+        const ReplayInfo& info = in_game ? replay_ingame_save_preview() : replay_info();
+        draw_row(menu, menu->row, &info, nullptr, y, true);
         if (in_game || menu->timer > 9) {
             const float name_x = in_game ? 102.0f : 112.0f;
             TextPos pos{name_x * 2.0f, y * 2.0f, 0};
