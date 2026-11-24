@@ -22,7 +22,7 @@ struct InputStep { uint32_t tick, bits; };
 struct Options {
     std::wstring original, candidate, game, original_user, candidate_user, load, save;
     uint32_t seed = 0x1234, limit = 0;
-    bool batch = false, observe = false, fast = false, live = false;
+    bool batch = false, observe = false, fast = false, live = false, offscreen = false;
     std::vector<InputStep> steps;
 };
 struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
@@ -269,6 +269,10 @@ void position_compare_windows() {
     RECT work;
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     const int half = (work.right - work.left) / 2;
+    // --offscreen: below every monitor, so nothing shows. The windows stay
+    // restored on the interactive desktop; minimizing or another desktop is not used.
+    const int screen_left = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    const int below = GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN) + 64;
     for (int i = 0; i < 2; ++i) {
         if (positioned[i]) continue;
         struct Search { DWORD pid; HWND window; } search{pids[i], nullptr};
@@ -283,12 +287,18 @@ void position_compare_windows() {
         if (!search.window) continue; // Startup input can precede window visibility.
         if (i == 0) original.window = search.window;
         RECT rect; GetWindowRect(search.window, &rect);
+        const int width = options.offscreen ? int(rect.right - rect.left)
+                                            : std::min(half, int(rect.right - rect.left));
+        const int height = options.offscreen ? int(rect.bottom - rect.top)
+                                             : std::min(int(work.bottom - work.top), int(rect.bottom - rect.top));
+        const int x = options.offscreen ? screen_left + 64 + i * (width + 64) : work.left + i * half;
+        const int y = options.offscreen ? below : work.top;
         // Own windows only. Queue positioning without waiting on the original's
         // debugger-held main thread; its next message pump applies the move.
-        SetWindowPos(search.window, nullptr, work.left + i * half, work.top,
-            std::min(half, int(rect.right - rect.left)),
-            std::min(int(work.bottom - work.top), int(rect.bottom - rect.top)),
+        SetWindowPos(search.window, nullptr, x, y, width, height,
             SWP_NOACTIVATE | SWP_NOZORDER | SWP_ASYNCWINDOWPOS);
+        if (options.offscreen) std::printf("OFFSCREEN %s window queued at (%d,%d) %dx%d\n",
+            i == 0 ? "original" : "candidate", x, y, width, height);
         positioned[i] = true;
     }
 }
@@ -1442,7 +1452,7 @@ int wmain(int argc, wchar_t** argv) {
             std::puts("compare18 [--original EXE] [--candidate EXE]\n"
                 "  [--original-user-dir DIR] [--candidate-user-dir DIR]\n"
                 "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N]\n"
-                "  [--limit FRAMES] [--batch] [--observe] [--fast] [--live]\n"
+                "  [--limit FRAMES] [--batch] [--observe] [--fast] [--live] [--offscreen]\n"
                 "Defaults: toolchains/game18/th18.exe and ports/th18/build/native/th18.exe;\n"
                 "separate compare-original/compare-candidate profiles beneath build/native.\n"
                 "Commands: s=one frame, c=continue until next difference, n N=run N frames,\n"
@@ -1454,6 +1464,7 @@ int wmain(int argc, wchar_t** argv) {
                 "Use --live --observe --compare-save INPUT to keep playing and save action changes plus the first difference.\n"
                 "Live keeps normal original pacing unless --fast is explicitly selected. Ctrl+C or closing a game ends both.\n"
                 "--fast removes original pacing waits and forces immediate Present without skipping A/B or comparisons.\n"
+                "--offscreen places both game windows below every monitor instead of side by side; they stay restored.\n"
                 "--observe continues after differences, printing the first raw difference and paired progress;\n"
                 "exact fields and pre-restore observations are retained. Exit 1 means a raw difference occurred.");
             return 0;
@@ -1470,10 +1481,11 @@ int wmain(int argc, wchar_t** argv) {
         else if (arg == L"--observe") options.observe = true;
         else if (arg == L"--fast") options.fast = true;
         else if (arg == L"--live") options.live = true;
+        else if (arg == L"--offscreen") options.offscreen = true;
     }
     if (options.original.empty() || options.candidate.empty() || options.original_user.empty() || options.candidate_user.empty()) {
         std::puts("compare18 --original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR\n"
-                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch] [--observe] [--fast] [--live]");
+                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch] [--observe] [--fast] [--live] [--offscreen]");
         return 2;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
