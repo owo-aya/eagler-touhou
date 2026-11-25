@@ -1289,8 +1289,8 @@ uint32_t laser_cancel_animation(float x,float y,float z,int script,bool rectangl
     return 0;
 }
 void player_graze(float x,float y) {
-    auto* graze=reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&g_status)+0x30);
-    graze[0]=std::min(graze[0]+1,99999999);graze[1]=std::min(graze[1]+1,99999999);
+    g_status.graze=std::min(g_status.graze+1,99999999);
+    g_status.graze_total=std::min(g_status.graze_total+1,99999999);
     auto* vm=anm_vm_alloc(g_effect_anm);vm->extra_x=(x+g_player->x)*0.5f;vm->extra_y=(y+g_player->y)*0.5f;
     anm_vm_bind_script(vm,g_effect_anm,24);vm->flags3|=0x1000u;vm->rot_z=0;
     anm_vm_update_self(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());

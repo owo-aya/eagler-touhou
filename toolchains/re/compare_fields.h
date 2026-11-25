@@ -20,7 +20,8 @@
     X(MenuState, "title.state") X(MenuSubstate, "title.substate") \
     X(SessionFlags, "session.flags") X(ReplayFrame, "replay.frame") \
     X(CardCount, "cards.count") X(SelectedCard, "cards.selected_id") \
-    X(LaserIdCounter, "laser.id_counter")
+    X(LaserIdCounter, "laser.id_counter") \
+    X(Graze, "status.graze") X(GrazeTotal, "status.graze_total")
 enum CompareField {
 #define X(id, name) Field##id,
     TH18_COMPARE_FIELDS(X)

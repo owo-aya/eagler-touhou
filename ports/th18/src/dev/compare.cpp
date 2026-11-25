@@ -123,6 +123,8 @@ void publish(ComparePhase phase) {
     f[FieldCardRngState] = card_rng().state;
     f[FieldCardRngCounter] = card_rng().counter;
     f[FieldScore] = g_status.score;
+    f[FieldGraze] = g_status.graze;
+    f[FieldGrazeTotal] = g_status.graze_total;
     f[FieldMoney] = g_status.money;
     f[FieldPower] = g_status.power;
     f[FieldLives] = g_status.lives;

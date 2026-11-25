@@ -311,7 +311,9 @@ struct GameStatusBlock {
     uint32_t score;
     int32_t difficulty;
     int32_t continues;
-    uint8_t unk_02c[0x0c];
+    uint32_t unk_02c;
+    int32_t graze;       // +0x30, reset at 44273a
+    int32_t graze_total; // +0x34, incremented alongside graze at 45e179
     int32_t spell_id;
     int32_t miss;
     uint8_t unk_040[8];

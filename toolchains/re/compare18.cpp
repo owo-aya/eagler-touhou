@@ -347,6 +347,8 @@ void capture(Snapshot& out, ComparePhase phase) {
     f[FieldCardRngState] = word(kCardRng) & 0xffff;
     f[FieldCardRngCounter] = word(kCardRng + 4);
     f[FieldScore] = word(kStatusScore);
+    f[FieldGraze] = word(kStatus + 0x30);
+    f[FieldGrazeTotal] = word(kStatus + 0x34);
     f[FieldMoney] = word(kStatusMoney);
     f[FieldPower] = word(kStatusPower);
     f[FieldLives] = word(kStatusLives);
@@ -657,7 +659,8 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     } else if (address == kFastPresentParameters) {
         // 473b20: the local parameter block is complete, before every
         // CreateDevice/Reset attempt. Success copies it back for direct Reset.
-        put(0x56ac70, word(0x56ac70) & ~0x80u); // 473b7e precedes the native IMMEDIATE interval write.
+        // Keep the native raster/QPC selection. It determines the A-queue
+        // call stack as well as presentation timing; ECL637 reuses its locals.
         put(ctx.Ebp - 0xc, 0x80000000u); // D3DPRESENT_INTERVAL_IMMEDIATE
     } else if (address == 0x471c86) {
         std::printf("ORIGINAL_DEVICE_REBUILD after_tick=%u cooperative=%08x platform_flags=%08x app_flags=%08x\n",
@@ -1476,9 +1479,13 @@ int run() {
             if (options.observe && (border_spawn_totals.original || border_spawn_totals.candidate) &&
                 ((current_original.replay_end_open && !previous_original.replay_end_open) ||
                  (current_candidate.replay_end_open && !previous_candidate.replay_end_open)))
-                std::printf("BORDER_REPLAY_END tick=%u original=%u candidate=%u original_frame=%u candidate_frame=%u\n",
+                std::printf("BORDER_REPLAY_END tick=%u original=%u candidate=%u original_frame=%u candidate_frame=%u "
+                    "score_div10=%u/%u graze=%u/%u graze_total=%u/%u\n",
                     original.tick, current_original.replay_end_open, current_candidate.replay_end_open,
-                    current_original.fields[FieldReplayFrame], current_candidate.fields[FieldReplayFrame]);
+                    current_original.fields[FieldReplayFrame], current_candidate.fields[FieldReplayFrame],
+                    current_original.fields[FieldScore], current_candidate.fields[FieldScore],
+                    current_original.fields[FieldGraze], current_candidate.fields[FieldGraze],
+                    current_original.fields[FieldGrazeTotal], current_candidate.fields[FieldGrazeTotal]);
             if (options.observe && (original.tick % 300 == 0 || original.tick == 1 ||
                     current_original.fields[FieldLives] != previous_original.fields[FieldLives] ||
                     current_candidate.fields[FieldLives] != previous_candidate.fields[FieldLives] ||
