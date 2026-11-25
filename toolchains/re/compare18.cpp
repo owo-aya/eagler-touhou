@@ -23,10 +23,13 @@ struct Options {
     std::wstring original, candidate, game, original_user, candidate_user, load, save;
     uint32_t seed = 0x1234, limit = 0;
     bool batch = false, observe = false, fast = false, live = false, offscreen = false;
+    bool display_60hz = false;
     std::vector<InputStep> steps;
 };
 struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
 constexpr uint32_t kFastPresentParameters = 0x473b98;
+constexpr uint32_t kAfterGetAdapterDisplayMode = 0x473e41;
+constexpr uint32_t kAfterGetDeviceCapsVrefresh = 0x473d27;
 struct Original {
     PROCESS_INFORMATION process{};
     HWND window = nullptr;
@@ -81,6 +84,7 @@ std::vector<CompareBorderSpawn> native_border_spawns, candidate_border_spawns;
 struct BorderSpawnTotals {
     unsigned long long original, candidate, paired;
     unsigned long long count_frames, order, branch, xy, z;
+    unsigned long long choices[2][2]; // [original far_selected][candidate far_selected]
 } border_spawn_totals;
 struct BorderGeometry {
     uint32_t tick, player, label;
@@ -656,6 +660,14 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
                 native_homing.angle_after = word(ctx.Esp + 8);
             }
         }
+    } else if (address == kAfterGetAdapterDisplayMode) {
+        // The D3DDISPLAYMODE starts at EBP-14h. Keep the driver's HRESULT in EAX.
+        const uint32_t refresh_address = ctx.Ebp - 0xc;
+        std::printf("DISPLAY_REFRESH source=GetAdapterDisplayMode physical=%u supplied=60\n", word(refresh_address));
+        put(refresh_address, 60);
+    } else if (address == kAfterGetDeviceCapsVrefresh) {
+        std::printf("DISPLAY_REFRESH source=GetDeviceCaps(VREFRESH) physical=%lu supplied=60\n", ctx.Eax);
+        ctx.Eax = 60;
     } else if (address == kFastPresentParameters) {
         // 473b20: the local parameter block is complete, before every
         // CreateDevice/Reset attempt. Success copies it back for direct Reset.
@@ -752,6 +764,9 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
             stop = true;
         } else if (original.started) {
             ++original.tick;
+            if ((options.display_60hz && original.tick == 1) || original.tick == border_geometry.tick)
+                std::printf("ORIGINAL_SCHEDULER tick=%u caller_return=%08x esp_mod16=%lu raster=%u\n",
+                    original.tick, word(ctx.Ebp + 4), ctx.Esp & 15u, (word(0x56ac70) >> 7) & 1u);
             if (cancel_active && original.tick == 33922) {
                 cancel_active = false;
                 for (auto& h : original.hooks)
@@ -805,7 +820,7 @@ bool next_original() {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
             // Preserve held Hook pointers while adding the one-frame diagnostics.
-            original.hooks.reserve(27 + _countof(border_sites));
+            original.hooks.reserve(29 + _countof(border_sites));
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -819,6 +834,10 @@ bool next_original() {
             add_hook(0x471c86);
             add_hook(border_spawn_2);
             add_hook(border_spawn_3);
+            if (options.display_60hz) {
+                add_hook(kAfterGetAdapterDisplayMode);
+                add_hook(kAfterGetDeviceCapsVrefresh);
+            }
             if (options.fast) {
                 add_hook(kFastPresentParameters);
             }
@@ -975,6 +994,7 @@ void compare_border_spawns() {
             continue;
         }
         ++totals.paired;
+        ++totals.choices[a.far_selected][b.far_selected];
         if (a.far_selected != b.far_selected && totals.branch++ == 0)
             std::printf("BORDER_BRANCH_DIFF tick=%u index=%u effect=%u laser=%u original=%s candidate=%s\n",
                 tick, i, a.effect, a.label, a.far_selected ? "far" : "near", b.far_selected ? "far" : "near");
@@ -1368,6 +1388,7 @@ int run() {
     std::memset(channel, 0, sizeof(*channel));
     launch(original.process, options.original, L"", true);
     launch(candidate, options.candidate, L"--compare-ipc " + std::to_wstring(pid) +
+        (options.display_60hz ? L" --display-60hz" : L"") +
         L" --game-dir \"" + options.game + L"\" --user-dir \"" + options.candidate_user + L"\"", false);
     std::printf("START original_pid=%lu candidate_pid=%lu; waiting for title input readiness\n",
         original.process.dwProcessId, candidate.dwProcessId); std::fflush(stdout);
@@ -1534,7 +1555,7 @@ int wmain(int argc, wchar_t** argv) {
             std::puts("compare18 [--original EXE] [--candidate EXE]\n"
                 "  [--original-user-dir DIR] [--candidate-user-dir DIR]\n"
                 "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N]\n"
-                "  [--limit FRAMES] [--batch] [--observe] [--fast] [--live] [--offscreen]\n"
+                "  [--limit FRAMES] [--batch] [--observe] [--fast] [--live] [--offscreen] [--display-60hz]\n"
                 "Defaults: toolchains/game18/th18.exe and ports/th18/build/native/th18.exe;\n"
                 "separate compare-original/compare-candidate profiles beneath build/native.\n"
                 "Commands: s=one frame, c=continue until next difference, n N=run N frames,\n"
@@ -1546,6 +1567,7 @@ int wmain(int argc, wchar_t** argv) {
                 "Use --live --observe --compare-save INPUT to keep playing and save action changes plus the first difference.\n"
                 "Live keeps normal original pacing unless --fast is explicitly selected. Ctrl+C or closing a game ends both.\n"
                 "--fast removes original pacing waits and forces immediate Present without skipping A/B or comparisons.\n"
+                "--display-60hz supplies 60 Hz for the D3D9 and GDI refresh queries in both Win32 games.\n"
                 "--offscreen places both game windows below every monitor instead of side by side; they stay restored.\n"
                 "--observe continues after differences, printing the first raw difference and paired progress;\n"
                 "exact fields and pre-restore observations are retained. Exit 1 means a raw difference occurred.");
@@ -1564,10 +1586,11 @@ int wmain(int argc, wchar_t** argv) {
         else if (arg == L"--fast") options.fast = true;
         else if (arg == L"--live") options.live = true;
         else if (arg == L"--offscreen") options.offscreen = true;
+        else if (arg == L"--display-60hz") options.display_60hz = true;
     }
     if (options.original.empty() || options.candidate.empty() || options.original_user.empty() || options.candidate_user.empty()) {
         std::puts("compare18 --original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR\n"
-                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch] [--observe] [--fast] [--live] [--offscreen]");
+                  "  [--compare-load INPUT] [--compare-save INPUT] [--compare-seed N] [--limit FRAMES] [--batch] [--observe] [--fast] [--live] [--offscreen] [--display-60hz]");
         return 2;
     }
     SetConsoleCtrlHandler(interrupt, TRUE);
@@ -1592,9 +1615,12 @@ int wmain(int argc, wchar_t** argv) {
     try { result = run(); }
     catch (const std::exception& e) { std::fprintf(stderr, "compare18: %s\n", e.what()); result = 2; }
     const auto& border = border_spawn_totals;
-    if (border.original || border.candidate)
+    if (border.original || border.candidate) {
         std::printf("BORDER_TOTALS original=%llu candidate=%llu paired=%llu count_diff_frames=%llu order_diffs=%llu branch_diffs=%llu xy_diffs=%llu z_diffs=%llu\n",
             border.original, border.candidate, border.paired, border.count_frames, border.order, border.branch, border.xy, border.z);
+        std::printf("BORDER_CHOICES near_near=%llu near_far=%llu far_near=%llu far_far=%llu\n",
+            border.choices[0][0], border.choices[0][1], border.choices[1][0], border.choices[1][1]);
+    }
     cleanup();
     return result;
 }

@@ -4,6 +4,7 @@
 
 void compare_parse_command_line();
 bool compare_enabled();
+int compare_display_refresh(int reported_hz);
 // Main-loop pacing only: MenuReady publish blocks through seed sync and final resume.
 bool compare_unpaced();
 uint32_t compare_input();

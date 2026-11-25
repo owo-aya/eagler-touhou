@@ -181,14 +181,14 @@ bool gfx_init(void* native_window) {
     pp.BackBufferHeight = 480;
     // 473df0/473b20: non-60Hz desktops and wait mode 3 use QPC.
     HDC dc=GetDC(hwnd);
-    const int refresh=GetDeviceCaps(dc,VREFRESH);
+    const int refresh=compare_display_refresh(GetDeviceCaps(dc,VREFRESH));
     ReleaseDC(hwnd,dc);
     const auto& cfg=storage_config();
     D3DDISPLAYMODE adapter_mode{};
     g_d3d->GetAdapterDisplayMode(D3DADAPTER_DEFAULT,&adapter_mode);
     // 473e69 and 473d36 each clear the native raster bit on a non-60Hz result.
     g_raster_wait=cfg.data[0x48]==0 && cfg.data[0x4d]==2 &&
-                  adapter_mode.RefreshRate==60 && refresh==60;
+                  compare_display_refresh(adapter_mode.RefreshRate)==60 && refresh==60;
     // 473fea always enters 473b20: its final parameters select ONE at 60Hz.
     pp.PresentationInterval=compare_enabled() || cfg.data[0x4d]==3 || refresh!=60 ?
         D3DPRESENT_INTERVAL_IMMEDIATE:D3DPRESENT_INTERVAL_ONE;
@@ -227,7 +227,7 @@ static bool reset_device() {
 void gfx_set_display_mode(bool fullscreen, int width, int height) {
     // 473b20 selects the final interval on startup and subsequent mode changes.
     HDC dc=GetDC(g_hwnd);
-    const int refresh=GetDeviceCaps(dc,VREFRESH);
+    const int refresh=compare_display_refresh(GetDeviceCaps(dc,VREFRESH));
     ReleaseDC(g_hwnd,dc);
     if(refresh!=60 || storage_config().data[0x4d]==3)g_raster_wait=false;
     g_present.PresentationInterval=compare_enabled() ||

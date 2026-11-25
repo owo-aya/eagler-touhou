@@ -3,6 +3,7 @@
 // The browser runs with the Windows development controller disconnected.
 void compare_parse_command_line() {}
 bool compare_enabled() { return false; }
+int compare_display_refresh(int reported_hz) { return reported_hz; }
 bool compare_unpaced() { return false; }
 uint32_t compare_input() { return 0; }
 bool compare_device_input() { return false; }

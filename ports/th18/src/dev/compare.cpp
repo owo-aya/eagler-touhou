@@ -26,6 +26,7 @@
 
 namespace {
 bool enabled;
+bool display_60hz;
 volatile bool started, quitting;
 uint32_t tick, input;
 HANDLE ready, resume, controller, mapping;
@@ -304,11 +305,14 @@ void compare_parse_command_line() {
             load_checkpoint_resume = CreateEventW(nullptr, FALSE, FALSE, nullptr);
             load_quit = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             enabled = true;
+        } else if (wcscmp(argv[i], L"--display-60hz") == 0) {
+            display_60hz = true;
         }
     }
     LocalFree(argv);
 }
 bool compare_enabled() { return enabled; }
+int compare_display_refresh(int reported_hz) { return enabled && display_60hz ? 60 : reported_hz; }
 // Only the main-loop QPC entry reads this; it cannot run again until
 // publish(MenuReady) returns after seed synchronization and the final resume.
 bool compare_unpaced() { return enabled && started; }
