@@ -26,7 +26,7 @@ namespace stage {
 bool shop_active();
 int32_t enemy_count();
 void spawn_item(int32_t kind,const float* position,float angle,float speed,int32_t delay);
-int cancel_enemy_bullets_circle(float x,float y,float radius,int kind);
+int cancel_enemy_bullets_circle(float x,float y,float radius,int kind,int laser_frame_depth=0);
 // 429370 only; Bomb supplies its own laser drop mode and immunity handling.
 // cancel_flag is +678: queue label 3 on the independent disappearance VM.
 int cancel_ordinary_bullets_circle(float x,float y,float radius,int kind,int cancel_flag=0);
@@ -41,7 +41,7 @@ void psyco_reflect_bullets(float x,float y,int timer);
 void miko_flash_cancel();
 int kaname_cancel_bullets(float x,float y);
 void cancel_bullet_point(float x,float y,float z,int kind);
-void laser_cancel_effect(float x,float y,float z,int kind,int type,int color,bool rectangle);
+uint32_t laser_cancel_effect(float x,float y,float z,int kind,int type,int color,bool rectangle);
 void player_graze(float x,float y);
 void fire_enemy_bullet_slot(const bullet::Slot& slot);
 int bullet_sprite_for_vm(const AnmVm* vm,int logical);

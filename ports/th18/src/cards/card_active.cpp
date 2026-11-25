@@ -278,7 +278,7 @@ void card_active_update(AbilityCard* card) {
             if (card->unk_24 < 10) {
                 const float* pos = effect_position(card);
                 const float radius = 30 + 4 * card->unk_28;
-                stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 4);
+                stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 4, 0x70); // 40f02a
             }
             if (card->unk_24 > 40) {
                 // 40f038: natural completion keeps the state clock running.
@@ -360,7 +360,7 @@ void card_active_update(AbilityCard* card) {
             if (card->extra_54 != 0) {
                 if (AnmVm* vm = visual_for(card)) {
                     const float radius = vm->scale_x * 50;
-                    stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0);
+                    stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0, 0x90); // 40df9e
                     PlayerBullet* circle = *reinterpret_cast<PlayerBullet**>(raw + 0xbc);
                     std::memcpy(circle->motion, pos, 12);
                     circle->hit_radius = radius;
@@ -442,7 +442,7 @@ void card_active_update(AbilityCard* card) {
             player_invulnerability(g_player, 2);
             const float* pos = effect_position(card);
             const float radius = vm->scale_x * 96;
-            stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0);
+            stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0, 0x80); // 40fa0e
             (*reinterpret_cast<PlayerBullet**>(reinterpret_cast<uint8_t*>(card) + 0x68))->hit_radius = radius;
             if (card->unk_24 > 600) {
                 card->extra_54 = 2;
@@ -470,7 +470,7 @@ void card_active_update(AbilityCard* card) {
         if (card->id == Riceball) {
             if (AnmVm* vm = visual_for(card)) {
                 move_visual(vm, &g_player->x);
-                stage::cancel_enemy_bullets_circle(g_player->x, g_player->y, 48, 0);
+                stage::cancel_enemy_bullets_circle(g_player->x, g_player->y, 48, 0, 0x70); // 410bbb
             } else card->unk_1c = 0;
         }
         break;
@@ -483,7 +483,7 @@ void card_active_update(AbilityCard* card) {
             card->flags_50 |= 0x20;
             const float* pos = effect_position(card);
             if (card->id == Bassdrum) {
-                stage::cancel_enemy_bullets_circle(pos[0], pos[1], 34 + card->unk_28, 0);
+            stage::cancel_enemy_bullets_circle(pos[0], pos[1], 34 + card->unk_28, 0, 0x70); // 41015c
             } else {
                 if (AnmVm* vm = visual_for(card)) move_visual(vm, pos);
                 stage::psyco_reflect_bullets(pos[0], pos[1], card->unk_24);

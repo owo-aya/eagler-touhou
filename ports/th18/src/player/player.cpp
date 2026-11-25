@@ -2034,8 +2034,8 @@ void player_update(Player* p) {
         for (auto& point:p->trail) { point[0]=p->x_sub; point[1]=p->y_sub; }
         if (p->timer_state<30) {
             const float radius=float(p->timer_state)*512.0f/30.0f+64.0f;
-            laser::cancel_circle(p->respawn_x,p->respawn_y,radius,0,1);
-            laser::cancel_circle(p->respawn_x,p->respawn_y,radius*0.25f,0,0);
+            laser::cancel_circle(p->respawn_x,p->respawn_y,radius,0,1,0x90); // 45bfc7
+            laser::cancel_circle(p->respawn_x,p->respawn_y,radius*0.25f,0,0,0x90); // 45bfdf
         } else {
             // 45bf45: spell 0x60 also removes delayed bullets within 128 pixels.
             SpellManager* spell=spell_manager();

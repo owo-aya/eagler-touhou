@@ -1,12 +1,14 @@
 #include "projectiles/laser.h"
 
 #include <algorithm>
+#include <bit>
 #include "dev/compare.h"
 #include "stage/ecl_vm.h"
 #include <cmath>
 #include <cstring>
 #include <vector>
 
+#include "core/frame.h"
 #include "core/rng.h"
 #include "core/x87.h"
 #include "platform/gfx.h"
@@ -212,10 +214,26 @@ void line_extras(Laser& l) {
     }while(completed);
 }
 
-int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect) {
+// The direct ECL637 callback reads ESP+24/+30/+3c as floats. Earlier native
+// circle cancellations on the same A-queue pass can write those exact words.
+// Device polling and the Windows ANM lock can also supply words (G38).
+struct BorderStackWords {
+    float far_z{},near_z{},direction_z{};
+};
+BorderStackWords& ecl_border_stack() {
+    static uint32_t frame;
+    static BorderStackWords words;
+    if(frame!=frame_count()) {
+        frame=frame_count();
+        words={};
+    }
+    return words;
+}
+
+int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect,int aligned_depth=0) {
     if(respect && l.immune!=0)return 0;
     const bool line=l.kind==Type::Line;
-    if(line?l.length<16:rectangle?l.length<16:l.length<=16)return 0;
+    if(rectangle && l.length<16)return 0;
     std::vector<bool> hit;
     const float old_x=l.x,old_y=l.y;
     float offset[2];polar(l.angle,8,offset);
@@ -235,7 +253,9 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         rect_x=offset[0]+rect_x;rect_y=offset[1]+rect_y;
         rect_step_x=offset[0]+offset[0];rect_step_y=offset[1]+offset[1];
     }
+    float last_sample_y=py;
     for(float step=8;rectangle?step+8<=l.length:line?step-8<16*std::floor(l.length/16):step+8<l.length;step+=16) {
+        last_sample_y=py;
         const float dx=x-px,dy=y-py;
         const bool inside=rectangle? -a*0.5f<=rect_x && rect_x<=a*0.5f && -b*0.5f<=rect_y && rect_y<=b*0.5f:dx*dx+dy*dy<=a*a;
         hit.push_back(inside);
@@ -247,10 +267,33 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
                 stage::cancel_bullet_point(px,py,0,kind);
                 if(px+32>-192 && px-32<192 && py+32>0 && py-32<448)
                     stage::laser_cancel_animation(px,py,0,l.type,l.color,false);
-            } else stage::laser_cancel_effect(px,py,0,kind,l.type,l.color,rectangle);
+            } else {
+                const uint32_t handle=stage::laser_cancel_effect(px,py,0,kind,l.type,l.color,rectangle);
+                // 44bfdd passes this Line local to the ANM queue as its ID destination.
+                if(aligned_depth==0x90 && l.type>=18 && l.type<=31)
+                    ecl_border_stack().direction_z=std::bit_cast<float>(handle);
+            }
         }
         px+=step_x;py+=step_y;
         if(rectangle){rect_x+=rect_step_x;rect_y+=rect_step_y;}
+    }
+    // At the observed 401355 scheduler alignment (ESP mod 16 = 4), its
+    // aligned ESP minus aligned_depth is the aligned 44bd00/44e050 frame.
+    // Their initial sample is written even if the length admits no steps.
+    if(aligned_depth==0x70) {
+        auto& words=ecl_border_stack();
+        words.far_z=line?px:py;
+        words.direction_z=old_x;
+        if(line && !hit.empty())words.near_z=px;
+    } else if(aligned_depth==0x80) {
+        auto& words=ecl_border_stack();
+        if(line)words.far_z=0;
+        words.near_z=old_y;
+        words.direction_z=last_sample_y;
+    } else if(aligned_depth==0x90) {
+        auto& words=ecl_border_stack();
+        words.far_z=l.z;
+        words.near_z=0;
     }
     const int count=int(std::count(hit.begin(),hit.end(),true));if(count==0)return 0;
     size_t first=0;while(first<hit.size() && hit[first])++first;
@@ -279,6 +322,11 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
             LineArgs part{};
             if(line)part=l.line;
             part.pos[0]=float(begin)*step_x+old_x;part.pos[1]=old_y+step_y*float(begin);part.pos[2]=l.z;
+            if(!line) {
+                // 44e624/44e632 write the residual origin before the viewport test.
+                if(aligned_depth==0x70)ecl_border_stack().near_z=part.pos[0];
+                if(aligned_depth==0x80)ecl_border_stack().far_z=part.pos[1];
+            }
             part.max_length=part.start_length=float((i-begin)*16);
             if(!line) {
                 part.angle=l.angle;part.end_travel=l.infinite.max_length-float(begin*16);part.width=l.width;part.speed=8;part.type=l.type;part.color=l.color;
@@ -780,7 +828,7 @@ void clear_phase_lasers() {
         laser.outside=0;laser.immune=0;clear_one(laser,1);object=next;
     }
 }
-int cancel_circle(float x,float y,float radius,int32_t kind,int respect) {
+int cancel_circle(float x,float y,float radius,int32_t kind,int respect,int aligned_depth) {
     const uint32_t source=compare_cancel_source();
     const uint32_t boundary=source==0?0:1;
     if(compare_cancel_boundary(boundary)) {
@@ -793,7 +841,7 @@ int cancel_circle(float x,float y,float radius,int32_t kind,int respect) {
     int count=0;for(Object* n=manager->head;n;){Object* next=n->next;
         auto& l=*static_cast<Laser*>(n);
         if(n->state!=1 && l.kind!=Type::Beam) {
-            count+=l.kind==Type::Curve?cancel_curve(l,x,y,radius,0,0,kind,false,respect):cancel_axis(l,x,y,radius,0,0,kind,false,respect);
+            count+=l.kind==Type::Curve?cancel_curve(l,x,y,radius,0,0,kind,false,respect):cancel_axis(l,x,y,radius,0,0,kind,false,respect,aligned_depth);
         }
         n=next;
     }
@@ -881,18 +929,24 @@ static bool border_intersections(const Object& object,float* near_point,float* f
 }
 
 // 439020 / 4391a0 (ECL637): the native list includes every laser type.
-void spawn_extra_border_enemies(int effect) {
+void spawn_extra_border_enemies(int effect,bool from_ecl637) {
+    // 42ffe4 invokes a registered callback at a different native stack depth.
+    BorderStackWords registered_words;
+    auto& words=from_ecl637?ecl_border_stack():registered_words;
     for(Object* object=manager->head;object;object=object->next) {
         float near_point[2],far_point[2],direction[2];
         if(!border_intersections(*object,near_point,far_point))continue;
         // 43a2b0 uses x87 FSINCOS here, separately from 404080's double trig.
         polar(object->angle,1.0f,direction);
-        // G38 remains incomplete: the native dot and SpawnArgs also consume
-        // unwritten near/far/direction Z words from the original call stack.
-        const float* selected=(far_point[1]-object->y)*direction[1]+
-                              (far_point[0]-object->x)*direction[0]>=1.0f?far_point:near_point;
+        const float xy=(far_point[1]-object->y)*direction[1]+(far_point[0]-object->x)*direction[0];
+        const float dot=xy+(words.far_z-object->z)*words.direction_z;
+        const float* selected=near_point;
+        if(dot>=1.0f) {
+            selected=far_point;
+            words.near_z=words.far_z; // 439109 / 439289 also copy the third word.
+        }
         stage::SpawnArgs args{};
-        args.x=selected[0];args.y=selected[1];args.health=10000;
+        args.x=selected[0];args.y=selected[1];args.arg2=std::bit_cast<int32_t>(words.near_z);args.health=10000;
         stage::create_enemy(effect==2?"BossCard6_et":"BossCard6_et2",args);
     }
 }

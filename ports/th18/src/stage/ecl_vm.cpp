@@ -925,7 +925,7 @@ static int32_t enemy_update(Enemy& e) {
             }
         }
     } else if(e.special_callback==2 || e.special_callback==3) {
-        laser::spawn_extra_border_enemies(e.special_callback);
+        laser::spawn_extra_border_enemies(e.special_callback,false);
     } else if(e.special_callback==4) {
         // 439320: triggering bullets activate the waiting field's ET8 once.
         const float radius=*reinterpret_cast<float*>(&e.var[5]);
@@ -1275,11 +1275,11 @@ void cancel_bullet_point(float x,float y,float z,int kind) {
         }
     }
 }
-void laser_cancel_effect(float x,float y,float z,int kind,int type,int color,bool rectangle) {
+uint32_t laser_cancel_effect(float x,float y,float z,int kind,int type,int color,bool rectangle) {
     cancel_bullet_point(x,y,z,kind);
-    laser_cancel_animation(x,y,z,type,color,rectangle);
+    return laser_cancel_animation(x,y,z,type,color,rectangle);
 }
-void laser_cancel_animation(float x,float y,float z,int type,int color,bool rectangle) {
+uint32_t laser_cancel_animation(float x,float y,float z,int type,int color,bool rectangle) {
     int script=-1;
     if(type<0x12 || type==0x22 || type==0x26)script=209+color*2;
     else if(type>=18 && type<(rectangle?31:32))script=257+color*2;
@@ -1287,9 +1287,13 @@ void laser_cancel_animation(float x,float y,float z,int type,int color,bool rect
     if(script>=0) {
         auto* vm=anm_vm_alloc(g_bullet_anm);vm->extra_x=x;vm->extra_y=y;vm->extra_z=z;
         anm_vm_bind_script(vm,g_bullet_anm,script);vm->flags3|=0x1000u;vm->rot_z=0;
-        anm_vm_update_self(vm);anm_queue_add(vm);anm_manage_vm(vm,nullptr);
+        anm_vm_update_self(vm);
+        const uint32_t handle=anm_queue_add(vm);
+        anm_manage_vm(vm,nullptr);
         if(rectangle)register_effect(vm);
+        return handle;
     }
+    return 0;
 }
 void player_graze(float x,float y) {
     auto* graze=reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&g_status)+0x30);
@@ -1316,9 +1320,9 @@ int cancel_ordinary_bullets_circle(float x,float y,float radius,int kind,int can
     }
     return count;
 }
-int cancel_enemy_bullets_circle(float x,float y,float radius,int kind) {
+int cancel_enemy_bullets_circle(float x,float y,float radius,int kind,int laser_frame_depth) {
     const int count=cancel_ordinary_bullets_circle(x,y,radius,kind);
-    return count+laser::cancel_circle(x,y,radius,kind);
+    return count+laser::cancel_circle(x,y,radius,kind,0,laser_frame_depth);
 }
 bool cancel_one_enemy_bullet(float x,float y,float radius,int kind) {
     for(auto* entry:g_enemy_bullets) {
@@ -2799,7 +2803,7 @@ static int32_t enemy_exec(void* host) {
         *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&e)+0x6818)=0;break;
     case 637: {
         const int effect=arg_int(e,0);
-        if(effect==2 || effect==3)laser::spawn_extra_border_enemies(effect);
+        if(effect==2 || effect==3)laser::spawn_extra_border_enemies(effect,true);
         break;
     }
     case 638: {
