@@ -243,6 +243,17 @@ float integer_stack_word(size_t value) {
     return std::bit_cast<float>(static_cast<uint32_t>(value));
 }
 
+// T is the original ESP before 401355. Each caller aligns T - stack_bytes
+// down to 16. The direct WinMain scheduler has T eight bytes higher, which
+// moves ECL637's aligned frame by 16. Express both layouts against its slots.
+int border_cancel_depth(int stack_bytes) {
+    if(stack_bytes==0)return 0;
+    const bool raster=gfx_raster_wait();
+    const int scheduler_remainder=raster?12:4;
+    const int aligned=(stack_bytes+15-scheduler_remainder)&~15;
+    return aligned+(raster?16:0);
+}
+
 int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect,int aligned_depth=0) {
     if(respect && l.immune!=0)return 0;
     const bool line=l.kind==Type::Line;
@@ -251,7 +262,7 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         words.far_z=l.z;
         words.near_z=0;
     } else if(aligned_depth==0xa0) {
-        // 44aee7 / 44d33a: the high lane of the rectangle sample vector is zero.
+        // 44be05/44e167 and 44aee7/44d33a clear the fourth sample lane.
         ecl_border_stack().far_z=0;
     }
     if(rectangle && l.length<16)return 0;
@@ -288,8 +299,13 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
             if(!line && !rectangle) {
                 // 44e050 requests the reward before testing the animation bounds.
                 stage::cancel_bullet_point(px,py,0,kind);
-                if(px+32>-192 && px-32<192 && py+32>0 && py-32<448)
-                    stage::laser_cancel_animation(px,py,0,animation,false);
+                if(px+32>-192 && px-32<192 && py+32>0 && py-32<448) {
+                    const uint32_t handle=stage::laser_cancel_animation(px,py,0,animation,false);
+                    if(aligned_depth==0xa0 && (l.type<18 || l.type==34 || l.type==38))
+                        ecl_border_stack().direction_z=std::bit_cast<float>(handle); // 44e52f
+                    if(aligned_depth==0xb0 && (l.type==32 || l.type==33))
+                        ecl_border_stack().far_z=std::bit_cast<float>(handle); // 44e32f
+                }
             } else {
                 const uint32_t handle=stage::laser_cancel_effect(px,py,0,kind,animation,rectangle);
                 // 44bfdd / 44b1f5 / 44d645 pass this local to the ANM queue.
@@ -297,7 +313,7 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
                     l.type>=31 && l.type<=33:l.type>=18 && l.type<=31;
                 if(aligned_depth==0x90 && id_in_direction_slot)
                     ecl_border_stack().direction_z=std::bit_cast<float>(handle);
-                // 44b285 / 44d6d5 put the first rectangle ANM variant in +88h.
+                // 44c06a (Line circle), 44b285/44d6d5 (rectangle).
                 if(aligned_depth==0xa0 && (l.type<18 || l.type==34 || l.type==38))
                     ecl_border_stack().near_z=std::bit_cast<float>(handle);
             }
@@ -305,9 +321,7 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         px+=step_x;py+=step_y;
         if(rectangle){rect_x+=rect_step_x;rect_y+=rect_step_y;}
     }
-    // At the observed 401355 scheduler alignment (ESP mod 16 = 4), its
-    // aligned ESP minus aligned_depth is the aligned 44bd00/44e050 frame.
-    // Their initial sample is written even if the length admits no steps.
+    // The circle routines write their first sample even for a short axis.
     const size_t count=std::count(hit.begin(),hit.end(),true);
     if(aligned_depth==0x50) {
         auto& words=ecl_border_stack();
@@ -331,6 +345,18 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         if(line)words.far_z=0;
         words.near_z=old_y;
         words.direction_z=last_sample_y;
+    } else if(aligned_depth==0x6f0) {
+        // 4359f8 (ECL615/616): the slots overlap the 512-byte hit array.
+        auto hit_word=[&](size_t offset) {
+            uint32_t bits=0;
+            for(size_t i=0;i<4 && offset+i<hit.size();++i)
+                bits|=uint32_t(hit[offset+i])<<(8*i);
+            return std::bit_cast<float>(bits);
+        };
+        auto& words=ecl_border_stack();
+        words.far_z=hit_word(0x1d4);
+        words.near_z=hit_word(0x1e0);
+        words.direction_z=hit_word(0x1ec);
     }
     if(count==0)return 0;
     size_t first=0;while(first<hit.size() && hit[first])++first;
@@ -360,10 +386,17 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
             do {++i;}while(i<hit.size() && !hit[i]);
             // 44c2e1 saves the Line end index; 44e5f3 saves the Infinite run length.
             if(aligned_depth==0x50)ecl_border_stack().far_z=integer_stack_word(line?i:i-begin);
+            if(line && aligned_depth==0xb0) {
+                // 44c2ea copies the Line template before testing retained length.
+                auto& words=ecl_border_stack();
+                words.near_z=l.line.pos[0];
+                words.direction_z=l.line.angle;
+            }
             if(line && (i-begin)*16<=24)continue;
             LineArgs part{};
             if(line)part=l.line;
             part.pos[0]=float(begin)*step_x+old_x;part.pos[1]=old_y+step_y*float(begin);part.pos[2]=l.z;
+            if(line && aligned_depth==0xb0)ecl_border_stack().near_z=part.pos[0]; // 44c357
             if(!line) {
                 // 44e624/44e632 write the residual origin before the viewport test.
                 if(aligned_depth==0x70)ecl_border_stack().near_z=part.pos[0];
@@ -374,7 +407,14 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
                 part.angle=l.angle;part.end_travel=l.infinite.max_length-float(begin*16);part.width=l.width;part.speed=8;part.type=l.type;part.color=l.color;
                 if(rectangle){part.flags=(l.infinite.flags>>1)&1;part.se=part.transform_se=-1;}
             }
-            if(line || rectangle || (part.pos[0]+32>-192 && part.pos[0]-32<192 && part.pos[1]+32>0 && part.pos[1]-32<448))create_laser(0,&part);
+            if(line || rectangle || (part.pos[0]+32>-192 && part.pos[0]-32<192 && part.pos[1]+32>0 && part.pos[1]-32<448)) {
+                if(!line && aligned_depth==0xb0) {
+                    auto& words=ecl_border_stack();
+                    words.near_z=part.pos[0]; // 44e705
+                    words.direction_z=part.angle; // 44e713
+                }
+                create_laser(0,&part);
+            }
         }
     }
     return count;
@@ -870,7 +910,8 @@ void clear_phase_lasers() {
         laser.outside=0;laser.immune=0;clear_one(laser,1);object=next;
     }
 }
-int cancel_circle(float x,float y,float radius,int32_t kind,int respect,int aligned_depth) {
+int cancel_circle(float x,float y,float radius,int32_t kind,int respect,int stack_bytes) {
+    const int aligned_depth=border_cancel_depth(stack_bytes);
     const uint32_t source=compare_cancel_source();
     const uint32_t boundary=source==0?0:1;
     if(compare_cancel_boundary(boundary)) {
@@ -896,7 +937,8 @@ int cancel_circle(float x,float y,float radius,int32_t kind,int respect,int alig
     }
     return count;
 }
-int cancel_rectangle(float x,float y,float w,float h,float angle,int respect,int aligned_depth) {
+int cancel_rectangle(float x,float y,float w,float h,float angle,int respect,int stack_bytes) {
+    const int aligned_depth=border_cancel_depth(stack_bytes);
     int count=0;for(Object* n=manager->head;n;){Object* next=n->next;auto& l=*static_cast<Laser*>(n);
         if(n->state!=1 && (n->flags&1) && l.kind!=Type::Beam)count+=l.kind==Type::Curve?cancel_curve(l,x,y,w,h,angle,0,true,respect):cancel_axis(l,x,y,w,h,angle,0,true,respect,aligned_depth);
         n=next;

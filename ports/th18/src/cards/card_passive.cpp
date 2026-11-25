@@ -401,7 +401,7 @@ void card_passive_player_update(AbilityCard* card) {
             const auto* position = reinterpret_cast<const float*>(bullet->motion);
             // 40a560 / 40da80: ordinary bullets first, then lasers with immunity respected.
             stage::cancel_ordinary_bullets_circle(position[0], position[1], bullet->hit_radius, 0);
-            laser::cancel_circle(position[0], position[1], bullet->hit_radius, 0, 1, 0x70); // 40a5fb / 40db1b
+            laser::cancel_circle(position[0], position[1], bullet->hit_radius, 0, 1, 0xa4); // 40a5fb / 40db1b (A17, player slot 9)
             if (card->unk_24 >= 60) {
                 card->extra_54 = 0;
                 bomb_set_card_active(false);

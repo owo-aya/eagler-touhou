@@ -1296,7 +1296,7 @@ void player_graze(float x,float y) {
     anm_vm_update_self(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
     sound_play_se_at(42,x);
 }
-int kaname_cancel_bullets(float x,float y) {return cancel_enemy_bullets_circle(x,y,18,0,0x70);} // 40eb41
+int kaname_cancel_bullets(float x,float y) {return cancel_enemy_bullets_circle(x,y,18,0,0x74);} // 40eb41
 void cancel_delayed_enemy_bullets_circle(float x,float y,float radius,int kind) {
     for(auto* entry:g_enemy_bullets) {
         auto& b=*entry;
@@ -1313,9 +1313,9 @@ int cancel_ordinary_bullets_circle(float x,float y,float radius,int kind,int can
     }
     return count;
 }
-int cancel_enemy_bullets_circle(float x,float y,float radius,int kind,int laser_frame_depth) {
+int cancel_enemy_bullets_circle(float x,float y,float radius,int kind,int laser_stack_bytes) {
     const int count=cancel_ordinary_bullets_circle(x,y,radius,kind);
-    return count+laser::cancel_circle(x,y,radius,kind,0,laser_frame_depth);
+    return count+laser::cancel_circle(x,y,radius,kind,0,laser_stack_bytes);
 }
 bool cancel_one_enemy_bullet(float x,float y,float radius,int kind) {
     for(auto* entry:g_enemy_bullets) {
@@ -1347,9 +1347,9 @@ void cancel_ordinary_bullets_rectangle(float x,float y,float width,float height,
         }
     }
 }
-void cancel_enemy_bullets_rectangle(float x,float y,float width,float height,float angle,int kind,int laser_frame_depth) {
+void cancel_enemy_bullets_rectangle(float x,float y,float width,float height,float angle,int kind,int laser_stack_bytes) {
     cancel_ordinary_bullets_rectangle(x,y,width,height,angle,kind);
-    laser::cancel_rectangle(x,y,width,height,angle,0,laser_frame_depth);
+    laser::cancel_rectangle(x,y,width,height,angle,0,laser_stack_bytes);
 }
 void set_enemy_bullets_frozen(bool frozen) {
     for(auto* b:g_enemy_bullets)b->frozen=frozen;
@@ -2761,7 +2761,7 @@ static int32_t enemy_exec(void* host) {
             const float dx=b.x-e.x,dy=b.y-e.y,r=radius+b.radius*0.5f;
             if(b.cancel_state==0 && dx*dx+dy*dy<=r*r)bullet_cancel(b,kind);
         }
-        laser::cancel_circle(e.x,e.y,radius,kind,1);break;
+        laser::cancel_circle(e.x,e.y,radius,kind,1,0x6ec);break; // 4359f8
     }
     case 624:case 625: {
         auto& slot=e.bullets[arg_int(e,0)];

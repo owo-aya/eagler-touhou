@@ -68,7 +68,7 @@ Texture *scene,*sample,*bound_texture;
 Depth* depth_surface;
 GLuint program,vertices,vertex_array;
 float render_scale=1;
-bool reset_pending,interval_one;
+bool reset_pending,interval_one,raster_wait;
 uint32_t clear_color=0xff000000;
 uint32_t render_state[256],texture_stage[33],sampler[14],vertex_format;
 GfxMatrix transforms[257];
@@ -307,7 +307,9 @@ void gfx_set_display_mode(bool,int,int) {
     interval_one=false;
 #else
     const auto* desktop=SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(platform_sdl_window()));
-    interval_one=!compare_enabled()&&storage_config().data[0x4d]!=3&&desktop->refresh_rate==60.0f;
+    const auto& cfg=storage_config();
+    raster_wait=cfg.data[0x48]==0 && cfg.data[0x4d]==2 && desktop->refresh_rate==60.0f;
+    interval_one=!compare_enabled()&&cfg.data[0x4d]!=3&&desktop->refresh_rate==60.0f;
     SDL_GL_SetSwapInterval(interval_one?1:0);
 #endif
     reset_pending=true;
@@ -346,7 +348,7 @@ void gfx_end() {
     viewport={0,0,uint32_t(width),uint32_t(height),0,1};render_state[GfxScissor]=false;
 }
 void gfx_present() {SDL_GL_SwapWindow(platform_sdl_window());}
-bool gfx_raster_wait() {return false;}
+bool gfx_raster_wait() {return raster_wait;}
 bool gfx_present_interval_one() {return interval_one;}
 void gfx_wait_vblank() {} // SDL swap interval owns the portable presentation wait.
 float gfx_render_scale() {return render_scale;}

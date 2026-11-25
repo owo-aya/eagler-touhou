@@ -122,12 +122,12 @@ void start_orb(int slot, int index, int damage, bool reverse, float angle) {
     orb.active = true;
 }
 
-void explode_orb(ReimuOrb& orb,int laser_frame_depth) {
+void explode_orb(ReimuOrb& orb,int laser_stack_bytes) {
     // 0x4212a0/0x422176：圆从64每帧扩8，11帧100伤害；旧追踪圈退出。
     sound_play_se_at(27, orb.pos[0]);
     stage::cancel_ordinary_bullets_circle(orb.pos[0], orb.pos[1], 128.0f, 0);
     compare_cancel_bomb(true);
-    laser::cancel_circle(orb.pos[0], orb.pos[1], 128.0f, 1, 1, laser_frame_depth);
+    laser::cancel_circle(orb.pos[0], orb.pos[1], 128.0f, 1, 1, laser_stack_bytes);
     compare_cancel_bomb(false);
     PlayerBullet* hit = player_damage_circle(orb.pos, 64.0f, 8.0f, 11, 100);
     hit->flags |= 4;
@@ -138,9 +138,9 @@ void explode_orb(ReimuOrb& orb,int laser_frame_depth) {
 }
 
 // 4212a0: inactive orbs still receive label 1 while their ANM handle exists.
-void finish_reimu_orbs(int laser_frame_depth) {
+void finish_reimu_orbs(int laser_stack_bytes) {
     for (ReimuOrb& orb : g_orbs) {
-        if (orb.active) explode_orb(orb,laser_frame_depth);
+        if (orb.active) explode_orb(orb,laser_stack_bytes);
         else if (orb.vm) anm_set_label(orb.vm, 1);
     }
 }
@@ -179,7 +179,7 @@ void update_reimu() {
         }
     }
     if (g_timer == (g_enhanced ? 320 : 200)) {
-        finish_reimu_orbs(0x80); // 42132a, called from 4216da
+        finish_reimu_orbs(0x84); // 42132a, called from 4216da
         if (g_secondary) anm_set_label(g_secondary, 1);
         stage_screen_shake(8,6,6);
         return;
@@ -240,7 +240,7 @@ void update_reimu() {
         if(stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f) {++orb.timer;orb.time+=1.0f;}
         else {orb.time+=stage::g_speed_scale;orb.timer=static_cast<int>(orb.time);}
         if (orb.hitbox->damage_accum >= 400) {
-            explode_orb(orb,0x70); // 42214e, in the A19 hit branch
+            explode_orb(orb,0x74); // 42214e, in the A19 hit branch
             // 422255 issues a second explosion SE before its A14 shake task.
             sound_play_se_at(27,orb.pos[0]);
             stage_screen_shake(8,6,6);
@@ -251,7 +251,7 @@ void update_reimu() {
         ReimuOrb& orb=g_orbs[i];
         if(orb.active && (g_timer&7)==(i&7)) {
             stage::cancel_ordinary_bullets_circle(orb.pos[0],orb.pos[1],64.0f,0);
-            laser::cancel_circle(orb.pos[0],orb.pos[1],64.0f,0,1,0x90); // 42242a
+            laser::cancel_circle(orb.pos[0],orb.pos[1],64.0f,0,1,0x8c); // 42242a
         }
     }
     if (g_timer > 119 && !alive) {
@@ -323,7 +323,7 @@ void update_sakuya() {
         stage::set_enemy_bullets_frozen(false);
         player_damage_circle(g_pos, 640, 0, 40, 400);
         stage::cancel_ordinary_bullets_circle(g_pos[0], g_pos[1], 600, 3);
-        laser::cancel_circle(g_pos[0], g_pos[1], 600, 3, 1, 0x50); // 422cda respects laser immunity.
+        laser::cancel_circle(g_pos[0], g_pos[1], 600, 3, 1, 0x4c); // 422cda respects laser immunity.
     }
 }
 

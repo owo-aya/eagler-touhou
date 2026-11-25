@@ -184,7 +184,11 @@ bool gfx_init(void* native_window) {
     const int refresh=GetDeviceCaps(dc,VREFRESH);
     ReleaseDC(hwnd,dc);
     const auto& cfg=storage_config();
-    g_raster_wait=cfg.data[0x48]==0 && cfg.data[0x4d]==2 && refresh==60;
+    D3DDISPLAYMODE adapter_mode{};
+    g_d3d->GetAdapterDisplayMode(D3DADAPTER_DEFAULT,&adapter_mode);
+    // 473e69 and 473d36 each clear the native raster bit on a non-60Hz result.
+    g_raster_wait=cfg.data[0x48]==0 && cfg.data[0x4d]==2 &&
+                  adapter_mode.RefreshRate==60 && refresh==60;
     // 473fea always enters 473b20: its final parameters select ONE at 60Hz.
     pp.PresentationInterval=compare_enabled() || cfg.data[0x4d]==3 || refresh!=60 ?
         D3DPRESENT_INTERVAL_IMMEDIATE:D3DPRESENT_INTERVAL_ONE;

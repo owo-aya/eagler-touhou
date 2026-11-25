@@ -2034,15 +2034,15 @@ void player_update(Player* p) {
         for (auto& point:p->trail) { point[0]=p->x_sub; point[1]=p->y_sub; }
         if (p->timer_state<30) {
             const float radius=float(p->timer_state)*512.0f/30.0f+64.0f;
-            laser::cancel_circle(p->respawn_x,p->respawn_y,radius,0,1,0x90); // 45bfc7
-            laser::cancel_circle(p->respawn_x,p->respawn_y,radius*0.25f,0,0,0x90); // 45bfdf
+            laser::cancel_circle(p->respawn_x,p->respawn_y,radius,0,1,0x94); // 45bfc7
+            laser::cancel_circle(p->respawn_x,p->respawn_y,radius*0.25f,0,0,0x94); // 45bfdf
         } else {
             // 45bf45: spell 0x60 also removes delayed bullets within 128 pixels.
             SpellManager* spell=spell_manager();
             if ((spell->flags&1)!=0 && spell->id==0x60)
                 stage::cancel_delayed_enemy_bullets_circle(p->x,p->y,128.0f,0);
             // 45bf85 cancels bullets, then joins the same 45bfdf laser call as the early respawn.
-            stage::cancel_enemy_bullets_circle(p->x,p->y,640.0f,0,0x90);
+            stage::cancel_enemy_bullets_circle(p->x,p->y,640.0f,0,0x94);
         }
         if (p->timer_state<60) break;
         p->state=1; player_state_timer(p,0);

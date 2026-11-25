@@ -360,7 +360,7 @@ void card_active_update(AbilityCard* card) {
             if (card->extra_54 != 0) {
                 if (AnmVm* vm = visual_for(card)) {
                     const float radius = vm->scale_x * 50;
-                    stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0, 0x90); // 40df9e
+                    stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0, 0x88); // 40df9e
                     PlayerBullet* circle = *reinterpret_cast<PlayerBullet**>(raw + 0xbc);
                     std::memcpy(circle->motion, pos, 12);
                     circle->hit_radius = radius;
@@ -414,7 +414,7 @@ void card_active_update(AbilityCard* card) {
                     float pos[3] = {g_player->x, g_player->y - height * .5f, g_player->z};
                     *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(g_player) + 0x47984) = 300;
                     player_damage_rectangle(pos, 0, 32, height, 2, 200);
-                    stage::cancel_enemy_bullets_rectangle(pos[0], pos[1], 32, height, 0, 0, 0xa0); // 40f4de
+                    stage::cancel_enemy_bullets_rectangle(pos[0], pos[1], 32, height, 0, 0, 0x9c); // 40f4de
                 }
                 if (card->unk_24 > 60) {
                     // 40f4ef: natural completion preserves the state clock.
@@ -442,7 +442,7 @@ void card_active_update(AbilityCard* card) {
             player_invulnerability(g_player, 2);
             const float* pos = effect_position(card);
             const float radius = vm->scale_x * 96;
-            stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0, 0x80); // 40fa0e
+            stage::cancel_enemy_bullets_circle(pos[0], pos[1], radius, 0, 0x78); // 40fa0e
             (*reinterpret_cast<PlayerBullet**>(reinterpret_cast<uint8_t*>(card) + 0x68))->hit_radius = radius;
             if (card->unk_24 > 600) {
                 card->extra_54 = 2;
@@ -470,7 +470,7 @@ void card_active_update(AbilityCard* card) {
         if (card->id == Riceball) {
             if (AnmVm* vm = visual_for(card)) {
                 move_visual(vm, &g_player->x);
-                stage::cancel_enemy_bullets_circle(g_player->x, g_player->y, 48, 0, 0x70); // 410bbb
+                stage::cancel_enemy_bullets_circle(g_player->x, g_player->y, 48, 0, 0x74); // 410bbb
             } else card->unk_1c = 0;
         }
         break;
