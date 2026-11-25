@@ -27,7 +27,7 @@ void bullet_manager_stop(); // 4435c2..4435da retain the pool but disable A1d/B2
 void retain_enemy_manager(); // 42ab40: reset instances but retain manager/ECL on flags&9.
 void prepare_retained_enemy_manager(); // 442fde: reset its wave clock for the new session.
 
-uint32_t laser_cancel_animation(float x,float y,float z,int type,int color,bool rectangle);
+uint32_t laser_cancel_animation(float x,float y,float z,int animation_script,bool rectangle);
 
 struct Enemy;
 

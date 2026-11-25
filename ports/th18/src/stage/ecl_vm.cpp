@@ -1275,15 +1275,11 @@ void cancel_bullet_point(float x,float y,float z,int kind) {
         }
     }
 }
-uint32_t laser_cancel_effect(float x,float y,float z,int kind,int type,int color,bool rectangle) {
+uint32_t laser_cancel_effect(float x,float y,float z,int kind,int script,bool rectangle) {
     cancel_bullet_point(x,y,z,kind);
-    return laser_cancel_animation(x,y,z,type,color,rectangle);
+    return laser_cancel_animation(x,y,z,script,rectangle);
 }
-uint32_t laser_cancel_animation(float x,float y,float z,int type,int color,bool rectangle) {
-    int script=-1;
-    if(type<0x12 || type==0x22 || type==0x26)script=209+color*2;
-    else if(type>=18 && type<(rectangle?31:32))script=257+color*2;
-    else if(type>=31 && type<=33)script=281+color*2;
+uint32_t laser_cancel_animation(float x,float y,float z,int script,bool rectangle) {
     if(script>=0) {
         auto* vm=anm_vm_alloc(g_bullet_anm);vm->extra_x=x;vm->extra_y=y;vm->extra_z=z;
         anm_vm_bind_script(vm,g_bullet_anm,script);vm->flags3|=0x1000u;vm->rot_z=0;

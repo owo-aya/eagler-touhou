@@ -122,12 +122,12 @@ void start_orb(int slot, int index, int damage, bool reverse, float angle) {
     orb.active = true;
 }
 
-void explode_orb(ReimuOrb& orb) {
+void explode_orb(ReimuOrb& orb,int laser_frame_depth) {
     // 0x4212a0/0x422176：圆从64每帧扩8，11帧100伤害；旧追踪圈退出。
     sound_play_se_at(27, orb.pos[0]);
     stage::cancel_ordinary_bullets_circle(orb.pos[0], orb.pos[1], 128.0f, 0);
     compare_cancel_bomb(true);
-    laser::cancel_circle(orb.pos[0], orb.pos[1], 128.0f, 1, 1);
+    laser::cancel_circle(orb.pos[0], orb.pos[1], 128.0f, 1, 1, laser_frame_depth);
     compare_cancel_bomb(false);
     PlayerBullet* hit = player_damage_circle(orb.pos, 64.0f, 8.0f, 11, 100);
     hit->flags |= 4;
@@ -138,9 +138,9 @@ void explode_orb(ReimuOrb& orb) {
 }
 
 // 4212a0: inactive orbs still receive label 1 while their ANM handle exists.
-void finish_reimu_orbs() {
+void finish_reimu_orbs(int laser_frame_depth) {
     for (ReimuOrb& orb : g_orbs) {
-        if (orb.active) explode_orb(orb);
+        if (orb.active) explode_orb(orb,laser_frame_depth);
         else if (orb.vm) anm_set_label(orb.vm, 1);
     }
 }
@@ -179,7 +179,7 @@ void update_reimu() {
         }
     }
     if (g_timer == (g_enhanced ? 320 : 200)) {
-        finish_reimu_orbs();
+        finish_reimu_orbs(0x80); // 42132a, called from 4216da
         if (g_secondary) anm_set_label(g_secondary, 1);
         stage_screen_shake(8,6,6);
         return;
@@ -240,7 +240,7 @@ void update_reimu() {
         if(stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f) {++orb.timer;orb.time+=1.0f;}
         else {orb.time+=stage::g_speed_scale;orb.timer=static_cast<int>(orb.time);}
         if (orb.hitbox->damage_accum >= 400) {
-            explode_orb(orb);
+            explode_orb(orb,0x70); // 42214e, in the A19 hit branch
             // 422255 issues a second explosion SE before its A14 shake task.
             sound_play_se_at(27,orb.pos[0]);
             stage_screen_shake(8,6,6);
@@ -251,7 +251,7 @@ void update_reimu() {
         ReimuOrb& orb=g_orbs[i];
         if(orb.active && (g_timer&7)==(i&7)) {
             stage::cancel_ordinary_bullets_circle(orb.pos[0],orb.pos[1],64.0f,0);
-            laser::cancel_circle(orb.pos[0],orb.pos[1],64.0f,0,1);
+            laser::cancel_circle(orb.pos[0],orb.pos[1],64.0f,0,1,0x90); // 42242a
         }
     }
     if (g_timer > 119 && !alive) {
@@ -303,7 +303,7 @@ void update_marisa() {
         vm_position(beam, pos);
         stage::cancel_ordinary_bullets_rectangle(pos[0], pos[1],
                                              beam->scale_x * 48, beam->scale_y * 160, g_angle, 0);
-        laser::cancel_rectangle(pos[0], pos[1], beam->scale_x * 48, beam->scale_y * 160, g_angle, 1);
+        laser::cancel_rectangle(pos[0], pos[1], beam->scale_x * 48, beam->scale_y * 160, g_angle, 1, 0x90); // 420f27
     }
 }
 
@@ -322,7 +322,8 @@ void update_sakuya() {
         sound_play_se(41);
         stage::set_enemy_bullets_frozen(false);
         player_damage_circle(g_pos, 640, 0, 40, 400);
-        stage::cancel_enemy_bullets_circle(g_pos[0], g_pos[1], 600, 3);
+        stage::cancel_ordinary_bullets_circle(g_pos[0], g_pos[1], 600, 3);
+        laser::cancel_circle(g_pos[0], g_pos[1], 600, 3, 1, 0x50); // 422cda respects laser immunity.
     }
 }
 
@@ -372,7 +373,7 @@ void update_sanae() {
                          g_timer < 200 ? (g_time - 180) * 416 / 20 + 64 : 480;
     const int drop = (spell_manager()->flags & 1u) == 0;
     stage::cancel_ordinary_bullets_circle(g_pos[0], g_pos[1], radius, drop);
-    laser::cancel_circle(g_pos[0], g_pos[1], radius, drop, 1);
+    laser::cancel_circle(g_pos[0], g_pos[1], radius, drop, 1, 0x60); // 4237ac
 }
 
 ThreadStatus update(void*) {
@@ -427,7 +428,7 @@ void bomb_on_stage_end() {
     // 420f70/422cf0/4236c0: the other characters' vtable +18 slots are empty.
     if (g_player_id != 0) return;
     // 422450: explode, retire the auxiliary ANM, release orb state, then shake.
-    finish_reimu_orbs();
+    finish_reimu_orbs(0); // Stage-end callback 422450 has a separate call stack.
     if (g_secondary) anm_set_label(g_secondary, 1);
     for (ReimuOrb& orb : g_orbs) {
         if (orb.vm) anm_manage_vm(orb.vm, nullptr);

@@ -126,10 +126,10 @@ void set_angle_step(int32_t id,float value);
 void clear_tag(int32_t label);
 void set_beam_flag(int32_t id,int32_t value);
 void spawn_extra_border_enemies(int effect,bool from_ecl637);
-// aligned_depth is the circular cancel frame below the aligned A-queue stack.
+// aligned_depth is the cancel frame below the aligned A-queue stack.
 // The mapped callers share locals with the subsequent direct ECL637 dispatch.
 int cancel_circle(float x,float y,float radius,int32_t kind,int respect_immune=0,int aligned_depth=0);
-int cancel_rectangle(float x,float y,float width,float height,float angle,int respect_immune=0);
+int cancel_rectangle(float x,float y,float width,float height,float angle,int respect_immune=0,int aligned_depth=0);
 void freeze(bool value);
 
 // 消弹：0x00449090。参数非 0 时对所有活动对象调用 vtable+0x28(arg, 0)。

@@ -230,9 +230,27 @@ BorderStackWords& ecl_border_stack() {
     return words;
 }
 
+int cancel_animation_script(const Laser& l,bool rectangle) {
+    if(l.type<18 || l.type==34 || l.type==38)return 209+2*l.color;
+    // Line rectangle 44afb4 compares against 30; Infinite rectangle 44d404
+    // and the two circle emitters compare against 31.
+    if(l.type<=(rectangle && l.kind==Type::Line?30:31))return 257+2*l.color;
+    if(l.type<=33)return 281+2*l.color;
+    return -1;
+}
+
+float integer_stack_word(size_t value) {
+    return std::bit_cast<float>(static_cast<uint32_t>(value));
+}
+
 int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect,int aligned_depth=0) {
     if(respect && l.immune!=0)return 0;
     const bool line=l.kind==Type::Line;
+    if(aligned_depth==0x90) {
+        auto& words=ecl_border_stack();
+        words.far_z=l.z;
+        words.near_z=0;
+    }
     if(rectangle && l.length<16)return 0;
     std::vector<bool> hit;
     const float old_x=l.x,old_y=l.y;
@@ -253,8 +271,10 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         rect_x=offset[0]+rect_x;rect_y=offset[1]+rect_y;
         rect_step_x=offset[0]+offset[0];rect_step_y=offset[1]+offset[1];
     }
+    const int animation=cancel_animation_script(l,rectangle);
     float last_sample_y=py;
-    for(float step=8;rectangle?step+8<=l.length:line?step-8<16*std::floor(l.length/16):step+8<l.length;step+=16) {
+    float step=8;
+    for(;rectangle?step+8<=l.length:line?step-8<16*std::floor(l.length/16):step+8<l.length;step+=16) {
         last_sample_y=py;
         const float dx=x-px,dy=y-py;
         const bool inside=rectangle? -a*0.5f<=rect_x && rect_x<=a*0.5f && -b*0.5f<=rect_y && rect_y<=b*0.5f:dx*dx+dy*dy<=a*a;
@@ -266,11 +286,13 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
                 // 44e050 requests the reward before testing the animation bounds.
                 stage::cancel_bullet_point(px,py,0,kind);
                 if(px+32>-192 && px-32<192 && py+32>0 && py-32<448)
-                    stage::laser_cancel_animation(px,py,0,l.type,l.color,false);
+                    stage::laser_cancel_animation(px,py,0,animation,false);
             } else {
-                const uint32_t handle=stage::laser_cancel_effect(px,py,0,kind,l.type,l.color,rectangle);
-                // 44bfdd passes this Line local to the ANM queue as its ID destination.
-                if(aligned_depth==0x90 && l.type>=18 && l.type<=31)
+                const uint32_t handle=stage::laser_cancel_effect(px,py,0,kind,animation,rectangle);
+                // 44bfdd / 44b1f5 / 44d645 pass this local to the ANM queue.
+                const bool id_in_direction_slot=line && rectangle?
+                    l.type>=31 && l.type<=33:l.type>=18 && l.type<=31;
+                if(aligned_depth==0x90 && id_in_direction_slot)
                     ecl_border_stack().direction_z=std::bit_cast<float>(handle);
             }
         }
@@ -280,7 +302,20 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
     // At the observed 401355 scheduler alignment (ESP mod 16 = 4), its
     // aligned ESP minus aligned_depth is the aligned 44bd00/44e050 frame.
     // Their initial sample is written even if the length admits no steps.
-    if(aligned_depth==0x70) {
+    const size_t count=std::count(hit.begin(),hit.end(),true);
+    if(aligned_depth==0x50) {
+        auto& words=ecl_border_stack();
+        words.direction_z=0;
+        if(!line || !hit.empty()) {
+            words.far_z=line?py:step;
+            words.near_z=integer_stack_word(line?hit.size():count);
+        }
+    } else if(aligned_depth==0x60) {
+        auto& words=ecl_border_stack();
+        words.far_z=step_x;
+        words.near_z=line?integer_stack_word(count):px;
+        words.direction_z=0;
+    } else if(aligned_depth==0x70) {
         auto& words=ecl_border_stack();
         words.far_z=line?px:py;
         words.direction_z=old_x;
@@ -290,13 +325,11 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         if(line)words.far_z=0;
         words.near_z=old_y;
         words.direction_z=last_sample_y;
-    } else if(aligned_depth==0x90) {
-        auto& words=ecl_border_stack();
-        words.far_z=l.z;
-        words.near_z=0;
     }
-    const int count=int(std::count(hit.begin(),hit.end(),true));if(count==0)return 0;
+    if(count==0)return 0;
     size_t first=0;while(first<hit.size() && hit[first])++first;
+    // 44c171/44c18f reuse the scan Y slot as the split cursor on a partial hit.
+    if(line && aligned_depth==0x50 && count<hit.size())ecl_border_stack().far_z=integer_stack_word(first);
     if(line && first!=0) {
         if(first==hit.size()){l.flags=(l.flags&~4u)|2;return count;}
         l.x=step_x*float(first)+old_x;l.y=step_y*float(first)+old_y;l.length-=float(first*16);
@@ -305,6 +338,7 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
     }
     if(!line)first=0;
     size_t run=first;while(run<hit.size() && !hit[run])++run;
+    if(line && aligned_depth==0x50)ecl_border_stack().far_z=integer_stack_word(run);
     if(!line || run<hit.size()) {
         const float retained=float((run-first)*16);
         if(line) {
@@ -318,6 +352,8 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
             if(hit[i]){++i;continue;}
             const size_t begin=i;
             do {++i;}while(i<hit.size() && !hit[i]);
+            // 44c2e1 saves the Line end index; 44e5f3 saves the Infinite run length.
+            if(aligned_depth==0x50)ecl_border_stack().far_z=integer_stack_word(line?i:i-begin);
             if(line && (i-begin)*16<=24)continue;
             LineArgs part{};
             if(line)part=l.line;
@@ -624,7 +660,7 @@ int cancel_curve(Laser& l,float x,float y,float a,float b,float angle,int kind,b
     for(size_t i=0;i<l.nodes.size();++i) {
         const auto& n=l.nodes[i];const float dx=n.x-x,dy=n.y-y;
         hit[i]=rectangle?std::fabs(c*dx+s*dy)<=a*0.5f && std::fabs(c*dy-s*dx)<=b*0.5f:dx*dx+dy*dy<=a*a;
-        if(hit[i]){++count;if(i%10==0)stage::laser_cancel_effect(n.x,n.y,n.z,kind,0,l.color,rectangle);}
+        if(hit[i]){++count;if(i%10==0)stage::laser_cancel_effect(n.x,n.y,n.z,kind,209+2*l.color,rectangle);}
     }
     if(count==0)return 0;
     if(count==int(hit.size())){l.flags=(l.flags&~4u)|2;return count;}
@@ -721,7 +757,7 @@ void clear_one(Laser& l,int kind) {
     if(l.kind==Type::Curve) {
         // 452590 creates every third node's animation without calling 4290e0.
         for(size_t i=0;i<l.nodes.size();i+=3)
-            stage::laser_cancel_animation(l.nodes[i].x,l.nodes[i].y,l.nodes[i].z,0,l.color,false);
+            stage::laser_cancel_animation(l.nodes[i].x,l.nodes[i].y,l.nodes[i].z,209+2*l.color,false);
         l.state=1;return;
     }
     // 44c469/44e858 use the same radius-8 polar result and repeated radius-16
@@ -733,7 +769,7 @@ void clear_one(Laser& l,int kind) {
         if(l.kind==Type::Line || (x+16>-192 && x-16<192 && y+16>0 && y-16<448)) {
             // Full cancellation ticks and queues the animation before 4290e0;
             // the four partial-cancellation callbacks request the reward first.
-            stage::laser_cancel_animation(x,y,l.z,l.type,l.color,false);
+            stage::laser_cancel_animation(x,y,l.z,cancel_animation_script(l,false),false);
             stage::cancel_bullet_point(x,y,l.z,kind);
         }
         x+=step_x;y+=step_y;
@@ -854,9 +890,9 @@ int cancel_circle(float x,float y,float radius,int32_t kind,int respect,int alig
     }
     return count;
 }
-int cancel_rectangle(float x,float y,float w,float h,float angle,int respect) {
+int cancel_rectangle(float x,float y,float w,float h,float angle,int respect,int aligned_depth) {
     int count=0;for(Object* n=manager->head;n;){Object* next=n->next;auto& l=*static_cast<Laser*>(n);
-        if(n->state!=1 && (n->flags&1) && l.kind!=Type::Beam)count+=l.kind==Type::Curve?cancel_curve(l,x,y,w,h,angle,0,true,respect):cancel_axis(l,x,y,w,h,angle,0,true,respect);
+        if(n->state!=1 && (n->flags&1) && l.kind!=Type::Beam)count+=l.kind==Type::Curve?cancel_curve(l,x,y,w,h,angle,0,true,respect):cancel_axis(l,x,y,w,h,angle,0,true,respect,aligned_depth);
         n=next;
     }return count;
 }
