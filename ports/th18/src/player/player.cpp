@@ -2041,7 +2041,8 @@ void player_update(Player* p) {
             SpellManager* spell=spell_manager();
             if ((spell->flags&1)!=0 && spell->id==0x60)
                 stage::cancel_delayed_enemy_bullets_circle(p->x,p->y,128.0f,0);
-            stage::clear_enemy_bullets(p->x,p->y,640.0f,false);
+            // 45bf85 cancels bullets, then joins the same 45bfdf laser call as the early respawn.
+            stage::cancel_enemy_bullets_circle(p->x,p->y,640.0f,0,0x90);
         }
         if (p->timer_state<60) break;
         p->state=1; player_state_timer(p,0);

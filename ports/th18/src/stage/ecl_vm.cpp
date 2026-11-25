@@ -1232,9 +1232,6 @@ Enemy* find_enemy(int32_t id) {
         if(node->self->id==id)return node->self;
     return nullptr;
 }
-void clear_enemy_bullets(float x,float y,float radius,bool money) {
-    cancel_enemy_bullets_circle(x,y,radius,money?4:0);
-}
 static void bullet_cancel(EnemyBullet& b,int kind) {
     // 428e90: the embedded VM exits immediately, before the independent effect.
     anm_interrupt(b.vm,1);
@@ -1299,7 +1296,7 @@ void player_graze(float x,float y) {
     anm_vm_update_self(vm);anm_queue_add(vm);g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
     sound_play_se_at(42,x);
 }
-int kaname_cancel_bullets(float x,float y) {return cancel_enemy_bullets_circle(x,y,18,0);}
+int kaname_cancel_bullets(float x,float y) {return cancel_enemy_bullets_circle(x,y,18,0,0x70);} // 40eb41
 void cancel_delayed_enemy_bullets_circle(float x,float y,float radius,int kind) {
     for(auto* entry:g_enemy_bullets) {
         auto& b=*entry;
@@ -1350,9 +1347,9 @@ void cancel_ordinary_bullets_rectangle(float x,float y,float width,float height,
         }
     }
 }
-void cancel_enemy_bullets_rectangle(float x,float y,float width,float height,float angle,int kind) {
+void cancel_enemy_bullets_rectangle(float x,float y,float width,float height,float angle,int kind,int laser_frame_depth) {
     cancel_ordinary_bullets_rectangle(x,y,width,height,angle,kind);
-    laser::cancel_rectangle(x,y,width,height,angle);
+    laser::cancel_rectangle(x,y,width,height,angle,0,laser_frame_depth);
 }
 void set_enemy_bullets_frozen(bool frozen) {
     for(auto* b:g_enemy_bullets)b->frozen=frozen;

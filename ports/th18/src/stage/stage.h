@@ -34,7 +34,7 @@ int cancel_ordinary_bullets_circle(float x,float y,float radius,int kind,int can
 void cancel_delayed_enemy_bullets_circle(float x,float y,float radius,int kind);
 // Magatama / OptionBR: maximum 1 and ordinary-bullet cancel flag 1.
 bool cancel_one_enemy_bullet(float x,float y,float radius,int kind);
-void cancel_enemy_bullets_rectangle(float x,float y,float width,float height,float angle,int kind);
+void cancel_enemy_bullets_rectangle(float x,float y,float width,float height,float angle,int kind,int laser_frame_depth=0);
 void cancel_ordinary_bullets_rectangle(float x,float y,float width,float height,float angle,int kind,int cancel_flag=0);
 void set_enemy_bullets_frozen(bool frozen);
 void psyco_reflect_bullets(float x,float y,int timer);
@@ -155,7 +155,6 @@ ThreadStatus stage_logic(void* ctx);
 ThreadStatus stage_hud_render(void* ctx);
 // 空任务：0x0043d700（B 队 0x35），恒返回 THREAD_CONTINUE。
 ThreadStatus stage_bg_task(void* ctx);
-void clear_enemy_bullets(float x, float y, float radius, bool turn_to_money);
 void damage_enemies_in_circle(float x, float y, float radius, int32_t damage);
 
 }  // namespace stage

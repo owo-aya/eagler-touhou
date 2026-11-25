@@ -246,7 +246,6 @@ void destroy_enemy_manager(EnemyManager* manager);
 // 遍历 manager+0x18c 链表：非 0x2000000 标志的敌机更新表现，0x2000000 的删除；
 // 末尾清 +0xac/+0xb0/+0xa4，并推进波次计数（+0x98/+0x9c/+0xa0，按全局速度缩放）。
 ThreadStatus enemy_manager_update(void* ctx);
-void clear_enemy_bullets(float x, float y, float radius, bool turn_to_money);
 void damage_enemies_in_circle(float x, float y, float radius, int32_t damage);
 
 }  // namespace stage

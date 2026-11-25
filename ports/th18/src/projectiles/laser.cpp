@@ -250,6 +250,9 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
         auto& words=ecl_border_stack();
         words.far_z=l.z;
         words.near_z=0;
+    } else if(aligned_depth==0xa0) {
+        // 44aee7 / 44d33a: the high lane of the rectangle sample vector is zero.
+        ecl_border_stack().far_z=0;
     }
     if(rectangle && l.length<16)return 0;
     std::vector<bool> hit;
@@ -294,6 +297,9 @@ int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bo
                     l.type>=31 && l.type<=33:l.type>=18 && l.type<=31;
                 if(aligned_depth==0x90 && id_in_direction_slot)
                     ecl_border_stack().direction_z=std::bit_cast<float>(handle);
+                // 44b285 / 44d6d5 put the first rectangle ANM variant in +88h.
+                if(aligned_depth==0xa0 && (l.type<18 || l.type==34 || l.type==38))
+                    ecl_border_stack().near_z=std::bit_cast<float>(handle);
             }
         }
         px+=step_x;py+=step_y;

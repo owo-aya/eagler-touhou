@@ -414,7 +414,7 @@ void card_active_update(AbilityCard* card) {
                     float pos[3] = {g_player->x, g_player->y - height * .5f, g_player->z};
                     *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(g_player) + 0x47984) = 300;
                     player_damage_rectangle(pos, 0, 32, height, 2, 200);
-                    stage::cancel_enemy_bullets_rectangle(pos[0], pos[1], 32, height, 0, 0);
+                    stage::cancel_enemy_bullets_rectangle(pos[0], pos[1], 32, height, 0, 0, 0xa0); // 40f4de
                 }
                 if (card->unk_24 > 60) {
                     // 40f4ef: natural completion preserves the state clock.
