@@ -29,3 +29,4 @@ void compare_cancel_line(uint32_t, int32_t, uint32_t, int32_t, const float*, flo
 bool compare_laser_window() { return false; }
 void compare_laser_birth(const laser::Object*, const laser::LineArgs*) {}
 void compare_laser_line(const laser::Object*, const laser::LineArgs*, int32_t, uint32_t, const float*) {}
+void compare_border_spawn(int, int, bool, float, float, int32_t) {}

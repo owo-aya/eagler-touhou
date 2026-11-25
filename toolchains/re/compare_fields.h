@@ -144,6 +144,7 @@ inline constexpr const char* kCompareShotNames[] = {
 };
 struct Snapshot {
     uint32_t tick, phase;
+    uint32_t replay_end_open;
     uint32_t fields[kCompareFieldCount];
     CompareClear clear;
     CompareHoming homing; // One attack36/target0x72 callback; observation only.
@@ -157,6 +158,9 @@ struct Snapshot {
     uint32_t shot_count;
     CompareShot shots[1024];
 };
+struct CompareBorderSpawn {
+    uint32_t effect, label, far_selected, x_bits, y_bits, z_bits;
+};
 struct CompareChannel {
     uint32_t input, seed, initialize, quit;
     Snapshot current;
@@ -167,4 +171,7 @@ struct CompareChannel {
     uint32_t image[1280 * 960];
     uint32_t audio_request,audio_result;
     AudioOutputState audio;
+    // Candidate memory remains readable while the FrameEnd publisher waits for resume.
+    uint32_t border_spawn_address;
+    uint32_t border_spawn_count;
 };

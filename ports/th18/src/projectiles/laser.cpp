@@ -947,6 +947,7 @@ void spawn_extra_border_enemies(int effect,bool from_ecl637) {
         }
         stage::SpawnArgs args{};
         args.x=selected[0];args.y=selected[1];args.arg2=std::bit_cast<int32_t>(words.near_z);args.health=10000;
+        compare_border_spawn(effect,object->label,selected==far_point,args.x,args.y,args.arg2);
         stage::create_enemy(effect==2?"BossCard6_et":"BossCard6_et2",args);
     }
 }

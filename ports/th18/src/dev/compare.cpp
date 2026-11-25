@@ -49,6 +49,7 @@ bool laser_active;
 CompareLaser* laser_frame;
 struct LaserBirth { CompareLaserBirth value; uint32_t seen; };
 std::map<uintptr_t, LaserBirth> laser_births;
+std::vector<CompareBorderSpawn> border_spawns;
 bool visual_rng_active;
 uint32_t visual_rng_phase, visual_rng_float_caller;
 void visual_rng_boundary(int index) {
@@ -80,6 +81,9 @@ void laser_parameters(CompareLaserParameters& out, const laser::LineArgs& a) {
 }
 void publish(ComparePhase phase) {
     if (quitting) return;
+    const bool publish_border_spawns = phase == FrameEnd && !border_spawns.empty();
+    channel->border_spawn_address = publish_border_spawns ? reinterpret_cast<uintptr_t>(border_spawns.data()) : 0;
+    channel->border_spawn_count = publish_border_spawns ? uint32_t(border_spawns.size()) : 0;
     bool initialized;
     do {
     Snapshot& out = channel->current;
@@ -161,6 +165,7 @@ void publish(ComparePhase phase) {
     // Match the original collector's absent-session representation.
     f[FieldSessionFlags] = stage_session() ? stage_session_flags() : 0;
     f[FieldReplayFrame] = stage_session() ? replay_compare_frame() : 0;
+    out.replay_end_open = stage_session() && replay_end_menu_opened();
     if (f[FieldStage] == 2 && f[FieldReplayFrame] >= 6853 && f[FieldReplayFrame] <= 7217) {
         out.boss.active = 1;
         auto* b = out.boss.fields;
@@ -341,6 +346,7 @@ void compare_end_frame() {
             visual_rng_active = false;
         }
         publish(FrameEnd);
+        border_spawns.clear();
         if (g_status.current_stage == 3 && replay_compare_frame() == kCompareLaserLastFrame) laser_active = false;
     }
 }
@@ -477,6 +483,11 @@ void compare_cancel_line(uint32_t boundary, int32_t label, uint32_t flags, int32
     line.max_length = float_bits(max_length); line.immune = float_bits(immune);
 }
 bool compare_laser_window() { return laser_active; }
+void compare_border_spawn(int effect, int label, bool far_selected, float x, float y, int32_t selected_z) {
+    if (!started || quitting) return;
+    border_spawns.push_back({uint32_t(effect), uint32_t(label), uint32_t(far_selected),
+        float_bits(x), float_bits(y), uint32_t(selected_z)});
+}
 void compare_laser_birth(const laser::Object* object, const laser::LineArgs* args) {
     if (!laser_active) return;
     auto& birth = laser_births[reinterpret_cast<uintptr_t>(object)];

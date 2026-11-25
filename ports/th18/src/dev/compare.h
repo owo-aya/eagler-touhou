@@ -39,3 +39,4 @@ bool compare_laser_window();
 void compare_laser_birth(const laser::Object*, const laser::LineArgs*);
 void compare_laser_line(const laser::Object*, const laser::LineArgs*,
                         int32_t cursor, uint32_t effects, const float* timers);
+void compare_border_spawn(int effect, int label, bool far_selected, float x, float y, int32_t selected_z);

@@ -75,6 +75,13 @@ bool border_armed;
 constexpr uint32_t border_sites[] = {
     0x43926c, 0x439270, 0x439279, 0x43928f, 0x439299, 0x4392e8, 0x4392ed
 };
+constexpr uint32_t border_spawn_2 = 0x43911b;
+constexpr uint32_t border_spawn_3 = 0x43929b;
+std::vector<CompareBorderSpawn> native_border_spawns, candidate_border_spawns;
+struct BorderSpawnTotals {
+    unsigned long long original, candidate, paired;
+    unsigned long long count_frames, order, branch, xy, z;
+} border_spawn_totals;
 struct BorderGeometry {
     uint32_t tick, player, label;
     float origin[3], angle, near_xy[2], far_xy[2], direction[2];
@@ -96,6 +103,16 @@ void read(uint32_t address, void* data, size_t size) {
         throw std::runtime_error("ReadProcessMemory address=" + std::to_string(address) + " error=" + std::to_string(GetLastError()));
 }
 uint32_t word(uint32_t address) { uint32_t result; read(address, &result, 4); return result; }
+void capture_border_spawn(uint32_t address, const CONTEXT& ctx) {
+    // PUSH has left COMISS's carry flag and the selected vector intact.
+    auto& spawn = native_border_spawns.emplace_back();
+    spawn.effect = address == border_spawn_2 ? 2 : 3;
+    spawn.label = word(ctx.Ebx + 0x2c);
+    spawn.far_selected = (ctx.EFlags & 1) == 0;
+    std::memcpy(&spawn.x_bits, ctx.ExtendedRegisters + 160, 4);
+    std::memcpy(&spawn.y_bits, ctx.ExtendedRegisters + 164, 4);
+    spawn.z_bits = ctx.Esi;
+}
 void capture_border_geometry(uint32_t address, const CONTEXT& ctx) {
     auto& out = border_geometry;
     if (address == 0x43926c) {
@@ -380,7 +397,10 @@ void capture(Snapshot& out, ComparePhase phase) {
     uint32_t session = word(kSessionPointer);
     f[FieldSessionFlags] = session ? word(session + 0xb0) : 0;
     uint32_t replay = word(kReplayPointer);
-    if (replay && session) f[FieldReplayFrame] = word(replay + 0x20c);
+    if (replay && session) {
+        f[FieldReplayFrame] = word(replay + 0x20c);
+        out.replay_end_open = (word(replay + 0x218) & 2) != 0;
+    }
     if (phase == FrameEnd && f[FieldStage] == 3 && f[FieldReplayFrame] >= kCompareLaserFirstFrame &&
         f[FieldReplayFrame] <= kCompareLaserLastFrame) laser_lines(out);
     if (f[FieldStage] == 2 && f[FieldReplayFrame] >= 6853 && f[FieldReplayFrame] <= 7217) {
@@ -557,7 +577,8 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     CONTEXT ctx{}; ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_DEBUG_REGISTERS;
     const bool homing_site = std::find(std::begin(homing_sites), std::end(homing_sites), address) != std::end(homing_sites);
     const bool border_site = std::find(std::begin(border_sites), std::end(border_sites), address) != std::end(border_sites);
-    if (homing_site || border_site) ctx.ContextFlags |= CONTEXT_EXTENDED_REGISTERS;
+    const bool border_spawn_site = address == border_spawn_2 || address == border_spawn_3;
+    if (homing_site || border_site || border_spawn_site) ctx.ContextFlags |= CONTEXT_EXTENDED_REGISTERS;
     GetThreadContext(original.threads.at(thread_id), &ctx);
     bool stop = false;
     ComparePhase phase = hook->phase;
@@ -565,6 +586,8 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     const bool cancel_site = std::find(std::begin(cancel_sites), std::end(cancel_sites), address) != std::end(cancel_sites);
     if (border_site) {
         capture_border_geometry(address, ctx);
+    } else if (border_spawn_site) {
+        if (original.started) capture_border_spawn(address, ctx);
     } else if (address == laser_birth_site) {
         if (laser_birth_active) {
             auto& birth = native_laser_births[ctx.Ecx];
@@ -778,8 +801,8 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
-            // Preserve held Hook pointers while adding the seven border sites.
-            original.hooks.reserve(25 + _countof(border_sites));
+            // Preserve held Hook pointers while adding the one-frame diagnostics.
+            original.hooks.reserve(27 + _countof(border_sites));
             add_hook(kInputUpdate);
             add_hook(kSchedulerReturn);
             add_hook(kConfigLoad);
@@ -791,6 +814,8 @@ bool next_original() {
             add_hook(kResourcePollBegin);
             add_hook(kResourcePollEnd);
             add_hook(0x471c86);
+            add_hook(border_spawn_2);
+            add_hook(border_spawn_3);
             if (options.fast) {
                 add_hook(kFastPresentParameters);
             }
@@ -919,6 +944,44 @@ bool next_candidate() {
         }
     }
     return false;
+}
+void compare_border_spawns() {
+    // The candidate is still inside FrameEnd's Ready/Resume handshake.
+    const uint32_t a_count = uint32_t(native_border_spawns.size());
+    const uint32_t b_count = channel->border_spawn_count;
+    if (!a_count && !b_count) return;
+    candidate_border_spawns.resize(b_count);
+    if (b_count && !ReadProcessMemory(candidate.hProcess,
+            reinterpret_cast<const void*>(uintptr_t(channel->border_spawn_address)),
+            candidate_border_spawns.data(), b_count * sizeof(CompareBorderSpawn), nullptr))
+        throw std::runtime_error("ReadProcessMemory candidate border spawns error=" + std::to_string(GetLastError()));
+
+    const uint32_t tick = current_original.tick;
+    auto& totals = border_spawn_totals;
+    totals.original += a_count;
+    totals.candidate += b_count;
+    if (a_count != b_count && totals.count_frames++ == 0)
+        std::printf("BORDER_COUNT_DIFF tick=%u original=%u candidate=%u\n", tick, a_count, b_count);
+    for (uint32_t i = 0; i < std::min(a_count, b_count); ++i) {
+        const auto& a = native_border_spawns[i];
+        const auto& b = candidate_border_spawns[i];
+        if (a.effect != b.effect || a.label != b.label) {
+            if (totals.order++ == 0)
+                std::printf("BORDER_ORDER_DIFF tick=%u index=%u original=(effect=%u laser=%u) candidate=(effect=%u laser=%u)\n",
+                    tick, i, a.effect, a.label, b.effect, b.label);
+            continue;
+        }
+        ++totals.paired;
+        if (a.far_selected != b.far_selected && totals.branch++ == 0)
+            std::printf("BORDER_BRANCH_DIFF tick=%u index=%u effect=%u laser=%u original=%s candidate=%s\n",
+                tick, i, a.effect, a.label, a.far_selected ? "far" : "near", b.far_selected ? "far" : "near");
+        if ((a.x_bits != b.x_bits || a.y_bits != b.y_bits) && totals.xy++ == 0)
+            std::printf("BORDER_XY_DIFF tick=%u index=%u effect=%u laser=%u original=(%08x,%08x) candidate=(%08x,%08x)\n",
+                tick, i, a.effect, a.label, a.x_bits, a.y_bits, b.x_bits, b.y_bits);
+        if (a.z_bits != b.z_bits && totals.z++ == 0)
+            std::printf("BORDER_Z_DIFF tick=%u index=%u effect=%u laser=%u original=%08x candidate=%08x\n",
+                tick, i, a.effect, a.label, a.z_bits, b.z_bits);
+    }
 }
 void print_laser_parameters(const char* name, const CompareLaserParameters& parameters) {
     std::printf("      %s:", name);
@@ -1394,16 +1457,28 @@ int run() {
             for (uint32_t site : visual_rng_sites) add_hook(site);
             visual_rng_armed = visual_rng_active = true;
         }
-        if (advance_original) release_original();
+        if (advance_original) {
+            if (original_boundary) native_border_spawns.clear();
+            release_original();
+        }
         // In live mode the original's next hardware sample releases the
         // candidate. Intra-frame checkpoints retain the already sampled input.
         if (advance_candidate && (!options.live || !frame_boundary)) SetEvent(resume);
         if ((advance_original && !next_original()) || (advance_candidate && !next_candidate()))
             return process_result ? process_result : difference_seen ? 1 : 0;
         channel->initialize = 0;
+        if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd &&
+            current_original.tick == current_candidate.tick)
+            compare_border_spawns();
         matched = compare(!options.observe || !difference_seen);
         difference_seen |= !matched;
         if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
+            if (options.observe && (border_spawn_totals.original || border_spawn_totals.candidate) &&
+                ((current_original.replay_end_open && !previous_original.replay_end_open) ||
+                 (current_candidate.replay_end_open && !previous_candidate.replay_end_open)))
+                std::printf("BORDER_REPLAY_END tick=%u original=%u candidate=%u original_frame=%u candidate_frame=%u\n",
+                    original.tick, current_original.replay_end_open, current_candidate.replay_end_open,
+                    current_original.fields[FieldReplayFrame], current_candidate.fields[FieldReplayFrame]);
             if (options.observe && (original.tick % 300 == 0 || original.tick == 1 ||
                     current_original.fields[FieldLives] != previous_original.fields[FieldLives] ||
                     current_candidate.fields[FieldLives] != previous_candidate.fields[FieldLives] ||
@@ -1509,6 +1584,10 @@ int wmain(int argc, wchar_t** argv) {
     int result;
     try { result = run(); }
     catch (const std::exception& e) { std::fprintf(stderr, "compare18: %s\n", e.what()); result = 2; }
+    const auto& border = border_spawn_totals;
+    if (border.original || border.candidate)
+        std::printf("BORDER_TOTALS original=%llu candidate=%llu paired=%llu count_diff_frames=%llu order_diffs=%llu branch_diffs=%llu xy_diffs=%llu z_diffs=%llu\n",
+            border.original, border.candidate, border.paired, border.count_frames, border.order, border.branch, border.xy, border.z);
     cleanup();
     return result;
 }
