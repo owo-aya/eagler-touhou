@@ -6,6 +6,7 @@
 
 struct Thread;
 struct AnmVm;
+struct DistortionMesh;
 enum ThreadStatus : int32_t;
 
 // TH18 敌机（EnemyInf）与敌机管理器。
@@ -153,7 +154,12 @@ struct Enemy {
     int32_t boss_index; // +0x636c 由 ECL512 设置，flag 的 0x800000 位表示已登记
     uint8_t pad6370[0x67b4 - 0x6370];
     Enemy* self;  // +0x67b4 构造写 this，ECL VM 由此回指敌人
-    uint8_t pad67b8[0x681c - 0x67b8];
+    DistortionMesh* aura; // +0x67b8, ECL629
+    uint8_t pad67bc[4];
+    float aura_target, aura_radius;
+    uint32_t aura_color;
+    float aura_phase_x, aura_phase_y;
+    uint8_t pad67d4[0x681c - 0x67d4];
     int32_t (*damage_callback)(Enemy&,int32_t); // +0x681c ECL633 / 42f199
     uint8_t pad6820[4];
     int32_t field6824;  // +0x6824 CreateEnemy 在首次 ECL 前取 DAT_004ccce4；ECL524 更新

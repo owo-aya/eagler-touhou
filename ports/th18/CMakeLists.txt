@@ -64,6 +64,7 @@ set(TH18_SOURCES
     src/player/bomb.cpp
     src/stage/ecl_vm.cpp
     src/stage/extra_effects.cpp
+    src/stage/distortion_mesh.cpp
     src/stage/stage.cpp
     src/stage/hud.cpp
     src/stage/background.cpp

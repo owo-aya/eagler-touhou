@@ -3,13 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <list>
 
 #include "core/rng.h"
 #include "core/thread.h"
 #include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "stage/background.h"
+#include "stage/distortion_mesh.h"
 #include "stage/enemy.h"
 #include "stage/stage.h"
 
@@ -30,7 +30,6 @@ ThreadStatus update_effect_slots(void*) {
 }
 struct Point {float x,y,z;};
 struct RibbonVertex {float x,y,z;uint32_t color;float u,v;};
-struct AuraVertex {float x,y,z,rhw;uint32_t color;float u,v;};
 struct Lightning {
     float points[64][2]{};
     uint32_t colors[64];
@@ -51,94 +50,11 @@ struct Charge {
     int previous=-1,time=0;
     float fraction=0;
 };
-struct Aura {
-    stage::Enemy* enemy;
-    float target,radius,phase_x,phase_y;
-    uint32_t color;
-    AuraVertex vertices[17*17];
-};
-std::list<Aura> auras;
-Thread* aura_render;
-
 float visual_random() {return float(rng_next(card_rng()))*2.3283064e-10f;}
 float angle(float value) {
     while(value>pi)value-=2*pi;
     while(value<-pi)value+=2*pi;
     return value;
-}
-void texture_state() {
-    gfx_set_render_state(GfxLighting,false);
-    gfx_set_render_state(GfxCull,GfxCullNone);
-    gfx_set_texture_stage(GfxColorOperation,GfxModulate);
-    gfx_set_texture_stage(GfxColorArgument1,GfxTexture);
-    gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
-    gfx_set_texture_stage(GfxAlphaOperation,GfxModulate);
-    gfx_set_texture_stage(GfxAlphaArgument1,GfxTexture);
-    gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
-}
-
-ThreadStatus draw_auras(void*) {
-    if(auras.empty())return THREAD_CONTINUE;
-    gfx_select_camera(3);
-    gfx_set_render_state(GfxLighting,false);
-    gfx_set_render_state(GfxCull,GfxCullNone);
-    gfx_set_render_state(GfxDepthTest,false);
-    gfx_set_render_state(GfxBlend,true);
-    gfx_set_render_state(GfxAlphaTest,false);
-    gfx_set_render_state(GfxBlendOperation,GfxBlendAdd);
-    gfx_set_render_state(GfxSourceBlend,GfxBlendZero);
-    gfx_set_render_state(GfxDestinationBlend,GfxBlendOne);
-    gfx_set_render_state(GfxSeparateAlphaBlend,true);
-    gfx_set_render_state(GfxSourceAlphaBlend,GfxBlendOne);
-    gfx_set_render_state(GfxDestinationAlphaBlend,GfxBlendZero);
-    gfx_set_render_state(GfxAlphaBlendOperation,GfxBlendAdd);
-    gfx_set_texture(nullptr);
-    gfx_set_texture_stage(GfxColorOperation,GfxSelectArgument2);
-    gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
-    gfx_set_texture_stage(GfxAlphaOperation,GfxSelectArgument2);
-    gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
-    gfx_set_vertex_format(GfxScreenPosition|GfxVertexColor|GfxTextureCoordinates);
-    // 455610 (B0x0e): preserve scene RGB and replace its alpha with 255
-    // before sampling @R. Background sprites leave their own alpha in it;
-    // using that alpha again would suppress the distortion's circle mask.
-    AuraVertex opaque_alpha[4]={
-        {32,16,0,1,0xff000000,0,0},{416,16,0,1,0xff000000,0,0},
-        {32,464,0,1,0xff000000,0,0},{416,464,0,1,0xff000000,0,0}
-    };
-    const float raster_scale = gfx_render_scale();
-    for (auto& vertex : opaque_alpha) { vertex.x *= raster_scale; vertex.y *= raster_scale; }
-    gfx_draw_vertices(GfxTriangleStrip,2,opaque_alpha,sizeof(AuraVertex));
-    // 455530 renders layer35 at B0x0f, after the background has been drawn.
-    // 455d80 uses text66's @R texture. The pause-copy rectangle excludes
-    // its right/bottom texels, but 42f890 can sample those edge texels.
-    const void* aura_texture=gfx_sample_scene();
-    gfx_set_depth_write(false); // 455571, before the layer35 copy draw.
-    gfx_select_camera(3);
-    texture_state();gfx_set_texture(aura_texture);
-    AnmVm draw_state{};
-    draw_state.flags3=0x2000u; // Aura: blend 0, point filtering, wrap U/V.
-    anm_apply_blend(&draw_state);
-    gfx_set_render_state(GfxDepthTest,false);
-    gfx_set_render_state(GfxBlend,true);
-    // 42b1f0 overrides text66's copy blend (3) with normal alpha blend (0).
-    // The zero-alpha vertices outside the circle must preserve the background.
-    gfx_set_render_state(GfxSourceBlend,GfxSourceAlpha);
-    gfx_set_render_state(GfxDestinationBlend,GfxInverseSourceAlpha);
-    gfx_set_render_state(GfxBlendOperation,GfxBlendAdd);
-    gfx_set_render_state(GfxAlphaTest,true);
-    gfx_set_render_state(GfxSeparateAlphaBlend,true);
-    gfx_set_render_state(GfxSourceAlphaBlend,GfxBlendOne);
-    gfx_set_render_state(GfxDestinationAlphaBlend,GfxBlendZero);
-    gfx_set_render_state(GfxAlphaBlendOperation,GfxBlendAdd);
-    gfx_set_vertex_format(GfxScreenPosition|GfxVertexColor|GfxTextureCoordinates);
-    // 42b540 copies adjacent columns into sixteen 34-vertex strips.
-    for(const auto& aura:auras)for(int x=0;x<16;++x) {
-        AuraVertex strip[34];
-        for(int y=0;y<17;++y){strip[y*2]=aura.vertices[x*17+y];strip[y*2+1]=aura.vertices[(x+1)*17+y];}
-        for (auto& vertex : strip) { vertex.x *= raster_scale; vertex.y *= raster_scale; }
-        gfx_draw_vertices(GfxTriangleStrip,32,strip,sizeof(AuraVertex));
-    }
-    return THREAD_CONTINUE;
 }
 }
 
@@ -189,12 +105,7 @@ void register_effect(AnmVm* vm) {
     store_effect(reserve_effect_slot(),vm);
 }
 
-void extra_effects_start() {
-    aura_render=thread_create(draw_auras);aura_render->flags|=2;
-    thread_set_priority(aura_render,0x0f);thread_enqueue_render(aura_render);
-}
 void extra_effects_stop() {
-    thread_remove(aura_render);aura_render=nullptr;auras.clear();
     // The original EffectManager owns effect-3 VMs across Bomb completion.
     auto* manager=anm_manager();
     for(auto* head:{manager->queue_head,manager->queue_head2}) {
@@ -451,43 +362,56 @@ void extra_charge_free(AnmVm* vm) {
 }
 
 void extra_aura_free(stage::Enemy& enemy) {
-    for(auto it=auras.begin();it!=auras.end();++it)if(it->enemy==&enemy){auras.erase(it);break;}
+    delete enemy.aura;
+    enemy.aura = nullptr;
 }
-void extra_aura_set(stage::Enemy& enemy,float radius,uint32_t color) {
+
+void extra_aura_set(stage::Enemy& enemy, float radius, uint32_t color) {
     extra_aura_free(enemy);
-    if(radius<=0)return;
-    // 42b1f0 appends each new aura's strips to the ANM draw queue.
-    auras.push_back(Aura{});auto& aura=auras.back();aura.enemy=&enemy;aura.target=radius;aura.radius=16;aura.color=color;
+    enemy.aura_target = radius;
+    enemy.aura_radius = 16;
+    enemy.aura_color = color;
+    enemy.aura_phase_x = enemy.aura_phase_y = 0;
+    if (radius > 0) enemy.aura = new DistortionMesh(17);
 }
+
 void extra_aura_update(stage::Enemy& enemy) {
-    for(auto& aura:auras)if(aura.enemy==&enemy) {
-        // 42f890 evaluates the old radius, then expands it by two world units.
-        const float radius=aura.radius,diameter=radius*2+40;
-        if(radius<aura.target)aura.radius+=stage::g_speed_scale*2;
-        const float cx=enemy.x+224,cy=enemy.y+16;
-        float phase_x=aura.phase_x,phase_y=aura.phase_y;
-        for(int x=0;x<17;++x)for(int y=0;y<17;++y) {
-            float sx=cx-radius-20+diameter*x/16,sy=cy-radius-20+diameter*y/16;
-            float dx=sx-cx,dy=sy-cy,distance=dx*dx+dy*dy;
-            float px=sx,py=sy;uint32_t color=0xffffff;
-            if(distance<=radius*radius) {
-                const float ratio=(radius*radius-distance)/(radius*radius);
-                // 42f890 tests the XY radius, then normalizes the 3D delta
-                // from the source grid (Z=0) to the enemy's world position.
-                const float length=std::sqrt(distance+enemy.z*enemy.z);
-                const float normal_x=length==0?0:dx/length,normal_y=length==0?0:dy/length;
-                px+=normal_x*ratio*32+std::sin(phase_x)*ratio*8;
-                py+=normal_y*ratio*32+std::sin(phase_y)*ratio*8;
-                color=0xff000000;
-                for(int shift:{0,8,16})color|=uint32_t(255-float(255-((aura.color>>shift)&255))*ratio)<<shift;
+    if (!enemy.aura) return;
+    auto& mesh = *enemy.aura;
+    const float radius = enemy.aura_radius;
+    if (radius < enemy.aura_target) enemy.aura_radius += stage::g_speed_scale * 2;
+    const float diameter = radius + radius + 40;
+    mesh.set_rectangle(enemy.x - radius - 20, enemy.y - radius - 20, diameter, diameter);
+
+    const float width = 640 * gfx_render_scale(), height = 480 * gfx_render_scale();
+    const float left = (width - 384) * 0.5f, top = (height - 448) * 0.5f;
+    const float cx = width * 0.5f + enemy.x, cy = top + enemy.y;
+    const float radius_sq = radius * radius;
+    float phase_x = enemy.aura_phase_x, phase_y = enemy.aura_phase_y;
+    for (auto& vertex : mesh.vertices) {
+        float sx = vertex.x, sy = vertex.y;
+        float direction[3] = {sx - cx, sy - cy, -enemy.z};
+        const float inside = radius_sq - (direction[1]*direction[1] + direction[0]*direction[0]);
+        if (inside >= 0) {
+            const float weight = inside / radius_sq;
+            vertex.color = 0xff000000u;
+            for (int shift : {0, 8, 16}) {
+                const int component = (enemy.aura_color >> shift) & 255;
+                vertex.color |= uint32_t(255.0f - float(255 - component) * weight) << shift;
             }
-            phase_x=angle(phase_x+pi/32);phase_y=angle(phase_y-pi/64);
-            if(sx<=32){sx=33;px=33;}else if(sx>=416){sx=415;px=415;}
-            if(sy<=16){sy=17;py=17;}else if(sy>=464){sy=463;py=463;}
-            aura.vertices[x*17+y]={px,py,0,1,color,sx/640,sy/480};
+            distortion_displace(vertex, direction, weight, phase_x, phase_y);
+        } else {
+            vertex.color = 0x00ffffffu;
         }
-        aura.phase_x=angle(aura.phase_x+stage::g_speed_scale*pi/16);
-        aura.phase_y=angle(aura.phase_y+stage::g_speed_scale*pi/32);
-        break;
+        phase_x = angle(phase_x + pi/32);
+        phase_y = angle(phase_y - pi/64);
+        if (sx <= left) vertex.x = sx = left + 1;
+        else if (sx >= left + 384) vertex.x = sx = left + 383;
+        if (sy <= top) vertex.y = sy = top + 1;
+        else if (sy >= top + 448) vertex.y = sy = top + 447;
+        vertex.u = std::max(0.f, sx / width);
+        vertex.v = std::max(0.f, sy / height);
     }
+    enemy.aura_phase_x = angle(enemy.aura_phase_x + stage::g_speed_scale * (pi/16));
+    enemy.aura_phase_y = angle(enemy.aura_phase_y + stage::g_speed_scale * (pi/32));
 }

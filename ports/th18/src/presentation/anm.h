@@ -240,6 +240,12 @@ struct AnmPrimitiveVertex {
     uint32_t color;
 };
 
+struct AnmScreenVertex {
+    float x, y, z, rhw;
+    uint32_t color;
+    float u, v;
+};
+
 inline constexpr uint32_t kAnmHeapSlot = 0x7fff;
 
 struct AnmVmPoolSlot {

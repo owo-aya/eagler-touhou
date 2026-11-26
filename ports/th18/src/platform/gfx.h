@@ -80,6 +80,7 @@ const GfxAnmCamera& gfx_screen_anm_camera(int camera);
 void gfx_publish_background_camera(const GfxAnmCamera& camera);
 // 453380 ready / 455ec0: first acquisition and repeated preparation differ.
 void gfx_prepare_game_surfaces();
+bool gfx_game_surfaces_prepared();
 // 原相机 +0xfc/+0x100，以640x480画布像素为单位。
 void gfx_set_camera_shake(int camera, float x, float y);
 void gfx_get_camera_shake(int camera, float& x, float& y);

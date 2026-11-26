@@ -29,6 +29,7 @@
 #include "../stage/background.h"
 #include "../stage/session.h"
 #include "../stage/extra_effects.h"
+#include "../stage/distortion_mesh.h"
 #include "text.h"
 
 // windows.h 的 min/max 宏会破坏 std::min 的显式实参。
@@ -146,7 +147,7 @@ uint8_t g_last_address_u = 0,g_last_address_v = 0;
 float g_screen_w = 1280.0f;
 float g_screen_h = 960.0f;
 
-struct ScreenVertex {float x,y,z,rhw;uint32_t color;float u,v;};
+using ScreenVertex = AnmScreenVertex;
 // 570520: persistent scratch, including rejected quads. 47feb0 does not replace XYZ.
 ScreenVertex g_screen_sprite[4] = {{0,0,0,1,0,0,0},{0,0,0,1,0,1,0},
                                   {0,0,0,1,0,0,1},{0,0,0,1,0,1,1}};
@@ -579,6 +580,7 @@ AnmManager* anm_manager()
         thread_set_priority(task, priorities[layer]);
         thread_enqueue_render(task);
     }
+    distortion_register_draw_tasks();
     constexpr uint8_t second_layers[] = {37,38,39,40,41,41,43,44,45};
     constexpr uint8_t second_priorities[] = {0x39,0x3e,0x41,0x43,0x44,0x46,0x55,0x57,0x5a};
     for (int i = 0; i < 9; ++i) {
@@ -833,7 +835,7 @@ void anm_draw_layer(int layer)
             else if (effective < 0x25 || effective > 0x2d)
                 effective = 0x27;
         }
-        if (effective != layer)
+        if (effective != layer || (vm->flags3 & 0x180u) != 0) // 4882e5 / 48831f: before draw callbacks
             continue;
         anm_draw_vm(vm);
       }
@@ -1513,6 +1515,7 @@ void anm_draw_vm(AnmVm* vm)
         break;
     case 8: msg_position_word(vm);break;
     case 3: extra_lightning_draw(vm);break;
+    case 4: static_cast<DistortionMesh*>(vm->callback_object)->copy_strips();break;
     case 7: extra_maple_draw(vm);break;
     }
     if ((vm->flags2 & 3) != 3)
@@ -1524,6 +1527,23 @@ void anm_draw_vm(AnmVm* vm)
     AnmManager* manager = anm_manager();
     const uint32_t render_type = (vm->flags2 >> 26) & 31;
     if(render_type<=7) {draw_screen_sprite(vm,render_type);return;}
+    if (render_type == 0x0c) {
+        if ((vm->color >> 24) == 0) return;
+        anm_flush_batch();
+        gfx_set_texture(vm->texture);
+        gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor | GfxTextureCoordinates);
+        gfx_set_texture_stage(GfxColorArgument1, GfxTexture);
+        gfx_set_texture_stage(GfxColorArgument2, GfxDiffuse);
+        gfx_set_texture_stage(GfxAlphaArgument1, GfxTexture);
+        gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
+        anm_apply_blend(vm);
+        gfx_set_texture_stage(GfxColorOperation, GfxModulate);
+        gfx_set_texture_stage(GfxAlphaOperation, GfxModulate);
+        gfx_draw_vertices(GfxTriangleStrip, 2 * vm->frame_counter - 2,
+                          vm->draw_buffer, sizeof(AnmScreenVertex));
+        ++manager->draw_count;
+        return;
+    }
     if(render_type==0x18 || render_type==0x19) {
         anm_draw_world_strip(vm,vm->draw_buffer,int32_t(vm->frame_counter)*2);
         return;

@@ -8,13 +8,17 @@
 #include <vector>
 
 #include "core/game_session.h"
+#include "core/rng.h"
 #include "core/thread.h"
+#include "gameplay/spell.h"
+#include "numeric/crt_trig.h"
 #include "numeric/d3dx_camera.h"
 #include "numeric/d3dx_matrix.h"
 #include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "resources/dat.h"
 #include "resources/std_file.h"
+#include "stage/distortion_mesh.h"
 #include "stage/session.h"
 #include "stage/stage.h"
 
@@ -54,6 +58,10 @@ struct Background {
     void* depth = nullptr;
     std::vector<BackgroundObject> objects;
     BackgroundOverlay overlays[8];
+    DistortionMesh* distortion = nullptr;
+    int distortion_mode = 0, distortion_time = 0;
+    float distortion_clock = 0, distortion_radius = 0;
+    float distortion_phase_x = 0, distortion_phase_y = 0;
     int cursor = 0;
     int time = 0;
     float script_time = 0;
@@ -224,6 +232,15 @@ void run_script(Background& bg) {
             overlay.layer = i[2];
             break;
         }
+        case 15:
+            delete bg.distortion;
+            bg.distortion_mode = i[0];
+            bg.distortion = new DistortionMesh(i[0] == 1 ? 7 : 17);
+            bg.distortion_radius = 192;
+            bg.distortion_phase_x = bg.distortion_phase_y = 0;
+            bg.distortion_clock = 0;
+            bg.distortion_time = 0;
+            break;
         case 16: break;
         case 18: start_vector(bg.up_interp, bg.up, f + 2, i[0], i[1]); break;
         case 19:
@@ -333,6 +350,55 @@ float motion_angle(float angle) {
 
 float motion_sine(float angle) {
     return static_cast<float>(std::sin(static_cast<double>(angle)));
+}
+
+// 41e760: the STD owns its grid and clock across a background transition.
+void update_distortion(Background& bg) {
+    if (!bg.distortion) return;
+    auto& mesh = *bg.distortion;
+    float phase_x = bg.distortion_phase_x, phase_y = bg.distortion_phase_y;
+    if (bg.distortion_mode == 1 && (!spell_manager() || !(spell_manager()->flags & 1))) {
+        mesh.set_rectangle(-192, 320, 384, 128);
+        const float amplitude = bg.distortion_clock < 60 ? bg.distortion_clock * 6 / 60 : 6;
+        for (int col = 0; col < DistortionMesh::columns; ++col) {
+            const float y_wave = crt_sin(phase_y);
+            for (int row = 0; row < mesh.rows; ++row) {
+                auto& vertex = mesh.vertices[col * mesh.rows + row];
+                vertex.color = 0x80ffffffu;
+                const float strength = float(row) * amplitude / float(mesh.rows - 1);
+                if (col > 0 && col < DistortionMesh::columns - 1 && row > 0 && row < mesh.rows - 1) {
+                    vertex.x += crt_sin(phase_x) * strength;
+                    vertex.y += y_wave * strength;
+                }
+                phase_x = motion_angle(phase_x + 0.6684240103f);
+            }
+            phase_y = motion_angle(phase_y - 1.4959965944f);
+        }
+        bg.distortion_phase_x = motion_angle(bg.distortion_phase_x + 0.04908738658f);
+        bg.distortion_phase_y = motion_angle(bg.distortion_phase_y + 0.03926990926f);
+    } else if (bg.distortion_mode == 2) {
+        const float radius = bg.distortion_radius;
+        if (radius > 112) bg.distortion_radius -= 2;
+        mesh.set_rectangle(-radius, 224 - radius, radius + radius, radius + radius);
+        const float radius_sq = radius * radius;
+        for (auto& vertex : mesh.vertices) {
+            // 41ebba subtracts the squared radius from Z before normalizing.
+            float direction[3] = {vertex.x - 224, vertex.y - 240, vertex.z - radius_sq};
+            const float inside = radius_sq - (direction[1]*direction[1] + direction[0]*direction[0]);
+            if (inside >= 0) {
+                vertex.color = 0x60ffffffu;
+                distortion_displace(vertex, direction, inside / radius_sq, phase_x, phase_y);
+            } else {
+                vertex.color = 0x00ffffffu;
+            }
+            phase_x = motion_angle(phase_x + 1.5707963705f);
+            phase_y = motion_angle(phase_y - 0.6981317401f);
+        }
+        bg.distortion_phase_x = motion_angle(bg.distortion_phase_x + 0.04908738658f);
+        const float step = rng_float01(card_rng()) * (kTau * 0.5f) / 40 + 0.03926990926f;
+        bg.distortion_phase_y = motion_angle(bg.distortion_phase_y + step);
+    }
+    advance_clock(bg.distortion_time, bg.distortion_clock);
 }
 
 void update_motion(Background& bg) {
@@ -638,6 +704,7 @@ void stage_background_initialize_quads() {
 
 static void destroy_background(Background*& background) {
     Background* destroyed = background;
+    delete background->distortion;
     thread_remove(background->logic);
     thread_remove(background->render);
     thread_remove(background->render_upper);
@@ -689,6 +756,7 @@ static void update_background(Background& bg) {
     g_camera_delta = bg.eye_delta;
     for (BackgroundOverlay& overlay : bg.overlays)
         if (overlay.vm != nullptr) anm_vm_update(overlay.vm);
+    update_distortion(bg);
 }
 
 float stage_background_anm_value(int variable) {

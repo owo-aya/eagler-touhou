@@ -51,9 +51,13 @@ uint16_t rng_next16() {
 }
 
 float rng_float01() {
+    return rng_float01(g_rng);
+}
+
+float rng_float01(Rng& random) {
     // 4027d4/4027d5: wait for pending x87 work, then reset its full state.
     x87_reset();
-    return (float)rng_next() * 2.3283064e-10f;  // 2^-32
+    return (float)rng_next(random) * 2.3283064e-10f;  // 2^-32
 }
 
 float rng_float_pm1() {

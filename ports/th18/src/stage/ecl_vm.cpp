@@ -725,7 +725,6 @@ EnemyManager* create_enemy_manager(const char* ecl_name) {
     manager->flags_a8 |= 1;
     manager->ecl_resource = ecl_resource_create(ecl_name);
     g_effect_anm=anm_get(8,"effect.anm");
-    extra_effects_start();
 
     manager->task_logic = thread_create(enemy_manager_update);
     manager->task_logic->flags &= ~2u;

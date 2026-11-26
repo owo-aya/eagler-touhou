@@ -164,6 +164,7 @@ void gfx_create_camera_state() {
 }
 
 void gfx_release_camera_state() {g_game_surfaces_prepared=false;}
+bool gfx_game_surfaces_prepared() { return g_game_surfaces_prepared; }
 
 void gfx_begin_anm_frame() {
     anm_begin_batch();
