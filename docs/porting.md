@@ -1,10 +1,8 @@
 # TH18 移植开发
 
-## 工作区与范围
+## 平台与范围
 
-- 分支：`codex/portable`；起点：本地 `main` 的 `b345935`。
-- 本地 worktree：`C:\Users\87804\Documents\playground\th18\worktrees\porting\th18-portable`。
-- 目标：沿用 TH18 已还原的游戏机制，先实现 SDL3／GLES 桌面目标，再编译为 wasm32；Eagler Touhou 启动器接入随后进行。
+- `main` 包含 Win32、SDL3 桌面和 wasm32 三个目标，共用游戏机制。Eagler Touhou 启动器接入仍待完成。
 - Windows x86 的 SDL 目标已接通窗口、计时、键盘／手柄、OpenGL 3.3、SDL 音频和 FreeType 字形。相机和动画使用可移植数值库。原生目标使用 D3D9、D3DX、DirectSound 和 GDI。
 - DAT 与外部文件的读写已使用 C 文件流及 64 位寻址；递归文件锁保留，解密／压缩与文件格式沿用原实现。已用实际设置菜单写入音量并重启读回、进入一面加载资源。
 
@@ -12,11 +10,12 @@
 
 ## 浏览器版
 
-从本工作树根目录运行这两条命令。已有构建时，只需第二条。
+先按[根目录 README](../README.md#运行资源)放置原版 DAT，并按下方路径准备工具链。在 Windows PowerShell 中从仓库根目录执行。已有字体和构建产物时，可以直接启动本地服务。
 
-```bat
-ports\th18\portable\build-web.cmd
-ports\th18\portable\serve-web.cmd
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\ports\th18\portable\prepare-fonts.ps1
+.\ports\th18\portable\build-web.cmd
+.\ports\th18\portable\serve-web.cmd
 ```
 
 服务只监听本机。打开 [东方虹龙洞](http://127.0.0.1:8180/)，点击“开始游戏”后才读取素材、绘制游戏和启用游戏音频。标题、难度和选人用方向键选择、Z 确认。一面用方向键移动，Z 射击，Shift 低速，X 符卡，Esc 暂停或继续。
@@ -30,6 +29,11 @@ ports\th18\portable\serve-web.cmd
 ## SDL 构建与开发操作
 
 官方 SDL3 3.4.2 VC 开发包放在主项目 `toolchains/sdl/SDL3-3.4.2/`，FreeType 2.15.0 源码放在 `toolchains/freetype/freetype-2.15.0/`。`ports/th18/portable/build-sdl.cmd` 从 Git common-dir 定位依赖，构建到本工作树 `ports/th18/build/sdl/`；`run-sdl.cmd` 使用主项目的原版素材和本工作树独立用户目录，并通过 `prepare-fonts.ps1` 导入本机字体及字体平滑设置。使用控制器直接启动前也执行一次此脚本。字体放在忽略的 `toolchains/game18/fonts/`，不随源码分发。原生入口继续使用 `build.cmd`／`run.cmd`。
+
+```powershell
+.\ports\th18\portable\build-sdl.cmd
+.\ports\th18\portable\run-sdl.cmd
+```
 
 `toolchains/re/control18-build.cmd` 构建 `ports/th18/build/control/control18.exe`，复用现有 TH18 帧边界 IPC，启动参数为 `EXE GAME_DIR USER_DIR`，均可使用绝对路径。游戏初始化到标题可输入状态后暂停，控制命令如下：
 
@@ -81,8 +85,6 @@ SDL 的启动、事件、逐帧更新和退出在 `platform/sdl_app.cpp`，命�
 | 构建产物与用户文件 | 本 worktree 自己的 `ports/th18/build/`，沿用 Git 忽略规则 |
 | 工具、原版素材与字体 | worktree 不复制其他目录的未跟踪或忽略文件；使用时明确指定已有路径，按需设置本地依赖位置 |
 
-本文和新增源码提交在移植分支上。worktree 共享 Git 提交与分支，但拥有独立的检出文件、暂存区和构建目录；编辑不会自动同步到 `main`。文档随分支合并进入主线，因此文档仅记录对项目实现有用的内容。
-
 ## 实现顺序
 
 1. **编译与数值边界。** 从现有 CMake 目标增加实际需要的可移植构建。处理 MSVC 调用约定、x87 运算和平台类型；先以 x86 桌面及 wasm32 为目标。当前代码有 32 位指针槽和按偏移访问的对象，原生 64 位需另行迁移这些布局。
@@ -93,11 +95,10 @@ SDL 的启动、事件、逐帧更新和退出在 `platform/sdl_app.cpp`，命�
 
 迁移后的计算和调用顺序以原版为准；Windows 还原版作为实现对照。x87 的中间精度、三角函数和写回舍入需按对应原版函数处理，不能仅把汇编替换成普通浮点表达式。
 
-## 与还原版同步
+## 开发与上游接入
 
-- `main` 的后续机制修复通过 Git 合并进入本分支；已有未提交工作留在所属 worktree。
+- `codex/portable` 是移植开发分支。独立 worktree 使用各自的构建目录，移植改动通过 Git 合并进入 `main`。
 - 每项改动完成源码核对与所需构建后单独提交，明确构建结果和用户实测状态。
-- 平台实现成熟后合回主线，目标是同一套游戏逻辑支持 Windows 原生与可移植构建。
 - 上游集成时 fork Eagler Touhou，将 `ports/th18/` 按其目录和来源历史要求接入。远程推送及发布按用户指示进行。
 
 ## 参考实现

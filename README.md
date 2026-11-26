@@ -1,12 +1,18 @@
-# TH18 · 东方虹龙洞源码重建
+# TH18 · 东方虹龙洞源码重建与移植
 
 《东方虹龙洞 ～ Unconnected Marketeers.》日文 Windows v1.00a 的 C++ 源码重建工程，目标是按原版机制实现 1:1 还原。
 
-**当前阶段：Windows 原生版还原中。** 工程已有游戏流程、资源读取、渲染、音频、自机、敌机、弹幕、卡牌、商店、录像与存档等实现，仍在逐项核对原版并修复差异。编译通过不代表整局行为已达到 1:1；游戏实测由维护者进行。Web Runtime 与统一 Launcher 接入尚未完成。
+默认分支 `main` 包含 Windows 原生版、SDL3 桌面版和本地 Web 版。三个目标共用游戏逻辑、资源读取、录像和存档代码，并各自接入所需的平台实现。
 
-本工作区位于移植开发分支 `codex/portable`，从本地 `main` 的 `b345935` 建立。SDL3 目标已接通窗口、计时、输入、OpenGL 渲染和音频输出，目前仍依赖 Windows／x86、D3DX 矩阵运算和 GDI；完整 Wasm 目标尚未接通。构建、命令行操作、数值兼容及待办见[移植说明](docs/porting.md)。
+| 目标 | 当前进度 | 构建与启动 |
+| --- | --- | --- |
+| Windows 原生（x86） | Win32、Direct3D 9、DirectSound。游戏机制仍在逐项核对原版。 | `build.cmd`、`run.cmd` |
+| SDL3 桌面（Windows x86） | 已跑通标题、选人和一面开局，接通键盘／手柄、OpenGL、音频和 FreeType。 | `build-sdl.cmd`、`run-sdl.cmd` |
+| 本地 Web（wasm32） | 已跑通标题、一面开局和暂停恢复。设置、存档和录像只保留在当前页面，尚未接入 Eagler Touhou Launcher。 | `build-web.cmd`、`serve-web.cmd` |
 
-## 构建
+脚本位于 `ports/th18/portable/`。SDL3 桌面和 Web 的依赖及启动方式见[移植说明](docs/porting.md)。
+
+## 构建 Windows 原生版
 
 当前目标为 **Windows / x86 / C++20**，使用 Win32、Direct3D 9 与 DirectSound。
 
@@ -35,13 +41,13 @@ cmake --build ports/th18/build/native
 
 运行时需要自行提供日文原版 v1.00a 的 `th18.dat` 与 `thbgm.dat`，放在同一个本地目录中。原版 EXE 不参与重建版运行。
 
-现有启动入口：
+将这两个文件放入 `toolchains/game18/` 后，可用以下命令启动 Windows 原生版：
 
 ```powershell
 .\ports\th18\portable\run.cmd
 ```
 
-该脚本从仓库下被 Git 忽略的 `toolchains/game18/` 读取资源，将配置、存档与录像写入 `ports/th18/build/native/`。
+配置、存档与录像写入 `ports/th18/build/native/`。资源目录和构建目录由 Git 忽略。
 
 也可以直接指定自己的资源目录。下面的路径需替换为实际的绝对路径，用户目录需事先存在：
 
@@ -55,9 +61,9 @@ cmake --build ports/th18/build/native
 
 | 路径 | 内容 |
 | --- | --- |
-| `ports/th18/src/` | 游戏逻辑、Win32 平台层、资源与存档实现 |
-| `ports/th18/CMakeLists.txt` | 原生构建目标 |
-| `ports/th18/portable/` | Windows 构建与启动入口 |
+| `ports/th18/src/` | 共用游戏逻辑、资源与存档实现，平台代码位于 `src/platform/` |
+| `ports/th18/CMakeLists.txt` | Win32、SDL3 和 Web 构建目标 |
+| `ports/th18/portable/` | 构建与启动脚本，Web 页面位于 `portable/web/` |
 | `toolchains/re/` | Git 跟踪的原版分析入口与 TH18 对照工具源码 |
 | `docs/` | 机制笔记、修复交接与本地工具用法 |
 
