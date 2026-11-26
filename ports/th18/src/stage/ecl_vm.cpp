@@ -2605,17 +2605,7 @@ static int32_t enemy_exec(void* host) {
         // 42aa20 maps Extra to the fourth difficulty-dependent value.
         e.thread->current->time-=float(delay[g_difficulty<3?g_difficulty:3]);break;
     }
-    case 554: {
-        if(session().mode!=GameMode::SpellPractice && session().mode!=GameMode::Replay) {
-            auto* resource=static_cast<AnmResource*>(g_stage->logo_anm);
-            // 441ed0 -> 405bf0: ordinary queued VM; the script selects its origin.
-            auto* vm=anm_vm_alloc(resource);anm_vm_bind_script(vm,resource,0);
-            vm->flags3|=0x1000u;vm->rot_z=0;
-            anm_vm_update_self(vm);anm_queue_add(vm);
-            g_cancel_effects.push_back(vm);anm_manage_vm(vm,&g_cancel_effects.back());
-        }
-        break;
-    }
+    case 554:hud_show_stage_title();break;
     case 573:*reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&e)+0x628c+arg_int(e,0)*4)=arg_int(e,1);break;
     case 569: {
         int& count=*reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(&g_status)+0x8c);

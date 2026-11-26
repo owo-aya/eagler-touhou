@@ -80,7 +80,9 @@ struct Stage {
     AnmVm* spell_bonus_digits[10]; // +0x90..+0xb4, eight digits and two commas
     AnmVm* spell_result_heading;   // +0xb8
     uint32_t stock_notice_handle;  // +0xbc shared Full PowerUp!/Extend ANM handle
-    uint8_t pad0c0[0x108 - 0xc0];
+    uint8_t pad0c0[0xf4 - 0xc0];
+    uint32_t difficulty_intro_handle; // +0xf4; separate from the persistent rank indicator
+    uint8_t pad0f8[0x108 - 0xf8];
     AnmVm* clear_vm;        // +0x108 front.anm 0x6f; retained with the GUI across stages
     AnmVm* clear_secondary_vm; // +0x10c also receives label 1 at 443e9b
     AnmVm* spell_result_time;   // +0x110

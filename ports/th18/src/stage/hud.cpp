@@ -45,7 +45,8 @@ AnmVm* create(AnmResource* resource, int script, bool second_queue) {
     AnmVm* vm = anm_vm_alloc(resource);
     anm_vm_bind_script(vm, resource, script);
     vm->flags3 |= 0x1000u;
-    anm_vm_update(vm);
+    vm->rot_z = 0;
+    anm_vm_update_self(vm);
     vm->node_flags = second_queue ? 4u : 0u;
     anm_queue_add(vm);
     if(second_queue)vm->flags3&=~0x30000u;
@@ -392,6 +393,13 @@ void hud_show_full_power() {
     show_stock_notice(51);
 }
 
+void hud_show_stage_title() {
+    // 441ed0 (ECL554): demo and the pending app state 8 suppress the title.
+    if (app_context()->next_state == 8 || app_context()->demo_playback) return;
+    auto* logo = static_cast<AnmResource*>(g_stage->logo_anm);
+    anm_manage_vm(create(logo, 0, false), nullptr);
+}
+
 void hud_create(int difficulty, int player) {
     // 43a8b0 enables the GUI tasks before constructing its first VM.
     g_stage->task_logic->flags |= 2;
@@ -418,6 +426,13 @@ void hud_create(int difficulty, int player) {
         }
     }
     hud_refresh_lives();hud_refresh_bombs();
+    // 43acaa: the music banner also checks the stage's spell-practice mode.
+    const bool spell_practice = session().mode == GameMode::SpellPractice ||
+        (replay_mode() == ReplayMode::Playback && (replay_info().mode_flags & 3) == 2);
+    if (app_context()->next_state != 8 && !app_context()->demo_playback && !spell_practice) {
+        auto* logo = static_cast<AnmResource*>(g_stage->logo_anm);
+        anm_manage_vm(create(logo, 1, false), nullptr);
+    }
     // 43ad77: follows the countdown VMs, before the boss marker.
     if (app_context()->demo_playback) {
         if (g_demo) anm_manage_vm(g_demo, nullptr);
@@ -442,6 +457,12 @@ void hud_create(int difficulty, int player) {
         // A22 owns this temporary tree; script57 ends without a GUI owner slot.
         anm_manage_vm(hint, nullptr);
         g_stage->flags &= ~0x2000u;
+    }
+    if (app_context()->game_flag != 0) {
+        AnmVm* intro = create(front, 0x45 + difficulty, false);
+        g_stage->difficulty_intro_handle = intro->handle;
+        anm_manage_vm(intro, nullptr);
+        anm_set_label(intro, 3);
     }
     if (g_rank) anm_manage_vm(g_rank, nullptr);
     if (g_character) anm_manage_vm(g_character, nullptr);
@@ -684,6 +705,7 @@ void hud_destroy() {
     for(auto*& vm:g_boss_stars){anm_vm_free(vm);vm=nullptr;}
     anm_vm_free(g_frame);
     g_frame = nullptr;
+    retire_hud_handle(g_stage->difficulty_intro_handle);
     anm_vm_free(g_rank);
     g_rank = nullptr;
     anm_vm_free(g_character);
