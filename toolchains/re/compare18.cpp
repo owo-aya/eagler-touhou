@@ -28,6 +28,7 @@ struct Options {
 };
 struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
 constexpr uint32_t kFastPresentParameters = 0x473b98;
+constexpr uint32_t kSchedulerChoice = 0x471a9e;
 constexpr uint32_t kAfterGetAdapterDisplayMode = 0x473e41;
 constexpr uint32_t kAfterGetDeviceCapsVrefresh = 0x473d27;
 struct Original {
@@ -51,6 +52,7 @@ struct Original {
 };
 Options options;
 Original original;
+uint8_t saved_scheduler_choice[6];
 PROCESS_INFORMATION candidate{};
 HANDLE ready, resume, mapping;
 CompareChannel* channel;
@@ -260,6 +262,20 @@ void patch(Hook& hook, bool install) {
     const uint8_t byte = install ? 0xcc : hook.byte;
     write(hook.address, &byte, 1);
     FlushInstructionCache(original.process.hProcess, reinterpret_cast<void*>(hook.address), 1);
+}
+void use_title_deadline(bool enable) {
+    // Fast mode creates the device with IMMEDIATE Present. Until MenuReady,
+    // both games still owe each logic frame its 1/60-second QPC deadline.
+    // Keep the detected raster flag intact for the native battle call path.
+    if (enable) {
+        const uint8_t jump_to_deadline[] = {0xe9, 0xb2, 0x01, 0, 0, 0x90}; // -> 471c55
+        read(kSchedulerChoice, saved_scheduler_choice, sizeof(saved_scheduler_choice));
+        write(kSchedulerChoice, jump_to_deadline, sizeof(jump_to_deadline));
+    } else {
+        write(kSchedulerChoice, saved_scheduler_choice, sizeof(saved_scheduler_choice));
+    }
+    FlushInstructionCache(original.process.hProcess, reinterpret_cast<void*>(kSchedulerChoice),
+                          sizeof(saved_scheduler_choice));
 }
 void disable_original_pacing_waits() {
     // 472b50: skip only the fullscreen Sleep/GetRasterStatus wait, then retain
@@ -759,6 +775,7 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
         uint32_t menu = word(kMenuPointer);
         if (!original.started && menu && word(kAppState) == 4 &&
             word(menu + 0x18) == 1 && word(menu + 0x20) == 2) {
+            if (options.fast) use_title_deadline(false);
             original.started = true;
             phase = MenuReady;
             stop = true;
@@ -819,6 +836,7 @@ bool next_original() {
         if (e.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateProcessInfo.hThread;
             CloseHandle(e.u.CreateProcessInfo.hFile);
+            if (options.fast) use_title_deadline(true);
             // Preserve held Hook pointers while adding the one-frame diagnostics.
             original.hooks.reserve(29 + _countof(border_sites));
             add_hook(kInputUpdate);
