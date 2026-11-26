@@ -689,8 +689,10 @@ void anm_pump_resources() {
 void anm_lock() {
     if (g_anm_lock_enabled) g_anm_lock.lock();
 }
-void anm_unlock() {
-    if (g_anm_lock_enabled) g_anm_lock.unlock();
+bool anm_unlock() {
+    if (!g_anm_lock_enabled) return false;
+    g_anm_lock.unlock();
+    return true;
 }
 void anm_shutdown() {
     while (g_manager->queue_head) anm_vm_free(static_cast<AnmVm*>(g_manager->queue_head));

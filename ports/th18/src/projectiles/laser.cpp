@@ -8,7 +8,6 @@
 #include <cstring>
 #include <vector>
 
-#include "core/frame.h"
 #include "core/rng.h"
 #include "core/x87.h"
 #include "platform/gfx.h"
@@ -214,21 +213,7 @@ void line_extras(Laser& l) {
     }while(completed);
 }
 
-// The direct ECL637 callback reads ESP+24/+30/+3c as floats. Earlier native
-// circle cancellations on the same A-queue pass can write those exact words.
-// Device polling and the Windows ANM lock can also supply words (G38).
-struct BorderStackWords {
-    float far_z{},near_z{},direction_z{};
-};
-BorderStackWords& ecl_border_stack() {
-    static uint32_t frame;
-    static BorderStackWords words;
-    if(frame!=frame_count()) {
-        frame=frame_count();
-        words={};
-    }
-    return words;
-}
+using stage::ecl_border_stack;
 
 int cancel_animation_script(const Laser& l,bool rectangle) {
     if(l.type<18 || l.type==34 || l.type==38)return 209+2*l.color;
@@ -1015,7 +1000,7 @@ static bool border_intersections(const Object& object,float* near_point,float* f
 // 439020 / 4391a0 (ECL637): the native list includes every laser type.
 void spawn_extra_border_enemies(int effect,bool from_ecl637) {
     // 42ffe4 invokes a registered callback at a different native stack depth.
-    BorderStackWords registered_words;
+    stage::EclBorderStackWords registered_words;
     auto& words=from_ecl637?ecl_border_stack():registered_words;
     for(Object* object=manager->head;object;object=object->next) {
         float near_point[2],far_point[2],direction[2];

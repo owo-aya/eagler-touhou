@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
+#include <utility>
 #ifdef _WIN32
 #include <intrin.h>
 #endif
@@ -17,6 +18,7 @@
 #include "gameplay/pickups.h"
 
 #include "core/thread.h"
+#include "core/frame.h"
 #include "presentation/anm.h"
 #include "platform/gfx.h"
 #include "platform/app.h"
@@ -52,6 +54,30 @@ namespace laser { void clear_lasers(int32_t arg); }  // 定义在文件末尾（
 // Enemy ECL host (430d30) and script threads (48b3a0).
 
 namespace stage {
+
+namespace {
+EclBorderStackWords* nested_border_words;
+
+// Synchronously starting a child or another ECL from a death/phase handler
+// puts 430d40 below the caller's still-live stack slots.
+struct NestedEclBorderFrame {
+    EclBorderStackWords words;
+    EclBorderStackWords* outer = std::exchange(nested_border_words, &words);
+    ~NestedEclBorderFrame() { nested_border_words = outer; }
+};
+}
+
+EclBorderStackWords& ecl_border_stack() {
+    if (nested_border_words) return *nested_border_words;
+    static uint32_t frame;
+    static EclBorderStackWords words;
+    const uint32_t now = frame_count();
+    if (frame != now) {
+        frame = now;
+        words = {};
+    }
+    return words;
+}
 
 static const EclHostTable& enemy_host_table();
 
@@ -530,7 +556,10 @@ Enemy* create_enemy(const char* sub_name, const SpawnArgs& args) {
     enemy->alpha=1.0f;
     thread_start(enemy->thread, manager->ecl_resource, sub_name);
     enemy->thread->rank_mask = static_cast<uint8_t>(1u << g_difficulty);
-    enemy_update_presentation(*enemy);
+    {
+        NestedEclBorderFrame frame;
+        enemy_update_presentation(*enemy);
+    }
     enemy->death_se=(enemy->id&1)+3;
     if(enemy->death_script==0) {
         enemy->death_script=0x2c;
@@ -1410,31 +1439,45 @@ static void enemy_drop_items(Enemy& e) {
     std::memset(counts,0,0x50);
     e.drop_kind=0;
 }
-static float enemy_death_effect(Enemy& e) {
+// Relative to 430d40's ESP before dispatch, ECL637 reads far/near/direction Z
+// at -80h/-74h/-68h on both schedulers. LeaveCriticalSection at 4888d8
+// overwrites near and direction. The shorter ECL315 frame (43a1c6) reaches
+// direction only. System-owned words are represented by zero.
+static void overwrite_ecl_anm_lock_words(bool writes_near_z) {
+    auto& words = ecl_border_stack();
+    if (writes_near_z) words.near_z = 0;
+    words.direction_z = 0;
+}
+
+static float enemy_death_effect(Enemy& e, bool from_ecl561) {
     // 430240 / ECL561: direction points from the last hitting bullet to the enemy.
     if(e.death_se>=0)sound_play_se_at(e.death_se,e.x);
     const float dx=e.x-e.last_hit_x,dy=e.y-e.last_hit_y;
     const float angle=dx*dx+dy*dy<0.040000003f?-1.57079637f:std::atan2(dy,dx);
     if(e.death_script>=0) {
         AnmResource* resource=enemy_anm_resource(e,e.death_resource);
+        anm_lock();
         auto* vm=anm_vm_alloc(resource);anm_vm_bind_script(vm,resource,e.death_script);
         vm->draw_layer=3;vm->flags3=(vm->flags3&~0x200000u)|0x101000u;
         vm->extra_x=e.x;vm->extra_y=e.y;vm->extra_z=e.z;
         vm->rot_z=angle;
-        anm_vm_update_self(vm);anm_queue_add(vm);anm_manage_vm(vm,nullptr);
-        register_effect(vm);
+        anm_vm_update_self(vm);anm_queue_add(vm);
+        if (anm_unlock() && from_ecl561) overwrite_ecl_anm_lock_words(true);
+        anm_manage_vm(vm,nullptr);
+        if (!from_ecl561) register_effect(vm); // 4303f2; 431080 returns directly.
     }
     return angle;
 }
 static void enemy_defeat(Enemy& e) {
     // 430240 publishes the direction before drops and the death ECL.
-    g_enemy_manager->death_angle=enemy_death_effect(e);
+    g_enemy_manager->death_angle=enemy_death_effect(e,false);
     enemy_drop_items(e);
     if(e.death_sub && e.death_sub[0]) {
         const char* sub=e.death_sub;
         // 4304b9: the death ECL runs once with delta zero, without resetting
         // the enemy phase clock, before the owner is destroyed.
         script_threads_reset(e,sub);
+        NestedEclBorderFrame frame;
         script_threads_run(e.thread,0.0f);
         e.death_sub=nullptr;
     }
@@ -1482,6 +1525,7 @@ void clear_enemies() {
 }
 static void enemy_restart(Enemy& e,const char* sub) {
     script_threads_reset(e,sub);
+    NestedEclBorderFrame frame;
     if(script_threads_run(e.thread,g_speed_scale)!=0)e.flag|=0x2000000u;
 }
 static bool enemy_time_change(Enemy& e) {
@@ -2307,7 +2351,7 @@ static int32_t enemy_exec(void* host) {
         anm_vm_update_self(vm);
         vm->node_flags=op==314?0u:2u;
         anm_queue_add(vm);
-        anm_unlock();
+        if (anm_unlock()) overwrite_ecl_anm_lock_words(op != 315);
         anm_manage_vm(vm,nullptr);
         if(op==315) {
             vm->extra_x=e.x;vm->extra_y=e.y;vm->extra_z=e.z;
@@ -2644,7 +2688,7 @@ static int32_t enemy_exec(void* host) {
         *destination=id!=0 && find_enemy(id)!=nullptr;
         break;
     }
-    case 561:enemy_death_effect(e);break; // Original class66 creates only the death visual/SE.
+    case 561:enemy_death_effect(e,true);break; // Original class66 creates only the death visual/SE.
     case 566:enemy_defeat(e);return 1; // 430f52: perform 430240 before returning the host status.
     case 800: {
         // 430d30 classAA: enemy ID, reset only; the target runs at its next turn.

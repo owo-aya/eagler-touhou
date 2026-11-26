@@ -309,7 +309,7 @@ struct AnmManager {
 // 管理器句柄（原版全局对象里含 AnmManager 的那块）。
 AnmManager* anm_manager();
 void anm_lock();
-void anm_unlock();
+bool anm_unlock();
 void anm_pump_resources();
 void anm_shutdown();
 

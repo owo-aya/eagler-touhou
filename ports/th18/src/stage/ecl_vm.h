@@ -31,6 +31,12 @@ uint32_t laser_cancel_animation(float x,float y,float z,int animation_script,boo
 
 struct Enemy;
 
+// Native ECL637 reads these three words left by earlier calls at its stack depth.
+struct EclBorderStackWords {
+    float far_z{}, near_z{}, direction_z{};
+};
+EclBorderStackWords& ecl_border_stack();
+
 // 4297a0 / 430710: MSG construction and ECL retain separate cleanup calls.
 void clear_all_enemy_bullets();
 bool create_enemy_bullet_manager();
