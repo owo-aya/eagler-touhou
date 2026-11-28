@@ -14,7 +14,7 @@
 // frame handshake; no desktop keyboard injection or state/trajectory files.
 int wmain(int argc,wchar_t** argv) {
     if(argc<4) {
-        std::puts("control18 EXE GAME_DIR USER_DIR\nCommands: p, n FRAMES, u HEX_ACTIONS, pad HEX_XINPUT_BUTTONS, axis X Y, image PATH.bmp, sound, q");
+        std::puts("control18 EXE GAME_DIR USER_DIR [--compare-seed N]\nCommands: p, n FRAMES, u HEX_ACTIONS, pad HEX_XINPUT_BUTTONS, axis X Y, image PATH.bmp, sound, q");
         return 1;
     }
     wchar_t name[128];const DWORD pid=GetCurrentProcessId();
@@ -50,7 +50,9 @@ int wmain(int argc,wchar_t** argv) {
         std::fflush(stdout);
     };
     if(!wait())return 1;
-    channel->seed=0x1234;channel->initialize=1;SetEvent(resume);
+    channel->seed = argc == 6 && std::wcscmp(argv[4], L"--compare-seed") == 0
+        ? std::wcstoul(argv[5], nullptr, 0) : 0x1234;
+    channel->initialize=1;SetEvent(resume);
     if(!wait())return 1;
     channel->initialize=0;show();
     std::string line;
