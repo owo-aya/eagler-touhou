@@ -24,8 +24,6 @@ struct AchievementMenu {
     char text[30][7][256]{}; // 46e230: name, three locked lines, three unlocked lines.
     AnmVm* heading=nullptr;
     AnmVm* words[4]{};
-    int state=1;
-    int timer=1;
     int selection=0;
     int description=0;
     int description_frame=0;
@@ -61,13 +59,16 @@ void read_line(char*& cursor,char* out) {
     while(*cursor=='\r' || *cursor=='\n')++cursor;
 }
 
-void create_vm(AnmResource* resource, AnmVm*& slot, int script) {
+void create_vm(AnmResource* resource, AnmVm*& slot, int script, bool notice) {
     anm_lock();
     auto* vm=anm_vm_alloc(resource);
     anm_vm_bind_script(vm,resource,script);vm->flags3|=0x1000u;
     vm->extra_x=vm->extra_y=vm->extra_z=0.0f;vm->rot_z=0.0f;
-    anm_vm_update_self(vm);vm->node_flags=4;anm_queue_add(vm);
-    vm->flags3&=~0x30000u;
+    anm_vm_update_self(vm);
+    // 405bf0 appends achievement text to the first queue. Only notice sprites use 416a10.
+    vm->node_flags=notice ? 4u : 0u;
+    anm_queue_add(vm);
+    if(notice)vm->flags3&=~0x30000u;
     anm_manage_vm(vm,&slot);
     anm_unlock();
 }
@@ -135,8 +136,8 @@ ThreadStatus update_notice(void* context) {
         anm_load_image(notice->resource, 1, notice->image_data, notice->image_size);
         std::free(notice->image_data);
         notice->image_data = nullptr;
-        create_vm(notice->resource, notice->background, 0);
-        create_vm(notice->resource, notice->image, 4);
+        create_vm(notice->resource, notice->background, 0, true);
+        create_vm(notice->resource, notice->image, 4, true);
         notice->state = NoticeState::Open;
         notice->time = 0.0f;
         break;
@@ -270,15 +271,15 @@ AchievementMenu* achievement_menu_create() {
     std::free(data);
     menu->selection=menu->description=selected_achievement;
     auto* resource=anm_get(0x10,"title.anm");
-    create_vm(resource,menu->heading,0x30);
-    for(int i=0;i<4;++i)create_vm(resource,menu->words[i],0x69+i);
+    create_vm(resource,menu->heading,0x30,false);
+    for(int i=0;i<4;++i)create_vm(resource,menu->words[i],0x69+i,false);
     // 46d320 performs the first description update on the entry tick.
     update_description(menu);
     return menu;
 }
 
-bool achievement_menu_update(AchievementMenu* menu) {
-    if(menu->state==1) {
+bool achievement_menu_update(AchievementMenu* menu, int& substate, int& timer) {
+    if(substate==1) {
         const FrameInput input=input_frame();const uint32_t move=input.pressed|input.repeat;
         const int previous=menu->selection;
         if(move&ACTION_UP)menu->selection=(menu->selection+20)%30;
@@ -295,16 +296,16 @@ bool achievement_menu_update(AchievementMenu* menu) {
                 ending_create(menu->selection,true);
                 return false;
             }
-            menu->state=2;menu->timer=0;
+            substate=2;timer=0;
         } else if(input.pressed&(ACTION_BOMB|ACTION_MENU_CANCEL)) {
-            menu->state=3;menu->timer=0;sound_play_se(9);
+            substate=3;timer=0;sound_play_se(9);
             anm_set_label(menu->heading,1);
             for(AnmVm* word:menu->words)anm_set_label(word,1);
         }
         if(menu->selection==12)secret_input();
-    } else if(menu->state==2) {
-        if(menu->timer==10)app_begin_stage_loading();
-        if(menu->timer>39) {
+    } else if(substate==2) {
+        if(timer==10)app_begin_stage_loading();
+        if(timer>39) {
             auto* app=app_context();
             app->selected_player=menu->selection-12;
             g_status.player=app->selected_player;
@@ -318,17 +319,15 @@ bool achievement_menu_update(AchievementMenu* menu) {
             replay_close();session().mode=GameMode::Full;
             app->next_state=7;
         }
-    } else if(menu->state==3 && menu->timer>19) {
+    } else if(substate==3 && timer>19) {
         selected_achievement=menu->selection;
         return true;
     }
     if(menu->description_frame<8)update_description(menu);
-    ++menu->timer;
     return false;
 }
 
 void achievement_menu_render(const AchievementMenu* menu) {
-    if(menu->state!=1)return;
     text_set_group(0);text_set_life(0);text_set_style(4);text_set_shadow(true);
     text_set_alignment(1,1);text_set_size(1,1);
     for(int i=0;i<30;++i) {
