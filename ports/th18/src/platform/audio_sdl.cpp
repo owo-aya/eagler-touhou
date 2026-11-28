@@ -2,6 +2,9 @@
 #include "resources/bgm_file.h"
 #include "storage/storage.h"
 #include <SDL3/SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
@@ -101,6 +104,14 @@ AudioBuffer* create_buffer(const BgmWaveFormat& format,uint32_t bytes,uint32_t b
     return buffer;
 }
 }
+
+#ifdef __EMSCRIPTEN__
+extern "C" EMSCRIPTEN_KEEPALIVE double th18_audio_queued_ms() {
+    if (!output) return -1;
+    const int bytes = SDL_GetAudioStreamQueued(output);
+    return bytes < 0 ? -1 : bytes * 1000.0 / (44100 * 2 * sizeof(float));
+}
+#endif
 
 bool audio_init() {
     output_state={};

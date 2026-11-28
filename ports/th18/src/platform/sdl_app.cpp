@@ -1,4 +1,7 @@
 #include <SDL3/SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -397,7 +400,7 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
     return SDL_APP_CONTINUE;
 }
 
-extern "C" void SDL_AppQuit(void*,SDL_AppResult) {
+extern "C" void SDL_AppQuit(void*,SDL_AppResult result) {
     if(initialized) {
         app_context_shutdown();compare_shutdown();stage_dispatchers_shutdown();
 #ifndef __EMSCRIPTEN__
@@ -409,5 +412,8 @@ extern "C" void SDL_AppQuit(void*,SDL_AppResult) {
     }
     dat_close();
     SDL_DestroyWindow(g_sdl_window);SDL_Quit();
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ Module['th18Stopped']?.($0); }, result == SDL_APP_SUCCESS ? 0 : 1);
+#endif
 }
 SDL_Window* platform_sdl_window() {return g_sdl_window;}

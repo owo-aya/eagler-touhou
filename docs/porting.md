@@ -2,7 +2,7 @@
 
 ## 平台与范围
 
-- `main` 包含 Win32、SDL3 桌面和 wasm32 三个目标，共用游戏机制。Eagler Touhou 启动器接入仍待完成。
+- `main` 包含 Win32、SDL3 桌面和 wasm32 三个目标，共用游戏机制。Web 入口支持独立页面和 Eagler Touhou 的同源 iframe。
 - Windows x86 的 SDL 目标已接通窗口、计时、键盘／手柄、OpenGL 3.3、SDL 音频和 FreeType 字形。相机和动画使用可移植数值库。原生目标使用 D3D9、D3DX、DirectSound 和 GDI。
 - DAT 与外部文件的读写已使用 C 文件流及 64 位寻址；递归文件锁保留，解密／压缩与文件格式沿用原实现。已用实际设置菜单写入音量并重启读回、进入一面加载资源。
 
@@ -22,7 +22,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\ports\th18\portable\prepar
 
 `build-web.cmd` 使用主项目 `toolchains/` 下的 Emscripten 7.0.0、`sdl/SDL3-3.4.2-src/` 和 `freetype/freetype-2.15.0/`，将整作链接为 `ports/th18/build/web/th18.mjs` 和 `th18.wasm`。SDL 在浏览器动画帧回调中驱动游戏，键盘事件由画布进入 SDL 和原按键映射。WebGL 2 使用 GLES 3 着色器，上传时把原版像素转换为对应的 RGBA8、RGBA4 或 RGB565。
 
-`portable/web/serve.py` 为 Wasm 线程设置跨源隔离响应头，并从主项目 `toolchains/game18/` 提供本机的 `th18.dat`、`thbgm.dat` 和字体。页面将这些资源挂入内存目录 `/game`，本次页面中的设置、存档和录像写入 `/user`，刷新页面即清空。
+`portable/web/serve.py` 为 Wasm 线程设置跨源隔离响应头，并从主项目 `toolchains/game18/` 提供本机的 `th18.dat`、`thbgm.dat` 和字体。设置、成绩与录像写入 IndexedDB 挂载的 `/savesth18`，下次启动时恢复。
+
+托管页面与启动器同源，顶层文档和 iframe 均需支持跨源隔离。启动器在 URL 中提供 `managedData=1`、`gameGeneration`、`runtimeEpoch`。页面向启动器的 `__eaglerPrepareManagedRuntimeDataV1` 领取日文版数据并挂到 `/game/th18.dat`，随后上报 `ready`。`configure` 接收共用字体 `/msgothic.ttc`、`/game/fonts/gdi-settings.dat` 和所选音乐资源。收到 `launch` 后开始游戏，SDL 交换首帧时上报 `first-frame`。构建产品登记和正式发布使用上游的目录型 Runtime 入口。
 
 已在静音的无窗口 Chromium 用页面键盘从标题进入一面，核对了移动、射击、低速、符卡、暂停和同局恢复。`game.mjs` 的 `gameState()` 可读取菜单、自机、关卡帧和混音状态。
 
