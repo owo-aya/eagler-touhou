@@ -170,16 +170,12 @@ void queue_time(int frames, int seconds, int centiseconds, uint32_t alpha) {
 ThreadStatus render(void*) {
     SpellManager& spell = *g_spell;
     const uint8_t* text = reinterpret_cast<const uint8_t*>(text_manager());
-    const float size_x = *reinterpret_cast<const float*>(text + 0x19230);
-    const float size_y = *reinterpret_cast<const float*>(text + 0x19234);
     if ((spell.flags & 1) && spell.counter) {
         // 42a170 changes only style, group and alpha. Other caller state,
         // including RGB, alignment, shadow and lifetime, is inherited.
         const uint32_t rgb = *reinterpret_cast<const uint32_t*>(text + 0x19228) & 0x00ffffffu;
         text_set_style(2);
         text_set_group(2);
-        // This queue uses doubled positions and geometry for the 1280 canvas.
-        text_set_size(size_x * 2.0f, size_y * 2.0f);
         text_set_color((spell.counter->color & 0xff000000) | rgb);
         TextPos pos{532.0f, 70.0f, 0};
         if (spell.flags & 2) text_draw_fmt(text_manager(), &pos, "%8d", spell.bonus);
@@ -196,7 +192,6 @@ ThreadStatus render(void*) {
         text_set_style(0);
         text_set_group(0);
         text_set_color(0xff000000u | rgb);
-        text_set_size(size_x, size_y);
     }
     return THREAD_CONTINUE;
 }
