@@ -23,6 +23,8 @@ node launcher/scripts/prepare-th18-content.mjs --original=/path/to/TH18 --output
 
 将 `EAGLER_TH18_CONTENT_DIR` 指向生成的内容目录，将 `EAGLER_DEVELOPMENT_VANILLA_FONT` 指向 `msgothic.ttc`，并设置 `EAGLER_DEVELOPMENT_GAMES=th18`。从 launcher 目录启动[联调服务器](../../launcher/docs/DEVELOPMENT.md)。原版程序、DAT、音乐与字体由用户提供。
 
+Windows 上的 `portable/prepare-fonts.ps1` 可从本机字体生成原版 GDI 字面覆盖数据。组装拥有相应字体使用权限的私有游戏包时，可给上游 `package-server.mjs` 传入 `--th18-gdi-font=/path/to/th18-gdi.bin`。该文件随游戏数据挂载在 `/game/fonts/th18-gdi.bin`，独立页从本机资源目录的 `fonts/` 读取。普通 TTC 输入使用 FreeType。
+
 ## 独立运行
 
 在源码仓库中，`portable/build.cmd` 构建 Win32，`portable/build-sdl.cmd` 构建 SDL 桌面，`portable/build-web.cmd` 构建独立网页。桌面目标使用 x86 工具链。独立运行说明、原版对照的范围与操作见[项目文档](https://github.com/owo-aya/th18/blob/main/README.md)。
