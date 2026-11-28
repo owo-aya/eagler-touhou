@@ -953,6 +953,7 @@ void update_main_menu(TitleMenu* menu)
                 menu->music_room = music_room_create(menu->ambient);
                 menu->ambient = nullptr;
                 menu->state = 14;
+                set_substate(menu, 0); // 465aa0 -> 4646e0.
             }
             else if (menu->selection == 7 || menu->selection == 8) {
                 anm_interrupt(menu->title, 3);
@@ -1455,7 +1456,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
         update_clear_result(menu);
     } else if (menu->state == 12 || menu->state == 16) {
         update_replay_page(menu);
-    } else if (menu->state == 14 && music_room_update(menu->music_room)) {
+    } else if (menu->state == 14 && music_room_update(menu->music_room, menu->substate, menu->timer)) {
         music_room_destroy(menu->music_room);
         menu->music_room = nullptr;
         menu->state=1;set_substate(menu,0); // 46bba4: Main initialization follows next A8.
