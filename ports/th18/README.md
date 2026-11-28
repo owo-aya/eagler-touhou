@@ -1,0 +1,32 @@
+# TH18 · 東方虹龍洞 ～ Unconnected Marketeers.
+
+本目录是日文 Windows v1.00a 的单人移植。Win32、SDL3 桌面和 Web 共用 `src/` 中的模拟、关卡脚本、录像和存档代码。源码与移植维护历史见[独立仓库](https://github.com/owo-aya/th18)。
+
+## 在 Eagler Touhou 中构建
+
+从主仓库根目录运行以下命令，将 SDK 参数替换为本机路径。需要 Node.js 24、CMake、Ninja 和 Emscripten。首次 Web 构建会获取指定版本的 SDL3 与 FreeType。
+
+```sh
+node tools/workspace.mjs select th18 --variant=normal
+node launcher/scripts/build-runtime.mjs --game=th18 --variant=normal --emsdk=/path/to/emsdk
+```
+
+构建目录为 `ports/th18/build/web/normal`，可打包文件在其 `dist/` 中。Launcher 通过同源且已启用跨源隔离的页面加载 `th18.html`，提供游戏 DATA、字体和选定的音乐。Runtime 在 `/savesth18` 中保存配置、成绩及录像。
+
+## 本地资源
+
+准备自己的日文 v1.00a `th18.dat`、`thbgm.dat` 和 MS Gothic 字体。使用上游的资源准备入口时，安装 thtk 的 `thdat` 与 FFmpeg，将两者加入 PATH，然后从主仓库根目录执行：
+
+```sh
+node launcher/scripts/prepare-th18-content.mjs --original=/path/to/TH18 --output=/path/to/th18-content
+```
+
+将 `EAGLER_TH18_CONTENT_DIR` 指向生成的内容目录，将 `EAGLER_DEVELOPMENT_VANILLA_FONT` 指向 `msgothic.ttc`，并设置 `EAGLER_DEVELOPMENT_GAMES=th18`。从 launcher 目录启动[联调服务器](../../launcher/docs/DEVELOPMENT.md)。原版程序、DAT、音乐与字体由用户提供。
+
+## 独立运行
+
+在源码仓库中，`portable/build.cmd` 构建 Win32，`portable/build-sdl.cmd` 构建 SDL 桌面，`portable/build-web.cmd` 构建独立网页。桌面目标使用 x86 工具链。独立运行说明、原版对照的范围与操作见[项目文档](https://github.com/owo-aya/th18/blob/main/README.md)。
+
+方向键移动，Z 确定／射击，X 使用符卡，Shift 低速，C 使用主动能力卡，D 切换主动卡，Esc 暂停。游戏记录保持 TH18 的原版格式，录入额外触控位移的录像由 Launcher 导出为 `.rpyx`。
+
+归属、素材来源及第三方组件的许可证见[项目声明](https://github.com/owo-aya/th18/blob/main/NOTICE.md)与[随附声明](portable/licenses/)。
