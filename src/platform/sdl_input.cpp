@@ -1,4 +1,7 @@
 #include <SDL3/SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include <atomic>
 #include <cstring>
 #include <initializer_list>
@@ -192,7 +195,17 @@ uint32_t input_sample_device() {
     refresh_devices_if_requested();
     const auto* mappings=reinterpret_cast<const int16_t*>(storage_config().data+4);
     uint32_t bits=0;
-    for(auto* pad:gamepads)if(pad){const auto held=gamepad_buttons(pad);bits|=(held&15)<<4;
+    int host_pad=-1;
+#ifdef __EMSCRIPTEN__
+    host_pad=EM_ASM_INT({ return globalThis.__eaglerGamepadInputBridge?.sample(0) ?? -1; });
+    if(host_pad>=0) {
+        constexpr uint32_t mapped[]={ACTION_SHOT,ACTION_BOMB,ACTION_SLOW,ACTION_MENU_CANCEL,
+            ACTION_UP,ACTION_DOWN,ACTION_LEFT,ACTION_RIGHT,0,ACTION_MENU_OK,ACTION_CARD,0x200000};
+        for(unsigned i=0;i<sizeof(mapped)/sizeof(*mapped);++i)
+            if(host_pad&(1<<i))bits|=mapped[i];
+    }
+#endif
+    if(host_pad<0)for(auto* pad:gamepads)if(pad){const auto held=gamepad_buttons(pad);bits|=(held&15)<<4;
         for(int j:{0,1,2,3,8,9})if(held&buttons[mappings[10+j]])bits|=actions[j];}
     if(bits)device=0;
     uint32_t previous=bits;
@@ -212,7 +225,7 @@ uint32_t input_sample_device() {
         if(bits!=previous)device=2;
     }
     previous=bits;
-    if(joystick) {
+    if(joystick && host_pad<0) {
         for(int j:{0,1,2,3,8,9})if(mappings[j]>=0&&SDL_GetJoystickButton(joystick,mappings[j]))bits|=actions[j];
         const auto* thresholds=reinterpret_cast<const int16_t*>(storage_config().data+0x40);
         const int x=SDL_GetJoystickAxis(joystick,0)*1000/32767,y=SDL_GetJoystickAxis(joystick,1)*1000/32767;
@@ -222,5 +235,8 @@ uint32_t input_sample_device() {
         if(y>thresholds[1])bits|=ACTION_DOWN;
         if(bits!=previous)device=1;
     }
+#ifdef __EMSCRIPTEN__
+    bits|=EM_ASM_INT({ return Module['th18TouchBits']?.() ?? 0; });
+#endif
     return bits;
 }

@@ -1,4 +1,7 @@
 #include <SDL3/SDL.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -160,6 +163,9 @@ void resolve_dirs(int argc,char** argv) {
     for(int i=1;i+1<argc;++i) {
         if(std::strcmp(argv[i],"--game-dir")==0)game_dir=argv[++i];
         else if(std::strcmp(argv[i],"--user-dir")==0)user_dir=argv[++i];
+#ifdef __EMSCRIPTEN__
+        else if(std::strcmp(argv[i],"--music")==0)sound_set_music_source(argv[++i]);
+#endif
     }
     auto game_path=path_from_utf8(game_dir);
     if(game_path.is_relative())game_path=path_from_utf8(SDL_GetBasePath())/game_path;
@@ -358,7 +364,13 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
         gfx_select_camera(2);
         int32_t rc = thread_run_logic();
         compare_end_frame();
-        if(rc<=0)return rc==0?SDL_APP_SUCCESS:SDL_APP_FAILURE;
+        if(rc<=0) {
+#ifdef __EMSCRIPTEN__
+            // The title's Quit action returns 5 from 455040, stopping A with -1.
+            if(app_context()->state==0x11)return SDL_APP_SUCCESS;
+#endif
+            return rc==0?SDL_APP_SUCCESS:SDL_APP_FAILURE;
+        }
         ++draw_cycle;
         if(draw_cycle>skip && gfx_begin()) {
             gfx_clear();
@@ -397,7 +409,7 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
     return SDL_APP_CONTINUE;
 }
 
-extern "C" void SDL_AppQuit(void*,SDL_AppResult) {
+extern "C" void SDL_AppQuit(void*,SDL_AppResult result) {
     if(initialized) {
         app_context_shutdown();compare_shutdown();stage_dispatchers_shutdown();
 #ifndef __EMSCRIPTEN__
@@ -409,5 +421,8 @@ extern "C" void SDL_AppQuit(void*,SDL_AppResult) {
     }
     dat_close();
     SDL_DestroyWindow(g_sdl_window);SDL_Quit();
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ Module['th18Stopped']?.($0); }, result == SDL_APP_SUCCESS ? 0 : 1);
+#endif
 }
 SDL_Window* platform_sdl_window() {return g_sdl_window;}

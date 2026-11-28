@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from shutil import copyfileobj
 from subprocess import check_output
+from urllib.parse import parse_qs, urlsplit
 
 
 WEB = Path(__file__).resolve().parent
@@ -16,21 +17,27 @@ GAME = (COMMON_GIT.parent / "toolchains/game18").resolve()
 HOST = "127.0.0.1"
 PORT = 8180
 
-GAME_FILES = ("th18.dat", "thbgm.dat", "fonts/msgothic.ttc", "fonts/gdi-settings.dat")
+GAME_FILES = ("th18.dat", "fonts/msgothic.ttc", "fonts/gdi-settings.dat")
+OGG_FILES = tuple(f"bgm-ogg/th18_{n:02}.ogg" for n in (1, *range(3, 19))) + ("bgm-ogg/th128_08.ogg",)
+MUSIC_FILES = {"ogg": OGG_FILES, "none": (), "dat": ("thbgm.dat",)}
 OPTIONAL_FONTS = ("fonts/msmincho.ttc", "fonts/meiryo.ttc")
 ROUTES = {
     "/": (WEB, "index.html"),
     "/game.css": (WEB, "game.css"),
     "/game.mjs": (WEB, "game.mjs"),
+    "/launcher.mjs": (WEB, "launcher.mjs"),
+    "/directory-keyboard.mjs": (WEB, "directory-keyboard.mjs"),
+    "/direct-input-bridge.mjs": (WEB, "direct-input-bridge.mjs"),
     "/runtime/th18.mjs": (BUILD, "th18.mjs"),
     "/runtime/th18.wasm": (BUILD, "th18.wasm"),
-    **{f"/game/{name}": (GAME, name) for name in GAME_FILES + OPTIONAL_FONTS},
+    **{f"/game/{name}": (GAME, name) for name in GAME_FILES + OPTIONAL_FONTS + OGG_FILES + MUSIC_FILES["dat"]},
 }
 MIME = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".mjs": "text/javascript; charset=utf-8",
     ".wasm": "application/wasm",
+    ".ogg": "audio/ogg",
     ".ttc": "font/collection",
 }
 
@@ -60,10 +67,15 @@ class GameHandler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
 
-        route = self.path.partition("?")[0]
+        url = urlsplit(self.path)
+        route = url.path
         if route == "/game-files.json":
             fonts = [name for name in OPTIONAL_FONTS if (GAME / name).is_file()]
-            body = json.dumps([*GAME_FILES, *fonts]).encode("utf-8")
+            mode = parse_qs(url.query).get("music", ["dat"])[0]
+            if mode not in MUSIC_FILES:
+                self.send_error(400, "Unknown music mode")
+                return
+            body = json.dumps([*GAME_FILES, *fonts, *MUSIC_FILES[mode]]).encode("utf-8")
             self.send_content("application/json", len(body))
             if self.command == "GET":
                 self.wfile.write(body)

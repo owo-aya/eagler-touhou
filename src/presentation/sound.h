@@ -28,6 +28,9 @@
 // CSound::Init（sub_476410），设备由对应平台的音频实现创建。
 // 原版八块 DirectSound 通知缓冲；填充线程随曲目建立，停止时先等待退出。
 void sound_init();
+#ifdef __EMSCRIPTEN__
+void sound_set_music_source(const char* mode);
+#endif
 // CSound cleanup after draining kind4; retains original request/worker lifetime.
 void sound_shutdown();
 

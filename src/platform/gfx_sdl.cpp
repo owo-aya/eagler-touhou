@@ -10,6 +10,7 @@
 #include "core/x87.h"
 #include <SDL3/SDL.h>
 #if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
 #include <GLES3/gl3.h>
 #else
 #include <SDL3/SDL_opengl.h>
@@ -347,7 +348,14 @@ void gfx_end() {
     pBlitFramebuffer(0,0,scene->width,scene->height,x,y+draw_height,x+draw_width,y,GL_COLOR_BUFFER_BIT,GL_NEAREST);
     viewport={0,0,uint32_t(width),uint32_t(height),0,1};render_state[GfxScissor]=false;
 }
-void gfx_present() {SDL_GL_SwapWindow(platform_sdl_window());}
+void gfx_present() {
+#ifdef __EMSCRIPTEN__
+    if (SDL_GL_SwapWindow(platform_sdl_window()))
+        EM_ASM({ Module['th18Presented']?.(); });
+#else
+    SDL_GL_SwapWindow(platform_sdl_window());
+#endif
+}
 bool gfx_raster_wait() {return raster_wait;}
 bool gfx_present_interval_one() {return interval_one;}
 void gfx_wait_vblank() {} // SDL swap interval owns the portable presentation wait.
