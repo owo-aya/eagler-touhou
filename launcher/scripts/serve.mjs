@@ -17,7 +17,7 @@ import {
 } from "../server/static-content-policy.mjs";
 import { buildAppShell } from "../lib/app-shell-build.mjs";
 import { APP_SHELL_RETIREMENT_WORKER } from "../lib/app-shell-retirement.mjs";
-import { createDevelopmentSiteManifest } from "../lib/development-site-manifest.mjs";
+import { createDevelopmentSiteManifest, fileIdentity } from "../lib/development-site-manifest.mjs";
 import { PRODUCT_GAMES } from "../lib/contracts/product-catalog.mjs";
 import { developmentResourceRoutes } from "../lib/development-resource-routes.mjs";
 import { DEVELOPMENT_CONTENT } from "../lib/development-content.mjs";
@@ -25,6 +25,7 @@ import { PRODUCT_CONTENT } from "../lib/content-definition.mjs";
 import { REACT_FRONTEND_ARTIFACT, FRONTEND_PACKAGE_FILES, hostArtworkFiles, resolveFrontendPackageSource } from "../lib/frontend-manifest.mjs";
 import { SITE_MANIFEST_FILE, validateSiteManifest } from "../lib/contracts/site-manifest.mjs";
 import { RELEASE_CATALOG_FILE, RELEASE_CATALOG_SCHEMA } from "../lib/contracts/release-catalog.mjs";
+import {developmentPackageDescriptor} from '../package/package-generation.mjs';
 import { isMappedBrowserPublicationPath, resolveBrowserPublicationSource } from "../lib/client-services-build.mjs";
 import { privateFrontendAssetSource } from "../lib/private-frontend-assets.mjs";
 import {
@@ -93,6 +94,40 @@ const developmentMetadata = sourceDevelopmentServer ? new Map([
 if (developmentMetadata) developmentMetadata.set(LEGACY_HOST_MANIFEST_FILE,
   JSON.stringify(legacyHostManifestResponse(JSON.parse(developmentMetadata.get(SITE_MANIFEST_FILE)))) + '\n');
 
+async function publishTh18DevelopmentPackage(manifest) {
+  const hosted = manifest?.games.th18;
+  const base = '__development-packages/th18/';
+  if (!developmentResources) return;
+  if (!hosted?.gameData?.source) {
+    developmentMetadata.delete(base + 'package.json');
+    developmentMetadata.set(RELEASE_CATALOG_FILE, JSON.stringify({schema: RELEASE_CATALOG_SCHEMA, games: {}}));
+    return;
+  }
+  const descriptor = developmentPackageDescriptor('th18', manifest);
+  const sources = new Map([['game-data', hosted.gameData.source]]);
+  for (const target of PRODUCT_GAMES.th18.requiredShared) {
+    const unicode = target === '/unifont.otf';
+    const id = unicode ? 'shared-unifont' : 'shared-msgothic';
+    const url = unicode ? manifest.shared.unicodeFont : manifest.shared.vanillaFont;
+    const file = url && developmentResources.files.get(decodeURIComponent(url));
+    if (!file) throw Error('TH18 development requires the shared font ' + target);
+    const details = await fileIdentity(file);
+    descriptor.files[id] = {...details, revision: 'sha256-' + details.sha256, source: target.slice(1), target};
+    descriptor.base.files.push(id);
+    sources.set(id, url);
+  }
+  for (const [id, declaration] of Object.entries(descriptor.files)) {
+    const source = sources.get(id) ?? hosted.music.ogg.base + declaration.source;
+    const file = developmentResources.files.get(decodeURIComponent(source));
+    if (!file) throw Error('Missing TH18 development file: ' + source);
+    developmentResources.files.set('/' + base + declaration.source, file);
+  }
+  developmentMetadata.set(base + 'package.json', JSON.stringify(descriptor));
+  developmentMetadata.set(RELEASE_CATALOG_FILE, JSON.stringify({schema: RELEASE_CATALOG_SCHEMA,
+    games: {th18: {revision: descriptor.revision, descriptor: base + 'package.json'}}}));
+}
+await publishTh18DevelopmentPackage(developmentManifest);
+
 // Development builds can replace DATA while the server is running. Refresh
 // identities on metadata requests so a new file is never advertised with the
 // size and digest captured when this process started.
@@ -106,9 +141,10 @@ async function refreshDevelopmentMetadata() {
       developmentResources = developmentResourceRoutes(manifest, {sourceRoot:project});
       return developmentResources.manifest;
     },
-  }).then(manifest => {
+  }).then(async manifest => {
     developmentMetadata.set(SITE_MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
     developmentMetadata.set(LEGACY_HOST_MANIFEST_FILE, JSON.stringify(legacyHostManifestResponse(manifest)) + '\n');
+    await publishTh18DevelopmentPackage(manifest);
   }).finally(() => {metadataRefresh = null;});
   await metadataRefresh;
 }
@@ -217,7 +253,8 @@ createServer(async (request, response) => {
     }
     if (developmentMetadata && pathname.startsWith("/")) {
       const name = pathname.slice(1);
-      if (name === SITE_MANIFEST_FILE || name === LEGACY_HOST_MANIFEST_FILE) await refreshDevelopmentMetadata();
+      if (name === SITE_MANIFEST_FILE || name === LEGACY_HOST_MANIFEST_FILE || name === RELEASE_CATALOG_FILE)
+        await refreshDevelopmentMetadata();
       const body = developmentMetadata.get(name);
       if (body != null) {
         response.writeHead(200, {

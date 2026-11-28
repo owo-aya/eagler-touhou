@@ -12,7 +12,7 @@ import { PRODUCT_CONTENT } from "./content-definition.mjs";
 
 const project = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
-async function fileIdentity(path) {
+export async function fileIdentity(path) {
   const bytes = await readFile(path);
   return { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
 }

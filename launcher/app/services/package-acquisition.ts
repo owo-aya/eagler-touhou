@@ -2,7 +2,7 @@ import {downloadFailureDetail} from './network-failure';
 import {normalizeGameVersion} from "../../package/game-version.mjs";
 import {validateReleaseCatalog} from "../../release-catalog.mjs";
 import type {GameVersion} from "../../src/contracts/package-read-models.mts";
-import {PACKAGE_DESCRIPTOR_SCHEMA} from '../../package/package-descriptor.mjs';
+import {developmentPackageDescriptor} from '../../package/package-generation.mjs';
 import {pc98RequiredBlockFiles} from '../../package/pc98-block-selection.mjs';
 import {installPublishedPackage, repairInstalledPackage} from '../../package/package-launcher.mjs';
 import {installPackageFromAcquisition, installParsedPackageZip} from '../../package/package-installer.mjs';
@@ -162,24 +162,9 @@ export function createPackageAcquisition({metadata, baseUrl, translate: t, fetch
     // Metadata publication is secondary to the committed canonical transaction.
     try {await metadata.refreshInstalled?.(game);} catch {}
   }
-  function developmentDescriptor(game: GameId, host: SiteManifest): PackageDescriptor | null {
-    const hosted = host.games[game], data = hosted?.gameData;
-    if (!hosted || !data?.source) return null;
-    const files: PackageDescriptor['files'] = {'game-data': {revision: data.version, source: 'game-data', target: `/${data.path}`, bytes: data.bytes, sha256: data.sha256}};
-    const ogg = hosted.music.ogg, mount = PRODUCT_GAMES[game].package.musicMounts.ogg || '/bgm-ogg';
-    const entries = Array.isArray(ogg?.files) && Array.isArray(ogg?.sizes) && Array.isArray(ogg?.sha256)
-      ? ogg.files.map((name, index) => ({name, bytes: Number(ogg.sizes[index]), sha256: String(ogg.sha256[index] || '')}))
-        .filter(item => item.name && Number.isSafeInteger(item.bytes) && item.bytes > 0 && /^[a-f0-9]{64}$/i.test(item.sha256)) : [];
-    for (const item of entries) files[`ogg:${item.name}`] = {revision: ogg?.version || data.version, source: item.name,
-      target: `${mount.replace(/\/$/, '')}/${item.name}`, bytes: item.bytes, sha256: item.sha256};
-    const ids = entries.map(item => `ogg:${item.name}`);
-    return {schema: PACKAGE_DESCRIPTOR_SCHEMA, game, revision: data.version,
-      runtimeRequirement: {protocol: HOST_PROTOCOL, target: game, dataFile: 'game-data', dataLayout: data.layout},
-      files, base: {files: ['game-data']}, components: ids.length ? {ogg: {type: 'ogg', files: ids}} : {}};
-  }
   async function installDevelopment(game: GameId, host: SiteManifest, request: AcquisitionRequest): Promise<InstalledPackageResult | null> {
     if (PRODUCT_GAMES[game].dataProvider !== 'retail-memory') return null;
-    const descriptor = developmentDescriptor(game, host), hosted = host.games[game];
+    const descriptor = developmentPackageDescriptor(game, host), hosted = host.games[game];
     if (!descriptor || !hosted?.gameData.source) return null;
     checkPreparationAbort(request.signal);
     try {
@@ -228,7 +213,8 @@ export function createPackageAcquisition({metadata, baseUrl, translate: t, fetch
     }
     // Development materializes the currently selected OGG before reusing current,
     // exactly as main does. Ordinary installed launches never await metadata.
-    if (metadataSnapshot.siteManifest?.profile === 'web-development') await installDevelopment(game, metadataSnapshot.siteManifest, request);
+    if (metadataSnapshot.siteManifest?.profile === 'web-development' && !(game === 'th18' && metadataSnapshot.releaseCatalog?.games.th18))
+      await installDevelopment(game, metadataSnapshot.siteManifest, request);
     let installed = await deps.readCurrent(game, {gameVersion: request.gameVersion ?? "original"}); checkPreparationAbort(request.signal);
     if (installed.generation) {
       const legacyTh03 = game === 'th03' && isLegacyTh03(installed.generation.descriptor);

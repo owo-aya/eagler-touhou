@@ -1,4 +1,21 @@
-import { validatePackageDescriptor } from "./package-descriptor.mjs";
+import { PACKAGE_DESCRIPTOR_SCHEMA, validatePackageDescriptor } from "./package-descriptor.mjs";
+import { HOST_PROTOCOL, PRODUCT_GAMES } from "../product-catalog.mjs";
+
+export function developmentPackageDescriptor(game, host) {
+  const hosted = host.games[game], data = hosted?.gameData;
+  if (!hosted || !data?.source) return null;
+  const files = {'game-data': {revision: data.version, source: 'game-data', target: `/${data.path}`, bytes: data.bytes, sha256: data.sha256}};
+  const ogg = hosted.music.ogg, mount = PRODUCT_GAMES[game].package.musicMounts.ogg || '/bgm-ogg';
+  const entries = Array.isArray(ogg?.files) && Array.isArray(ogg?.sizes) && Array.isArray(ogg?.sha256)
+    ? ogg.files.map((name, index) => ({name, bytes: Number(ogg.sizes[index]), sha256: String(ogg.sha256[index] || '')}))
+      .filter(item => item.name && Number.isSafeInteger(item.bytes) && item.bytes > 0 && /^[a-f0-9]{64}$/i.test(item.sha256)) : [];
+  for (const item of entries) files[`ogg:${item.name}`] = {revision: ogg?.version || data.version, source: item.name,
+    target: `${mount.replace(/\/$/, '')}/${item.name}`, bytes: item.bytes, sha256: item.sha256};
+  const ids = entries.map(item => `ogg:${item.name}`);
+  return {schema: PACKAGE_DESCRIPTOR_SCHEMA, game, revision: data.version,
+    runtimeRequirement: {protocol: HOST_PROTOCOL, target: game, dataFile: 'game-data', dataLayout: data.layout},
+    files, base: {files: ['game-data']}, components: ids.length ? {ogg: {type: 'ogg', files: ids}} : {}};
+}
 
 function uniqueFileIds(ids, descriptor, label) {
   if (!Array.isArray(ids)) throw new Error(`${label}: file ids must be an array`);

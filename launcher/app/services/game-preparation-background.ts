@@ -44,7 +44,6 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
   const installed = remaining.filter(id => !!resources.files[id]?.objectId);
   const mounted = new Set(game === 'th18' ? [...initial].map(id => resources.descriptor.files[id].target) : []);
   let stageTracks: string[] = [], finished = false;
-  let demandTail = Promise.resolve();
   const waiting = new Set<() => void>();
   const notify = () => {for (const check of waiting) check();};
   if (game === 'th18') th18Music.set(runtime, async (tracks, stageSelection) => {
@@ -52,38 +51,16 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
     if (stageSelection) stageTracks = tracks;
     const unsubscribe = runtime.subscribe(notify);
     try {
-      await new Promise<void>(resolve => {
+      await new Promise<void>((resolve, reject) => {
         const check = () => {
-          if (!currentOgg() || finished || tracks.every(track => mounted.has(track))) resolve();
+          const missing = tracks.filter(track => !mounted.has(track));
+          if (!currentOgg() || !missing.length) resolve();
+          else if (finished) reject(new Error(t('music.backgroundInterrupted', {reason: missing.join(', ')})));
           else return;
           waiting.delete(check);
         };
         waiting.add(check); check();
       });
-      // File management may retire a previous Runtime as its last Package
-      // transaction completes. Serialize late requests against the published
-      // generation so rapid Music Room selections can share the same files.
-      const demand = demandTail.then(async () => {
-        const missing = ids.filter(id => {
-          const path = resources.descriptor.files[id].target;
-          return path && tracks.includes(path) && !mounted.has(path);
-        });
-        if (!missing.length || !currentOgg()) return;
-        const gameVersion = descriptorGameVersion(loaded.descriptor);
-        let generation = (await acquisition.readCurrent(game, {gameVersion})).generation;
-        if (!generation || !currentOgg()) throw new Error(t('runtime.offlineReplaced'));
-        if (missing.some(id => !generation!.files[id]?.objectId)) {
-          const {catalog, catalogUrl} = await acquisition.getPublication(gameVersion);
-          if (!catalog || catalog.games[game]?.revision !== generation.descriptor.revision) throw new Error(t('runtime.offlineReplaced'));
-          generation = (await acquisition.installPublished(game, {catalog, catalogUrl, gameVersion,
-            addFileIds: missing, preserveLocalSource: true, expectedGenerationId: generation.id,
-            fetchImpl: acquisition.getPackageFetch(game)})).generation;
-        }
-        await runtime.extendOggResources(epoch, generation, missing, {localProgress: false});
-        for (const id of missing) attached(id);
-      });
-      demandTail = demand.catch(() => {});
-      await demand;
     } finally {unsubscribe();if (stageTracks === tracks) stageTracks = [];}
   });
   function takeNext(pending: string[]) {
