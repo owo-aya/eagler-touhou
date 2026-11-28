@@ -226,11 +226,15 @@ bool achievement_notice_blocks_title() {
     auto* notice = new UnlockNotice{};
     unlock_notice = notice;
     notice->id = pending_notices[--notice_count];
+    // 465cf9: both tasks start disabled; the loader enables them after notice.anm is ready.
     notice->logic = thread_create(update_notice);
+    thread_set_enabled(notice->logic, false);
     thread_set_ctx(notice->logic, notice);
     thread_set_priority(notice->logic, 0xd);
     thread_enqueue_logic(notice->logic);
     notice->render = thread_create([](void*) { return THREAD_CONTINUE; });
+    thread_set_enabled(notice->render, false);
+    thread_set_ctx(notice->render, notice);
     thread_set_priority(notice->render, 0x4e);
     thread_enqueue_render(notice->render);
     app_start_worker(load_notice_resource, notice);
