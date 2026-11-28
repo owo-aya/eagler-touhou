@@ -219,7 +219,7 @@ void extra_maple_spawn(AnmResource* resource) {
     auto* alpha=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm)+0x140);
     auto* clock=reinterpret_cast<int32_t*>(alpha);clock[0]=64;clock[1]=0;
     clock[5]=-1;clock[6]=0;alpha[7]=0;clock[8]=0;clock[9]=1;clock[10]=160;clock[11]=0;
-    vm->draw_layer=0; // 40771c, overriding script7's resource layer.
+    anm_set_draw_layer(vm, 0); // 40771c, overriding script7's resource layer.
     anm_manage_vm(vm,nullptr);vm->node_flags=0;
     store_effect(slot,vm);
 }

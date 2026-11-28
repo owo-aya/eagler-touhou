@@ -420,7 +420,12 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
             auto* app=app_context();
             const bool scene_changed=app->state!=prior_state || app->current_stage!=prior_stage ||
                 session!=prior_session || paused!=prior_paused;
-            web_presentation::begin(smooth,scene_changed);
+            // B3a clears the final composite each tick. Immediate pause captures
+            // read @R1; the queued stage-clear capture reads the final composite.
+            const bool omit_composite = tick + 1 < steps_due && !smooth && skip == 0 &&
+                app->state == 7 && app->next_state == 7 && session && !paused &&
+                gfx_game_surfaces_prepared() && !anm_copy_pending();
+            web_presentation::begin(smooth,scene_changed,omit_composite);
             prior_state=app->state;prior_stage=app->current_stage;prior_session=session;prior_paused=paused;
 #endif
             gfx_clear();
@@ -462,8 +467,8 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
         app_context()->runtime_flags &= ~0x10u;
     }
 #ifdef __EMSCRIPTEN__
-    if ((!workbench_clock || workbench_present) &&
-        ((smooth && web_presentation::interpolate(cadence.fraction())) || drew_frame)) gfx_present();
+    if (!workbench_clock || workbench_present)
+        web_presentation::present(smooth,cadence.fraction(),drew_frame);
 #endif
     return SDL_APP_CONTINUE;
 }
@@ -476,7 +481,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE int eagler_replay_step(int present) {
     workbench_step=false;
     return result==SDL_APP_CONTINUE;
 }
-extern "C" EMSCRIPTEN_KEEPALIVE void eagler_replay_present() { gfx_present(); }
+extern "C" EMSCRIPTEN_KEEPALIVE void eagler_replay_present() { web_presentation::present(false,0,true); }
 #endif
 
 extern "C" void SDL_AppQuit(void*,SDL_AppResult result) {

@@ -135,6 +135,7 @@ endif()
 
 if(TH18_PLATFORM STREQUAL "web")
     set_target_properties(th18 PROPERTIES SUFFIX ".mjs")
+    set_property(TARGET th18 th18_x87 PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE TRUE)
     target_compile_definitions(th18 PRIVATE TH18_SDL)
     target_link_libraries(th18 PRIVATE SDL3::SDL3 freetype)
     if(EAGLER_COMMON_ROOT)

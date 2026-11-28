@@ -56,6 +56,20 @@ std::recursive_mutex g_anm_lock;
 bool g_anm_lock_enabled;
 AnmVm* g_independent_head;
 AnmVm* g_independent_tail;
+#ifdef __EMSCRIPTEN__
+constexpr int kDrawLayerCount = 0x2e;
+std::vector<AnmVm*> g_draw_layers[kDrawLayerCount];
+bool g_draw_layers_dirty = true;
+
+int effective_draw_layer(const AnmVm* vm, bool second) {
+    const int layer = vm->draw_layer;
+    if (!second)
+        return layer >= 0x25 && layer <= 0x2d ? layer - 0xd : layer;
+    if (layer >= 0x18 && layer <= 0x20)
+        return layer + 0xd;
+    return layer >= 0x25 && layer <= 0x2d ? layer : 0x27;
+}
+#endif
 
 void unlink_child(AnmVm* vm) {
     if(vm->parent==nullptr)return;
@@ -131,6 +145,9 @@ AnmVmPoolSlot* pool_slot(AnmVm* vm)
 
 void unlink_queued_vm(AnmVm* vm)
 {
+#ifdef __EMSCRIPTEN__
+    g_draw_layers_dirty = true;
+#endif
     AnmManager* manager = anm_manager();
     auto* previous = static_cast<AnmVm*>(vm->node_prev);
     auto* next = static_cast<AnmVm*>(vm->node_next);
@@ -745,6 +762,10 @@ void anm_load_image(AnmResource* res, uint32_t segment_index, const void* data, 
 // 节点是 VM 内 +0x574 的三指针 {self, next, prev}。
 uint32_t anm_queue_add(AnmVm* vm)
 {
+#ifdef __EMSCRIPTEN__
+    std::lock_guard lock(g_anm_lock);
+    g_draw_layers_dirty = true;
+#endif
     AnmManager* manager = anm_manager();
     const bool second = (vm->node_flags & 4u) != 0;
     AnmVm* head = static_cast<AnmVm*>(second ? manager->queue_head2 : manager->queue_head);
@@ -853,6 +874,26 @@ void anm_draw_layer(int layer)
 {
     anm_lock(); // 488260 holds 521738 across the queue traversal and drawing.
     AnmManager* manager = anm_manager();
+#ifdef __EMSCRIPTEN__
+    if (g_draw_layers_dirty) {
+        for (auto& bucket : g_draw_layers)
+            bucket.clear();
+        for (int queue = 0; queue < 2; ++queue) {
+            for (auto* vm = static_cast<AnmVm*>(queue ? manager->queue_head2 : manager->queue_head);
+                 vm != nullptr; vm = static_cast<AnmVm*>(vm->node_next)) {
+                if (((vm->node_flags & 4u) != 0) != (queue != 0)) continue;
+                const int effective = effective_draw_layer(vm, queue != 0);
+                if (effective >= 0 && effective < kDrawLayerCount)
+                    g_draw_layers[effective].push_back(vm);
+            }
+        }
+        g_draw_layers_dirty = false;
+    }
+    // The VM draw callbacks update draw data. Tasks between layers can edit the queue.
+    for (AnmVm* vm : g_draw_layers[layer])
+        if ((vm->flags3 & 0x180u) == 0)
+            anm_draw_vm(vm);
+#else
     for (int second = 0; second < 2; ++second)
       for (AnmVm* vm = static_cast<AnmVm*>(second ? manager->queue_head2 : manager->queue_head); vm != nullptr; vm = static_cast<AnmVm*>(vm->node_next))
       {
@@ -872,6 +913,7 @@ void anm_draw_layer(int layer)
             continue;
         anm_draw_vm(vm);
       }
+#endif
     anm_unlock();
 }
 
@@ -2226,6 +2268,10 @@ void anm_vm_free(AnmVm* vm)
     if (vm == nullptr)
         return;
     AnmVmPoolSlot* slot = pool_slot(vm);
+#ifdef __EMSCRIPTEN__
+    std::unique_lock queue_lock(g_anm_lock, std::defer_lock);
+    if (slot == nullptr && vm->handle != 0) queue_lock.lock();
+#endif
     if (slot != nullptr) anm_lock();
     unlink_independent(vm);
     if(vm->callback_index==7)extra_maple_free(vm);
@@ -2255,6 +2301,9 @@ void anm_vm_free(AnmVm* vm)
 void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id)
 {
 #ifdef __EMSCRIPTEN__
+    std::unique_lock queue_lock(g_anm_lock, std::defer_lock);
+    if (vm->handle != 0) queue_lock.lock();
+    const int old_layer = vm->draw_layer;
     web_presentation::forget(vm);
 #endif
     if(vm->callback_index==2)extra_charge_free(vm);
@@ -2291,6 +2340,10 @@ void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id)
     vm->interp_flags = 1;
     vm->elapsed_previous=-1;vm->elapsed=0;vm->elapsed_fraction=0;
     vm->elapsed_latch=0;vm->elapsed_flags=1;
+#ifdef __EMSCRIPTEN__
+    if (queue_lock.owns_lock() && old_layer != vm->draw_layer)
+        g_draw_layers_dirty = true;
+#endif
 }
 
 void anm_vm_set_script(AnmVm* vm, AnmResource* res, int script_id)
@@ -2321,10 +2374,24 @@ void anm_vm_set_script(AnmVm* vm, AnmResource* res, int script_id)
         vm->flags3=(vm->flags3&~0x20000u)|0x10000u;
 }
 
+void anm_set_draw_layer(AnmVm* vm, int layer)
+{
+#ifdef __EMSCRIPTEN__
+    if (vm->handle != 0) {
+        std::lock_guard lock(g_anm_lock);
+        if (vm->draw_layer != layer)
+            g_draw_layers_dirty = true;
+        vm->draw_layer = layer;
+        return;
+    }
+#endif
+    vm->draw_layer = layer;
+}
+
 void anm_set_layer(AnmVm* vm,int layer)
 {
     // 4066b0: changing to a playfield layer preserves the coordinate-scale mode.
-    vm->draw_layer=layer;
+    anm_set_draw_layer(vm,layer);
     vm->flags3&=~0x300000u;
     if(layer>=3 && layer<=19)vm->flags3|=0x100000u;
     else if(layer>=20 && layer<=23)vm->flags3|=0x200000u;

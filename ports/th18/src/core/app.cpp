@@ -169,10 +169,10 @@ void app_label_loading_transition(AnmVm* root, int label) {
     }
     // 40732b..4073ee: the label changes both the composite and the draw layer.
     switch (label) {
-    case 7: transition.mode = 0; root->draw_layer = 0x1f; break;
-    case 8: transition.mode = 1; root->draw_layer = 0x17; break;
-    case 9: transition.mode = 0; root->draw_layer = 0x25; break;
-    case 10: transition.mode = 3; root->draw_layer = 0x1f; break;
+    case 7: transition.mode = 0; anm_set_draw_layer(root, 0x1f); break;
+    case 8: transition.mode = 1; anm_set_draw_layer(root, 0x17); break;
+    case 9: transition.mode = 0; anm_set_draw_layer(root, 0x25); break;
+    case 10: transition.mode = 3; anm_set_draw_layer(root, 0x1f); break;
     default: return;
     }
     root->flags3 = (root->flags3 & (label == 8 ? 0xfe6fffffu : 0xfe4fffffu)) |
@@ -204,7 +204,7 @@ void app_begin_loading_transition() {
     root->draw_buffer_size = sizeof(LoadingTransition);
     root->draw_buffer = std::calloc(1, sizeof(LoadingTransition));
     auto& transition = loading_transition(root);
-    root->draw_layer = 0;
+    anm_set_draw_layer(root, 0);
     root->flags3 &= ~0x300000u;
     for (int i = 0; i < 4; ++i) {
         auto& panel = transition.panels[i];
@@ -213,7 +213,7 @@ void app_begin_loading_transition() {
         panel.extra_x = 320.0f;
         panel.extra_y = 240.0f;
     }
-    root->draw_layer = 0x2b;
+    anm_set_draw_layer(root, 0x2b);
     root->flags3 = (root->flags3 & 0xfe4fffffu) | 0x400000u;
     anm_vm_bind_script(&transition.pattern, resource, 194);
     anm_vm_update_self(&transition.pattern);
