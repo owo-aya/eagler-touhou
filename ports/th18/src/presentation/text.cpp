@@ -359,9 +359,8 @@ void text_render(TextManager* text, uint32_t group) {
         const bool small_ascii = item->style == 1;
         const bool compact_ascii = item->style == 2 || item->style == 3;
         const bool large_ascii = item->style >= 6 && item->style <= 9;
-        // 41a2b0 keeps numeric atlas pixels at the caller's native scale,
-        // just like style 0. Mode 2 halves this port's queue geometry, so
-        // convert both the glyph size and advance to the doubled canvas here.
+        // 41a2b0 measures these glyphs and their advance in 640-space.
+        // Mode 2 consumes their vertices in this port's doubled canvas.
         if (ascii || compact_ascii || numeric) {
             scale_x *= 2.0f;
             scale_y *= 2.0f;
