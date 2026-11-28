@@ -8,7 +8,7 @@ const userFile = /^(?:scoreth18(?:bak)?\.dat|th18\.cfg|replay\/th18_(?:\d{2}|ud[
 
 function savePath(name) {
   if (typeof name !== 'string') throw new Error('Missing save path');
-  const relative = name.startsWith(saveRoot + '/') ? name.slice(saveRoot.length + 1) : name;
+  const relative = (name.startsWith(saveRoot + '/') ? name.slice(saveRoot.length + 1) : name).replace(/\.rpyx$/i, '.rpy');
   if (!userFile.test(relative)) throw new Error('Invalid TH18 save path: ' + name);
   // Keep case in user replay names on the case-sensitive Wasm filesystem.
   return saveRoot + '/' + relative;
@@ -37,7 +37,6 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   };
   let runtime, live = false, music = null, launchSerial, options = {};
   let firstFrame = true, frames = 0, maxGap = 0, lastFrame = 0, periodStart = 0;
-  let heldTouch = 0, tap = 0, lastBomb = 0, lastEscape = 0;
 
   function presented() {
     if (!live) return;
@@ -87,7 +86,12 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   }
   function clearInput() {
     keyboard.clear();
-    heldTouch = tap = 0;
+    runtime?._th18_touch_cancel();
+  }
+  const pointerTypes = {down: 0, move: 1, up: 2};
+  function pointer(type, id, x, y) {
+    const rect = canvas.getBoundingClientRect();
+    runtime._th18_touch_pointer(type, id, (x - rect.left) / rect.width, (y - rect.top) / rect.height);
   }
   function liveCommand(m) {
     switch (m.command) {
@@ -98,19 +102,23 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         keyboard.clear();
         return true;
       case 'touch-controls': {
-        if (options.touchEnabled) {
-          heldTouch = (m.fireEnabled ? 1 : 0) | (m.focusEnabled ? 8 : 0)
-            | (m.joystickX < 0 ? 64 : m.joystickX > 0 ? 128 : 0)
-            | (m.joystickY < 0 ? 16 : m.joystickY > 0 ? 32 : 0);
-          if (m.bombSerial !== lastBomb) tap |= 2;
-          if (m.escapeSerial !== lastEscape) tap |= 256;
+        const sensitivity = m.touchSensitivity;
+        if (sensitivity != null) {
+          if (!(Number.isFinite(sensitivity) && sensitivity >= 100 && sensitivity <= 300))
+            throw new Error('TH18 touch sensitivity must be between 100 and 300');
+          options.touchSensitivity = sensitivity;
         }
-        lastBomb = m.bombSerial;
-        lastEscape = m.escapeSerial;
+        runtime._th18_touch_controls(m.fireEnabled, m.focusEnabled, m.bombSerial, m.escapeSerial,
+          m.joystickX, m.joystickY, options.touchSensitivity);
         return true;
       }
+      case 'direct-touch':
+        if (!Object.hasOwn(pointerTypes, m.type) || !Number.isSafeInteger(m.id)
+          || !Number.isFinite(m.x) || !Number.isFinite(m.y)) throw new Error('Invalid TH18 touch coordinates');
+        pointer(pointerTypes[m.type], m.id, m.x * innerWidth, m.y * innerHeight);
+        return true;
       case 'touch-cancel':
-        heldTouch = tap = 0;
+        runtime._th18_touch_cancel();
         return true;
       default:
         return false;
@@ -139,8 +147,13 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         await install(m.sharedResources);
         await install(m.runtimeResources);
         await install(m.resources);
-        options = m.options ?? {};
+        options = {...m.options, touchSensitivity: Math.max(100, Math.min(300, Number(m.options?.touchSensitivity) || 100))};
         runtime.eaglerOptions = options;
+        runtime._th18_touch_config(!!options.touchEnabled,
+          Math.max(0, ['touch', 'touch-unlimited', 'joystick', 'joystick-free'].indexOf(options.touchMovementMode)),
+          options.touchSensitivity, options.touchFocusMode === 'two-finger',
+          !!options.doubleTapBombEnabled, !!options.alwaysHitbox);
+        document.documentElement.style.touchAction = options.touchEnabled ? 'none' : '';
         music = m.music;
         return;
       case 'resources':
@@ -161,20 +174,28 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
             const path = prefix + name;
             if (!userFile.test(path)) continue;
             const stat = fs.stat(saveRoot + '/' + path);
-            if (fs.isFile(stat.mode)) files.push({path, size: stat.size});
+            if (fs.isFile(stat.mode)) {
+              const exported = prefix === 'replay/' ? motionReplayName(path, fs.readFile(saveRoot + '/' + path)) : path;
+              files.push({path: exported, size: stat.size});
+            }
           }
         }
         return {files};
       }
       case 'read':
         return {bytes: Array.from(fs.readFile(savePath(m.path)))};
-      case 'write':
+      case 'write': {
         if (!Array.isArray(m.bytes) || !m.bytes.every(b => Number.isInteger(b) && b >= 0 && b <= 255)) {
           throw new Error('Invalid save bytes');
         }
-        fs.writeFile(savePath(m.path), Uint8Array.from(m.bytes), {canOwn: true});
+        const path = savePath(m.path);
+        const bytes = Uint8Array.from(m.bytes);
+        if (path.endsWith('.rpy') && motionReplayName(path, bytes) === path && /\.rpyx$/i.test(m.path))
+          throw new Error('TH18 touch replay has no motion track');
+        fs.writeFile(path, bytes, {canOwn: true});
         await syncSaves();
         return;
+      }
       case 'remove':
         fs.unlink(savePath(m.path));
         await syncSaves();
@@ -200,11 +221,6 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   try {
     runtime = await initialize({
       onAbort: fail, th18Presented: presented, th18Stopped: stopped,
-      th18TouchBits: () => {
-        const bits = heldTouch | tap;
-        tap = 0;
-        return bits;
-      },
     });
     const data = await window.parent.__eaglerPrepareManagedRuntimeDataV1({
       game, generation: query.get('gameGeneration'), epoch,
@@ -227,6 +243,17 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
       else queue = queue.then(() => dispatch(m));
     });
     window.addEventListener('blur', clearInput);
+    for (const type of ['down', 'move', 'up', 'cancel']) {
+      document.addEventListener('pointer' + type, event => {
+        if (event.pointerType !== 'touch' || !live || !options.touchEnabled) return;
+        event.preventDefault();
+        if (type === 'cancel') runtime._th18_touch_cancel();
+        else {
+          if (type === 'down') event.target.setPointerCapture(event.pointerId);
+          pointer(pointerTypes[type], event.pointerId, event.clientX, event.clientY);
+        }
+      }, {capture: true, passive: false});
+    }
     document.addEventListener('visibilitychange', () => {
       clearInput();
       if (document.hidden) void syncSaves().catch(fail);
@@ -237,4 +264,24 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   } catch (error) {
     fail(error);
   }
+}
+
+function motionReplayName(path, bytes) {
+  const footer = bytes.length - 24;
+  if (footer < 0 || new TextDecoder().decode(bytes.subarray(footer, footer + 8)) !== 'THMOTION') return path;
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  const word = offset => view.getUint32(offset, true);
+  const length = word(footer + 16);
+  if (word(footer + 8) !== 18 || word(footer + 12) !== 2 || length < 80 || length > footer) {
+    throw new Error('Invalid TH18 motion trailer');
+  }
+  const start = footer - length;
+  let entries = 0;
+  for (let stage = 0; stage < 20; stage++) entries += word(start + 4 * stage);
+  if (length !== 80 + 12 * entries) throw new Error('Invalid TH18 motion table length');
+  // THMOTION v2 carries this payload checksum inside the replay itself.
+  let sum = 2166136261;
+  for (const byte of bytes.subarray(start, footer)) sum = Math.imul(sum ^ byte, 16777619);
+  if ((sum >>> 0) !== word(footer + 20)) throw new Error('Damaged TH18 motion track');
+  return path + 'x';
 }
