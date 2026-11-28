@@ -5,6 +5,8 @@ if(MSVC)
     set(CMAKE_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
 endif()
 
+option(TH_ENABLE_THPRAC "Include the TH18 thprac module" ON)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TH18_PLATFORM "win32" CACHE STRING "Platform implementation: win32, sdl, or web")
@@ -33,6 +35,7 @@ if(TH18_PLATFORM STREQUAL "web")
 endif()
 
 set(TH18_SOURCES
+    src/practice/practice.cpp
     src/core/app.cpp
     src/core/frame.cpp
     src/core/input.cpp
@@ -60,6 +63,7 @@ set(TH18_SOURCES
     src/cards/card_options.cpp
     src/cards/card_active.cpp
     src/replay/replay.cpp
+    src/replay/practice_param.cpp
     src/presentation/msg.cpp
     src/presentation/ingame_menu.cpp
     src/presentation/practice_menu.cpp
@@ -119,6 +123,7 @@ else()
 endif()
 
 add_executable(th18 WIN32 ${TH18_SOURCES})
+target_compile_definitions(th18 PRIVATE TH18_THPRAC=$<BOOL:${TH_ENABLE_THPRAC}>)
 add_subdirectory(src/numeric)
 target_link_libraries(th18 PRIVATE th18_x87)
 target_include_directories(th18 PRIVATE src)
@@ -166,10 +171,16 @@ if(TH18_PLATFORM STREQUAL "web")
 
     set(web_dist "${CMAKE_CURRENT_BINARY_DIR}/dist")
     configure_file(portable/web/index.html "${web_dist}/th18.html" COPYONLY)
-    foreach(asset IN ITEMS manifest.json game.css game.mjs launcher.mjs directory-keyboard.mjs direct-input-bridge.mjs local-replay.mjs)
+    if(TH_ENABLE_THPRAC)
+        set(manifest_thprac true)
+    else()
+        set(manifest_thprac false)
+    endif()
+    configure_file(portable/web/manifest.json.in "${web_dist}/manifest.json" @ONLY)
+    foreach(asset IN ITEMS game.css game.mjs launcher.mjs directory-keyboard.mjs direct-input-bridge.mjs local-replay.mjs practice.mjs practice-catalog.json)
         configure_file("portable/web/${asset}" "${web_dist}/${asset}" COPYONLY)
     endforeach()
-    foreach(license IN ITEMS FreeType.txt libogg.txt libvorbis.txt stb_image.txt Bochs-FSIN.txt UpstreamInput.txt)
+    foreach(license IN ITEMS FreeType.txt libogg.txt libvorbis.txt stb_image.txt Bochs-FSIN.txt UpstreamInput.txt thprac.txt)
         configure_file("portable/licenses/${license}" "${web_dist}/licenses/${license}" COPYONLY)
     endforeach()
     configure_file("${SDL3_SOURCE_DIR}/LICENSE.txt" "${web_dist}/licenses/SDL3.txt" COPYONLY)
