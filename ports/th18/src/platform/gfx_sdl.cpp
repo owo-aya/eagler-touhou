@@ -12,6 +12,10 @@
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #include <GLES3/gl3.h>
+#include "platform/web_presentation.h"
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
 #else
 #include <SDL3/SDL_opengl.h>
 #include <SDL3/SDL_opengl_glext.h>
@@ -90,6 +94,10 @@ constexpr const char* vertex_source=R"GLSL(
 layout(location=0) in vec4 position;
 layout(location=1) in vec4 color;
 layout(location=2) in vec2 texcoord;
+#ifdef GL_ES
+layout(location=3) in vec2 previousOffset;
+uniform float previousWeight;
+#endif
 uniform mat4 world,view,projection,textureMatrix;
 uniform vec4 viewport;
 uniform bool transformed,textureTransform,fogEnabled,fogRange;
@@ -108,6 +116,9 @@ void main() {
         gl_Position.xy+=gl_Position.w/viewport.zw;
         gl_Position.z=2.0*gl_Position.z-gl_Position.w;
     }
+#ifdef GL_ES
+    gl_Position.xy += previousWeight * previousOffset * (2.0 / viewport.zw) * gl_Position.w;
+#endif
     vertexColor=color.bgra;
     textureUV=textureTransform&&!transformed?(textureMatrix*vec4(texcoord,1.0,0.0)).xy:texcoord;
     float distance=fogRange?length(eye.xyz):abs(eye.z);
@@ -252,6 +263,9 @@ void create_scene() {
 }
 
 void release_scene() {
+#ifdef __EMSCRIPTEN__
+    web_presentation::begin(false,true);
+#endif
     gfx_set_texture(nullptr);
     gfx_set_depth_surface(nullptr);
     gfx_release_camera_state();
@@ -336,18 +350,372 @@ bool gfx_begin() {
     bind_scene();gfx_begin_anm_frame();return true;
 }
 
-void gfx_end() {
-    anm_end_batch();pBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+static void blit_window(Texture* image) {
+    pBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
     glDisable(GL_SCISSOR_TEST);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
     int width,height;SDL_GetWindowSizeInPixels(platform_sdl_window(),&width,&height);
     int draw_width=width,draw_height=height;
     if(width*3>height*4)draw_width=height*4/3;else draw_height=width*3/4;
     const int x=(width-draw_width)/2,y=(height-draw_height)/2;
-    pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(scene));
+    pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(image));
     // Scene row zero represents the top, matching ANM uploads and copy RECTs.
-    pBlitFramebuffer(0,0,scene->width,scene->height,x,y+draw_height,x+draw_width,y,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    pBlitFramebuffer(0,0,image->width,image->height,x,y+draw_height,x+draw_width,y,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+}
+void gfx_end() {
+    anm_end_batch();
+    blit_window(scene);
+    int width,height;SDL_GetWindowSizeInPixels(platform_sdl_window(),&width,&height);
     viewport={0,0,uint32_t(width),uint32_t(height),0,1};render_state[GfxScissor]=false;
 }
+#ifdef __EMSCRIPTEN__
+namespace web_presentation {
+Identity owner;
+const Identity* batch;
+bool recording;
+Identity identify(const AnmVm* vm) {
+    return vm ? Identity{vm, vm->handle, vm->script_index, vm->sprite_index} : Identity{};
+}
+
+namespace {
+struct Pipeline {
+    uint32_t render[256], stages[33], sampling[14], format;
+    GfxMatrix world, view, projection, texture_matrix;
+    GfxViewport vp;
+    GfxRect clip;
+    Texture *image, *target;
+    Depth* depth;
+    void read() {
+        std::memcpy(render, render_state, sizeof(render));
+        std::memcpy(stages, texture_stage, sizeof(stages));
+        std::memcpy(sampling, sampler, sizeof(sampling));
+        format = vertex_format;
+        world = transforms[GfxWorld];
+        view = transforms[GfxView];
+        projection = transforms[GfxProjection];
+        texture_matrix = transforms[GfxTextureMatrix];
+        vp = viewport;
+        clip = scissor;
+        image = bound_texture;
+        target = draw_target;
+        depth = depth_surface;
+    }
+    void apply() const {
+        std::memcpy(render_state, render, sizeof(render));
+        std::memcpy(texture_stage, stages, sizeof(stages));
+        std::memcpy(sampler, sampling, sizeof(sampling));
+        vertex_format = format;
+        transforms[GfxWorld] = world;
+        transforms[GfxView] = view;
+        transforms[GfxProjection] = projection;
+        transforms[GfxTextureMatrix] = texture_matrix;
+        viewport = vp;
+        scissor = clip;
+        bound_texture = image;
+        draw_target = target;
+        depth_surface = depth;
+    }
+};
+struct Point {
+    float x, y;
+};
+struct Position {
+    float x, y, z, w;
+};
+Position transform(Position p, const GfxMatrix& m) {
+    return {p.x * m._11 + p.y * m._21 + p.z * m._31 + p.w * m._41,
+            p.x * m._12 + p.y * m._22 + p.z * m._32 + p.w * m._42,
+            p.x * m._13 + p.y * m._23 + p.z * m._33 + p.w * m._43,
+            p.x * m._14 + p.y * m._24 + p.z * m._34 + p.w * m._44};
+}
+Point screen_point(const float* p, const Pipeline& s) {
+    if ((s.format & GfxPositionMask) == GfxScreenPosition)
+        return {p[0], p[1]};
+    const auto clip = transform(transform(transform({p[0], p[1], p[2], 1}, s.world), s.view), s.projection);
+    return {s.vp.X + (clip.x / clip.w + 1) * (s.vp.Width * .5f),
+            s.vp.Y + (1 - clip.y / clip.w) * (s.vp.Height * .5f)};
+}
+struct Shape {
+    std::vector<Point> points;
+    Texture* image = nullptr;
+    Identity identity{};
+};
+struct History {
+    std::vector<Shape> before, now;
+    size_t draws = 0, previous_draws = 0;
+    uint32_t tick = 0;
+};
+std::unordered_map<const AnmVm*, History> history;
+std::mutex reused_lock;
+std::vector<const AnmVm*> reused;
+std::atomic<bool> tracking{false};
+uint32_t tick;
+struct Command {
+    Pipeline pipeline;
+    GfxPrimitive primitive{};
+    unsigned count = 0, stride = 0;
+    size_t data_offset = 0, motion_offset = 0;
+    uint32_t clear_flags = 0, color = 0;
+    float depth = 1;
+};
+std::vector<Command> commands;
+std::vector<uint8_t> geometry;
+std::vector<Point> motion;
+GLuint geometry_vbo, motion_vbo;
+GLint weight_uniform;
+const Command* replaying;
+float previous_weight;
+Texture *base[3]{}, *work[3]{};
+struct DepthPair {
+    Depth *base = nullptr, *work = nullptr;
+    uint32_t tick = 0;
+};
+std::unordered_map<Depth*, DepthPair> depth_copies;
+
+void release_depth_pair(Depth* source, const DepthPair& pair) {
+    gfx_release_depth_surface(pair.base);
+    gfx_release_depth_surface(pair.work);
+    gfx_release_depth_surface(source);
+}
+Texture* original(int index) {
+    return index == 0 ? scene : layer_textures[index - 1];
+}
+Texture* work_image(Texture* image) {
+    for (int i = 0; i < 3; ++i)
+        if (image == original(i))
+            return work[i];
+    return image;
+}
+void copy_surface(Texture* source, Texture* dest, Depth* source_z = nullptr, Depth* dest_z = nullptr) {
+    const GLuint from = framebuffer(source), to = framebuffer(dest);
+    glDisable(GL_SCISSOR_TEST);
+    pBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+    pBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+    if (source_z) {
+        pFramebufferRenderbuffer(GL_READ_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, source_z->id);
+        pFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, dest_z->id);
+    }
+    pBlitFramebuffer(0, 0, source->width, source->height, 0, 0, dest->width, dest->height,
+                     source_z ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT, GL_NEAREST);
+}
+void clear_commands() {
+    for (auto& cmd : commands)
+        if (cmd.pipeline.image)
+            gfx_release_texture(cmd.pipeline.image);
+    commands.clear();
+    geometry.clear();
+    motion.clear();
+}
+void clear_targets() {
+    for (auto& [source, pair] : depth_copies)
+        release_depth_pair(source, pair);
+    depth_copies.clear();
+    for (int i = 0; i < 3; ++i)
+        if (base[i]) {
+            gfx_release_texture(base[i]);
+            gfx_release_texture(work[i]);
+            base[i] = work[i] = nullptr;
+        }
+    if (geometry_vbo) {
+        pDeleteBuffers(1, &geometry_vbo);
+        pDeleteBuffers(1, &motion_vbo);
+        geometry_vbo = motion_vbo = 0;
+    }
+}
+Command& record_state() {
+    auto& c = commands.emplace_back();
+    c.pipeline.read();
+    if (bound_texture)
+        ++bound_texture->references;
+    if (depth_surface) {
+        auto& d = depth_copies[depth_surface];
+        if (!d.base) {
+            ++depth_surface->references;
+            d.base = static_cast<Depth*>(gfx_create_depth_surface(scene->width, scene->height));
+            d.work = static_cast<Depth*>(gfx_create_depth_surface(scene->width, scene->height));
+        }
+        if (d.tick != tick) {
+            copy_surface(draw_target, base[0], depth_surface, d.base);
+            d.tick = tick;
+        }
+    }
+    return c;
+}
+void record_shape(Identity id, const Pipeline& s, const uint8_t* p, unsigned count, unsigned stride,
+                  Point* delta) {
+    if (!id.vm || !count)
+        return;
+    auto& h = history[id.vm];
+    if (h.tick != tick) {
+        h.before.swap(h.now);
+        h.previous_draws = h.draws;
+        h.draws = 0;
+        h.tick = tick;
+    }
+    const size_t occurrence = h.draws++;
+    if (occurrence >= h.now.size())
+        h.now.emplace_back();
+    auto& shape = h.now[occurrence];
+    shape.image = s.image;
+    shape.identity = id;
+    shape.points.clear();
+    shape.points.reserve(count);
+    for (unsigned i = 0; i < count; ++i)
+        shape.points.push_back(screen_point(reinterpret_cast<const float*>(p + i * stride), s));
+    if (occurrence >= h.previous_draws)
+        return;
+    const auto& old = h.before[occurrence];
+    if (old.identity.handle != id.handle || old.identity.script != id.script || old.image != s.image ||
+        old.points.size() != count)
+        return;
+    const float jump = 64 * render_scale;
+    Point center_delta{};
+    for (unsigned i = 0; i < count; ++i) {
+        const float dx = old.points[i].x - shape.points[i].x, dy = old.points[i].y - shape.points[i].y;
+        if (!(dx * dx + dy * dy < jump * jump))
+            return;
+        center_delta.x += dx;
+        center_delta.y += dy;
+    }
+    if (old.identity.sprite != id.sprite) {
+        std::fill_n(delta, count, Point{center_delta.x / count, center_delta.y / count});
+    } else {
+        for (unsigned i = 0; i < count; ++i)
+            delta[i] = {old.points[i].x - shape.points[i].x, old.points[i].y - shape.points[i].y};
+    }
+}
+void record_draw(GfxPrimitive type, unsigned primitives, const void* data, unsigned stride, unsigned count) {
+    auto& cmd = record_state();
+    cmd.primitive = type;
+    cmd.count = primitives;
+    cmd.stride = stride;
+    cmd.data_offset = geometry.size();
+    cmd.motion_offset = motion.size();
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    geometry.insert(geometry.end(), bytes, bytes + size_t(count) * stride);
+    motion.resize(motion.size() + count);
+    auto* delta = motion.data() + cmd.motion_offset;
+    if (batch) {
+        for (unsigned i = 0; i < count; i += 6)
+            record_shape(batch[i / 6], cmd.pipeline, bytes + i * stride, 6, stride, delta + i);
+    } else
+        record_shape(owner, cmd.pipeline, bytes, count, stride, delta);
+}
+void preserve_texture(Texture* image) {
+    if (!recording)
+        return;
+    Texture* before_write = nullptr;
+    for (auto& c : commands) {
+        if (c.pipeline.image != image)
+            continue;
+        if (!before_write) {
+            before_write = create_texture(image->width, image->height, image->format);
+            copy_surface(image, before_write);
+        }
+        ++before_write->references;
+        c.pipeline.image = before_write;
+        gfx_release_texture(image);
+    }
+    if (before_write)
+        gfx_release_texture(before_write);
+}
+} // namespace
+
+void forget(const AnmVm* vm) {
+    if (tracking.load(std::memory_order_relaxed)) {
+        std::lock_guard lock(reused_lock);
+        reused.push_back(vm);
+    }
+}
+void discontinuous_move(const AnmVm* vm) {
+    if (!vm || !tracking.load(std::memory_order_relaxed))
+        return;
+    forget(vm);
+    for (auto* child = vm->child_head; child; child = child->sibling_next)
+        discontinuous_move(child);
+}
+void begin(bool capture, bool discontinuity) {
+    recording = false;
+    if (!capture && !tracking.load(std::memory_order_relaxed))
+        return;
+    tracking.store(capture, std::memory_order_relaxed);
+    clear_commands();
+    {
+        std::lock_guard lock(reused_lock);
+        for (auto vm : reused)
+            history.erase(vm);
+        reused.clear();
+    }
+    if (discontinuity || !capture)
+        history.clear();
+    if (!capture) {
+        clear_targets();
+        return;
+    }
+    ++tick;
+    std::erase_if(history, [](const auto& item) { return item.second.tick + 1 != tick; });
+    std::erase_if(depth_copies, [](const auto& item) {
+        if (item.second.tick + 1 == tick)
+            return false;
+        release_depth_pair(item.first, item.second);
+        return true;
+    });
+    if (!geometry_vbo) {
+        pGenBuffers(1, &geometry_vbo);
+        pGenBuffers(1, &motion_vbo);
+        weight_uniform = pGetUniformLocation(program, "previousWeight");
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!base[i]) {
+            const auto* source = original(i);
+            base[i] = create_texture(source->width, source->height, source->format);
+            work[i] = create_texture(source->width, source->height, source->format);
+        }
+        copy_surface(original(i), base[i]);
+    }
+    bind_scene();
+    recording = true;
+}
+void end() {
+    if (!recording)
+        return;
+    recording = false;
+    pBindBuffer(GL_ARRAY_BUFFER, geometry_vbo);
+    pBufferData(GL_ARRAY_BUFFER, geometry.size(), geometry.data(), GL_STREAM_DRAW);
+    pBindBuffer(GL_ARRAY_BUFFER, motion_vbo);
+    pBufferData(GL_ARRAY_BUFFER, motion.size() * sizeof(Point), motion.data(), GL_STREAM_DRAW);
+}
+bool interpolate(float alpha) {
+    if (commands.empty() || recording)
+        return false;
+    Pipeline saved;
+    saved.read();
+    for (int i = 0; i < 3; ++i)
+        copy_surface(base[i], work[i]);
+    for (auto& [key, d] : depth_copies)
+        if (d.tick == tick)
+            copy_surface(base[0], work[0], d.base, d.work);
+    previous_weight = 1 - alpha;
+    for (const Command& c : commands) {
+        c.pipeline.apply();
+        draw_target = work_image(draw_target);
+        bound_texture = work_image(bound_texture);
+        if (depth_surface)
+            depth_surface = depth_copies.at(depth_surface).work;
+        if (c.clear_flags)
+            gfx_clear_surface(c.clear_flags, c.color, c.depth);
+        else {
+            replaying = &c;
+            gfx_draw_vertices(c.primitive, c.count, nullptr, c.stride);
+            replaying = nullptr;
+        }
+    }
+    blit_window(work[0]);
+    saved.apply();
+    bind_scene();
+    return true;
+}
+} // namespace web_presentation
+#endif
 void gfx_present() {
 #ifdef __EMSCRIPTEN__
     if (SDL_GL_SwapWindow(platform_sdl_window()))
@@ -408,6 +776,12 @@ void gfx_release_depth_surface(void* handle) {
 }
 
 void gfx_clear_surface(uint32_t flags,uint32_t color,float depth) {
+#ifdef __EMSCRIPTEN__
+    if(web_presentation::recording) {
+        auto& c=web_presentation::record_state();
+        c.clear_flags=flags;c.color=color;c.depth=depth;
+    }
+#endif
     bind_scene();glEnable(GL_SCISSOR_TEST);
     GfxRect area{int32_t(viewport.X),int32_t(viewport.Y),int32_t(viewport.X+viewport.Width),int32_t(viewport.Y+viewport.Height)};
     if(render_state[GfxScissor]) {
@@ -434,6 +808,10 @@ void gfx_clear_area(const GfxRect& area, uint32_t flags, uint32_t color) {
 }
 
 void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_t stride) {
+    const uint32_t vertex_count=type==GfxTriangles?count*3:type==GfxLineStrip?count+1:count+2;
+#ifdef __EMSCRIPTEN__
+    if(web_presentation::recording)web_presentation::record_draw(type,count,data,stride,vertex_count);
+#endif
     bind_scene();glViewport(viewport.X,viewport.Y,viewport.Width,viewport.Height);
 #ifdef __EMSCRIPTEN__
     glDepthRangef(viewport.MinZ,viewport.MaxZ);
@@ -484,11 +862,28 @@ void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_
     pUniform1i(uniforms[AlphaTest],render_state[GfxAlphaTest]!=0);
     pUniform1f(uniforms[AlphaRef],float(render_state[GfxAlphaReference]));
     const GLenum topologies[]={0,GL_POINTS,GL_LINES,GL_LINE_STRIP,GL_TRIANGLES,GL_TRIANGLE_STRIP,GL_TRIANGLE_FAN};
-    const uint32_t vertex_count=type==GfxTriangles?count*3:type==GfxLineStrip?count+1:count+2;
-    pBindVertexArray(vertex_array);pBindBuffer(GL_ARRAY_BUFFER,vertices);
-    pBufferData(GL_ARRAY_BUFFER,vertex_count*stride,data,GL_STREAM_DRAW);
-    pEnableVertexAttribArray(0);pVertexAttribPointer(0,screen?4:3,GL_FLOAT,GL_FALSE,stride,nullptr);
-    uintptr_t offset=screen?16:12;
+    uintptr_t base=0;
+    pBindVertexArray(vertex_array);
+#ifdef __EMSCRIPTEN__
+    if(const auto* cmd=web_presentation::replaying) {
+        pBindBuffer(GL_ARRAY_BUFFER,web_presentation::motion_vbo);
+        pEnableVertexAttribArray(3);
+        pVertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,0,reinterpret_cast<void*>(cmd->motion_offset*sizeof(web_presentation::Point)));
+        pUniform1f(web_presentation::weight_uniform,web_presentation::previous_weight);
+        pBindBuffer(GL_ARRAY_BUFFER,web_presentation::geometry_vbo);
+        base=cmd->data_offset;
+    } else
+#endif
+    {
+#ifdef __EMSCRIPTEN__
+        pDisableVertexAttribArray(3);
+        pVertexAttrib4f(3,0,0,0,1);
+#endif
+        pBindBuffer(GL_ARRAY_BUFFER,vertices);
+        pBufferData(GL_ARRAY_BUFFER,vertex_count*stride,data,GL_STREAM_DRAW);
+    }
+    pEnableVertexAttribArray(0);pVertexAttribPointer(0,screen?4:3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(base));
+    uintptr_t offset=base+(screen?16:12);
     if(vertex_format&GfxVertexColor) {
         pEnableVertexAttribArray(1);pVertexAttribPointer(1,4,GL_UNSIGNED_BYTE,GL_TRUE,stride,reinterpret_cast<void*>(offset));offset+=4;
     } else {pDisableVertexAttribArray(1);pVertexAttrib4f(1,1,1,1,1);}
@@ -507,6 +902,9 @@ int32_t gfx_read_scene(uint32_t* pixels,uint32_t& width,uint32_t& height) {
 
 void gfx_copy_scene_texture(void* handle,const GfxRect& destination,const GfxRect& source,bool opaque) {
     auto* texture=static_cast<Texture*>(handle);
+#ifdef __EMSCRIPTEN__
+    web_presentation::preserve_texture(texture);
+#endif
     const int source_width=source.right-source.left,source_height=source.bottom-source.top;
     const int width=destination.right-destination.left,height=destination.bottom-destination.top;
     std::vector<uint32_t> input(size_t(source_width)*source_height),output(size_t(width)*height);
@@ -693,6 +1091,9 @@ int32_t gfx_upload_anm_segment(const AnmSegment& segment,void*& handle) {
 
 void gfx_load_texture_image(void* handle,const void* data,size_t size) {
     auto* texture=static_cast<Texture*>(handle);
+#ifdef __EMSCRIPTEN__
+    web_presentation::preserve_texture(texture);
+#endif
     const PixelLayout layout{texture->format,texture->format==GfxArgb8888?4:texture->format==GfxGray8?1:2};
     int width,height;auto pixels=decode_image(data,size,layout,width,height);
     const GfxRect source{0,0,width,height};
@@ -704,6 +1105,9 @@ void gfx_load_texture_image(void* handle,const void* data,size_t size) {
 }
 void gfx_clear_texture(void* handle) {
     auto* texture=static_cast<Texture*>(handle);
+#ifdef __EMSCRIPTEN__
+    web_presentation::preserve_texture(texture);
+#endif
     std::vector<uint32_t> zeros(size_t(texture->width)*texture->height,0u);
     glBindTexture(GL_TEXTURE_2D,texture->id);
     write_pixels(texture->format,0,0,texture->width,texture->height,zeros.data());
@@ -714,6 +1118,9 @@ void gfx_texture_size(const void* handle,uint32_t& width,uint32_t& height) {
 void* gfx_create_text_texture(int width,int height) {return create_texture(width,height,GfxArgb4444);}
 void gfx_write_text_texture(const void* handle,const float* uv,const uint16_t* pixels,int stride) {
     const auto* texture=static_cast<const Texture*>(handle);
+#ifdef __EMSCRIPTEN__
+    web_presentation::preserve_texture(const_cast<Texture*>(texture));
+#endif
     const int x=int(uv[0]*texture->width),y=int(uv[1]*texture->height);
     const int width=int(uv[6]*texture->width)-x,height=int(uv[7]*texture->height)-y;
     std::vector<uint32_t> expanded(size_t(width)*height);

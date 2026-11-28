@@ -11,6 +11,9 @@
 #include "core/rng.h"
 #include "core/x87.h"
 #include "platform/gfx.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/web_presentation.h"
+#endif
 #include "player/player.h"
 #include "presentation/anm.h"
 #include "presentation/msg.h"
@@ -739,6 +742,9 @@ bool update_curve(Laser& l) {
     curve_collision(l,false);anm_vm_update(l.body);anm_vm_update(l.tip);l.age+=timer_step;return false;
 }
 void draw_curve(Laser& l) {
+#ifdef __EMSCRIPTEN__
+    web_presentation::DrawOwner draw_owner(l.body);
+#endif
     auto& vertices=l.vertices;vertices.resize(l.nodes.size()*2);
     const float half_width=l.curve.width*0.5f;
     float u=0;const float u_step=1.0f/float(l.nodes.size()-1);

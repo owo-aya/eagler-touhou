@@ -15,6 +15,9 @@
 
 #include "dev/compare.h"
 #include "../platform/gfx.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/web_presentation.h"
+#endif
 #include "../core/rng.h"
 #include "../core/x87.h"
 #include "numeric/crt_trig.h"
@@ -157,6 +160,9 @@ struct SpriteBatch {
     const void* texture=nullptr;
     uint32_t blend=0,sampling=0;
     std::vector<ScreenVertex> vertices;
+#ifdef __EMSCRIPTEN__
+    std::vector<web_presentation::Identity> owners;
+#endif
     size_t first_vertex=0; // 3820e74; vertices.size() is 3820e70.
 } g_sprite_batch;
 
@@ -170,7 +176,13 @@ void flush_sprite_batch() {
     gfx_set_texture_stage(GfxColorArgument0,0);
     gfx_set_texture_stage(GfxAlphaArgument0,0);
     gfx_set_vertex_format(GfxScreenPosition|GfxVertexColor|GfxTextureCoordinates);
+#ifdef __EMSCRIPTEN__
+    if(web_presentation::recording)web_presentation::batch=batch.owners.data()+batch.first_vertex/6;
+#endif
     gfx_draw_vertices(GfxTriangles,uint32_t(count/3),batch.vertices.data()+batch.first_vertex,sizeof(ScreenVertex));
+#ifdef __EMSCRIPTEN__
+    web_presentation::batch=nullptr;
+#endif
     batch.first_vertex=batch.vertices.size();
 }
 
@@ -203,6 +215,9 @@ void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
     batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;batch.depth=depth;
     // 47e810: a full frame arena rejects the append; flushing does not rewind it.
     if((batch.vertices.size()+6)*sizeof(ScreenVertex)>=0x700000)return;
+#ifdef __EMSCRIPTEN__
+    if(web_presentation::recording)batch.owners.push_back(web_presentation::identify(vm));
+#endif
     for(int index:{0,1,2,1,2,3})batch.vertices.push_back(vertices[index]);
 }
 
@@ -793,6 +808,9 @@ AnmVm* anm_vm_from_handle(uint32_t handle)
 void anm_begin_batch() {
     // 47e6e0 and 4553b0: once per drawn frame, independently of logic skips.
     g_sprite_batch.vertices.clear();
+#ifdef __EMSCRIPTEN__
+    g_sprite_batch.owners.clear();
+#endif
     g_sprite_batch.first_vertex=0;
     g_sprite_batch.texture=nullptr;
     g_sprite_batch.active=true;
@@ -881,6 +899,9 @@ void anm_apply_texture_transform(AnmVm* vm) {
 }
 
 void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
+#ifdef __EMSCRIPTEN__
+    web_presentation::DrawOwner draw_owner(vm);
+#endif
     if((vm->flags2&3u)!=3u)return;
     anm_flush_batch();
     gfx_set_depth_write((vm->flags2&0x2000u)==0);
@@ -1516,6 +1537,9 @@ void draw_primitive_vm(AnmVm* vm,uint32_t type) {
 
 void anm_draw_vm(AnmVm* vm)
 {
+#ifdef __EMSCRIPTEN__
+    web_presentation::DrawOwner draw_owner(vm);
+#endif
     // 481233: callbacks run before the flags gate; their return is ignored.
     switch(vm->callback_index) {
     case kLoadingTransitionCallback:
@@ -2089,6 +2113,9 @@ AnmVm* anm_find_child(AnmVm* vm, int script, int index)
 // sub_41b430：VM 重置（清脚本状态、颜色、变换）。
 void anm_vm_reset(AnmVm* vm)
 {
+#ifdef __EMSCRIPTEN__
+    web_presentation::forget(vm);
+#endif
     vm->flags2 = 3u;
     vm->script_cursor = -1;
     vm->script = nullptr;
@@ -2231,6 +2258,9 @@ void anm_vm_free(AnmVm* vm)
 // slots are port bookkeeping; keep them while clearing script callbacks/parents.
 void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id)
 {
+#ifdef __EMSCRIPTEN__
+    web_presentation::forget(vm);
+#endif
     if(vm->callback_index==2)extra_charge_free(vm);
     if(vm->callback_index==3)extra_lightning_free(vm);
     // Child ownership was formerly tracked by the allocation table, outside
