@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "../../portable/sdl/FrameCadence.hpp"
 #endif
 
 #include <algorithm>
@@ -178,7 +179,18 @@ void resolve_dirs(int argc,char** argv) {
 
 } // namespace
 
+#ifdef __EMSCRIPTEN__
+namespace {
+touhou::sdl::FrameCadence cadence;
+bool reset_browser_clock = true;
+}
+#endif
+
 extern "C" SDL_AppResult SDL_AppEvent(void*,SDL_Event* event) {
+#ifdef __EMSCRIPTEN__
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_GAINED || event->type == SDL_EVENT_WINDOW_RESTORED ||
+        event->type == SDL_EVENT_DID_ENTER_FOREGROUND) reset_browser_clock = true;
+#endif
     switch(event->type) {
     case SDL_EVENT_QUIT:
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
@@ -338,26 +350,30 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
     const int skip=cfg.data[0x48];
     const bool interval_one=!controlled && gfx_present_interval_one() && skip==0;
     double now=seconds();
+    unsigned steps_due = 1;
+#ifdef __EMSCRIPTEN__
+    if (reset_browser_clock) {
+        cadence.reset();
+        last_clock = now - step;
+        reset_browser_clock = false;
+    }
+    steps_due = cadence.advance(now - last_clock);
+    last_clock = now;
+    bool drew_frame = false;
+#else
     if(!compare_unpaced() && !interval_one) {
-        // 472dd0: move the deadline past now, execute one logic step.
         if(now<last_clock)deadline=now;
         last_clock=now;
-#ifdef __EMSCRIPTEN__
-        // RAF timestamps can be slightly early. Keep the absolute deadline so
-        // 120/144 Hz displays still advance the 60 Hz game at its proper pace.
-        const double due=now+0.001;
-#else
         if((deadline-now)*1000.0>=1.5)wait_ms(1);
-        const double due=now;
-#endif
-        if(!(deadline<due)) {
+        if(!(deadline<now)) {
             // 472dd0 may return without running A; 471c6f still clears.
             app_context()->runtime_flags&=~0x10u;
             return SDL_APP_CONTINUE;
         }
         do {deadline+=step;}while(deadline<now);
     }
-    {
+#endif
+    for (unsigned tick = 0; tick < steps_due; ++tick) {
         if (!compare_wait_frame()) return SDL_APP_SUCCESS;
         compare_visual_rng_logic();
         // 471ada / 472e80 / 472fd9: flush and select camera 2 before A.
@@ -387,7 +403,11 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
                 }
             }
             anm_process_copy_requests(); // 472d18/472f57/473124: all three Present branches.
+#ifdef __EMSCRIPTEN__
+            drew_frame = true;
+#else
             gfx_present();
+#endif
             if(interval_one)last_present=seconds();
             // 4728a0 counts the logical frames represented by a presentation.
             const double sampled=seconds();
@@ -406,6 +426,9 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
         // presentations. A pending/failed device recovery never reaches it.
         app_context()->runtime_flags &= ~0x10u;
     }
+#ifdef __EMSCRIPTEN__
+    if (drew_frame) gfx_present();
+#endif
     return SDL_APP_CONTINUE;
 }
 

@@ -119,6 +119,7 @@ void replay_start_stage();
 // Playback A0x11 only, outside shop/pause. True supplies one actual input frame;
 // false means not ready, terminator, or exhausted: do not advance battle input.
 bool replay_next_input(uint32_t& held);
+void replay_player_motion(int32_t& dx, int32_t& dy, bool touched);
 // Record A0x11 computes battle edges before applying the automatic focus bit.
 void replay_record_input(float fps, bool shop_active);
 bool replay_finished();

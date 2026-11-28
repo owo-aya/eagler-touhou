@@ -600,7 +600,7 @@ std::vector<std::vector<Weight>> triangle_weights(int source,int destination) {
     return result;
 }
 
-std::vector<uint8_t> crop_image(const std::vector<uint8_t>& input,int source_width,int source_height,
+std::vector<uint8_t> crop_image(const uint8_t* input,int source_width,
                                const GfxRect& source,int width,int height,PixelLayout layout,bool triangle) {
     std::vector<uint8_t> output(size_t(width)*height*layout.bytes);
     const int source_w=source.right-source.left,source_h=source.bottom-source.top;
@@ -608,7 +608,7 @@ std::vector<uint8_t> crop_image(const std::vector<uint8_t>& input,int source_wid
         // D3DX_FILTER_NONE copies without rescaling and clears the unused area.
         for(int y=0;y<std::min(height,source_h);++y)
             std::memcpy(output.data()+size_t(y)*width*layout.bytes,
-                input.data()+(size_t(y+source.top)*source_width+source.left)*layout.bytes,
+                input+(size_t(y+source.top)*source_width+source.left)*layout.bytes,
                 size_t(std::min(width,source_w))*layout.bytes);
         return output;
     }
@@ -619,7 +619,7 @@ std::vector<uint8_t> crop_image(const std::vector<uint8_t>& input,int source_wid
         layout.format==GfxRgb565?31:layout.format==GfxArgb4444?15:255,
         layout.format==GfxArgb4444?15:255};
     for(int sy=0;sy<source_h;++sy)for(int sx=0;sx<source_w;++sx) {
-        const uint8_t* input_pixel=input.data()+(size_t(sy+source.top)*source_width+sx+source.left)*layout.bytes;
+        const uint8_t* input_pixel=input+(size_t(sy+source.top)*source_width+sx+source.left)*layout.bytes;
         uint32_t packed=0;std::memcpy(&packed,input_pixel,layout.bytes);
         float channels[4];
         for(int c=0;c<4;++c) {
@@ -662,14 +662,30 @@ int32_t gfx_upload_anm_segment(const AnmSegment& segment,void*& handle) {
         if(source_width!=header.width||source_height!=header.height||low_res) {
             const int32_t x=int16_t(header.x),y=int16_t(header.y);
             const GfxRect source_rect{x,y,std::min<int32_t>(source_width,x+header.width),std::min<int32_t>(source_height,y+header.height)};
-            pixels=crop_image(source,source_width,source_height,source_rect,width,height,layout,low_res);
+            pixels=crop_image(source.data(),source_width,source_rect,width,height,layout,low_res);
         } else pixels=std::move(source);
         gfx_fill_transparent_rgb(pixels.data(),width,height,width*layout.bytes,layout.format);
     } else {
-        pixels.resize(size_t(width)*height*layout.bytes);
-        const auto* thtx=reinterpret_cast<const AnmThxHeader*>(segment.thtx);
-        if(thtx)for(int y=0;y<thtx->height;++y)
-            std::memcpy(pixels.data()+size_t(y)*width*layout.bytes,thtx->data+size_t(y)*thtx->width*layout.bytes,thtx->width*layout.bytes);
+        const auto* thtx = reinterpret_cast<const AnmThxHeader*>(segment.thtx);
+        const bool shrink = thtx && header.low_res_scale && render_scale < 2.0f;
+        const auto size = [=](int length) { return shrink ? int(length * render_scale * 0.5f) : length; };
+        width = size(header.width);
+        height = size(header.height);
+        pixels.resize(size_t(width) * height * layout.bytes);
+        if (thtx) {
+            const uint8_t* source = thtx->data;
+            std::vector<uint8_t> reduced;
+            const int tile_width = size(thtx->width), tile_height = size(thtx->height);
+            if (shrink) {
+                // TH18 4864d4: D3DX_FILTER_TRIANGLE | MIRROR_U | MIRROR_V.
+                const GfxRect area{0, 0, thtx->width, thtx->height};
+                reduced = crop_image(source, thtx->width, area, tile_width, tile_height, layout, true);
+                source = reduced.data();
+            }
+            const size_t row_bytes = size_t(tile_width) * layout.bytes;
+            for (int y = 0; y < tile_height; ++y)
+                std::memcpy(pixels.data() + size_t(y) * width * layout.bytes, source + y * row_bytes, row_bytes);
+        }
     }
     auto expanded=expand_pixels(pixels.data(),width,height,layout);
     handle=create_texture(width,height,layout.format,expanded.data());
@@ -681,7 +697,7 @@ void gfx_load_texture_image(void* handle,const void* data,size_t size) {
     const PixelLayout layout{texture->format,texture->format==GfxArgb8888?4:texture->format==GfxGray8?1:2};
     int width,height;auto pixels=decode_image(data,size,layout,width,height);
     const GfxRect source{0,0,width,height};
-    pixels=crop_image(pixels,width,height,source,texture->width,texture->height,layout,false);
+    pixels=crop_image(pixels.data(),width,source,texture->width,texture->height,layout,false);
     gfx_fill_transparent_rgb(pixels.data(),texture->width,texture->height,texture->width*layout.bytes,layout.format);
     auto expanded=expand_pixels(pixels.data(),texture->width,texture->height,layout);
     glBindTexture(GL_TEXTURE_2D,texture->id);

@@ -4,6 +4,8 @@
 #include <SDL3/SDL.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <eagler/audio/WebSfx.hpp>
+namespace web_sfx = eagler::audio::web_sfx;
 #endif
 #include <algorithm>
 #include <cmath>
@@ -20,6 +22,9 @@ struct AudioBuffer {
     float volume=1,left=1,right=1;
     bool playing=false,looping=false;
     uint32_t block_bytes=0; // Music has eight half-second notification blocks.
+#ifdef __EMSCRIPTEN__
+    bool uploaded=false;
+#endif
 };
 
 namespace {
@@ -38,6 +43,19 @@ float gain(int32_t hundredths_db) {
     // DirectSound's minimum volume/pan attenuation is digital silence.
     return hundredths_db==-10000?0.0f:float(std::pow(10.0,double(hundredths_db)/2000.0));
 }
+
+#ifdef __EMSCRIPTEN__
+AudioBuffer* web_voice(AudioBuffer* buffer) {
+    // sound_load fills PCM on the title worker. The game consumes effects on the AudioContext thread.
+    if (!buffer->uploaded) {
+        const auto& format = buffer->format;
+        buffer->uploaded = web_sfx::upload(buffer, buffer->pcm->data(),
+            static_cast<unsigned>(buffer->pcm->size() / format.block_align),
+            format.channels, format.samples_per_sec, format.bits_per_sample == 8 ? 2 : 1);
+    }
+    return buffer;
+}
+#endif
 
 float sample(const AudioBuffer& buffer,uint32_t frame,int channel) {
     const int input_channel=buffer.format.channels==1?0:channel;
@@ -148,6 +166,9 @@ AudioBuffer* audio_duplicate_effect(AudioBuffer* source) {
     buffers.push_back(buffer);return buffer;
 }
 void audio_release_buffer(AudioBuffer* buffer) {
+#ifdef __EMSCRIPTEN__
+    if (!buffer->block_bytes) web_sfx::erase(buffer);
+#endif
     std::lock_guard lock(buffers_lock);
     std::erase(buffers,buffer);delete buffer;
 }
@@ -160,23 +181,61 @@ void audio_unlock_buffer(AudioBuffer* buffer,void*,uint32_t) {
     buffers_lock.unlock();
 }
 void audio_set_position(AudioBuffer* buffer,uint32_t position) {
+#ifdef __EMSCRIPTEN__
+    if (!buffer->block_bytes) {
+        web_sfx::seek(web_voice(buffer), position / buffer->format.block_align, buffer->format.samples_per_sec);
+        return;
+    }
+#endif
     std::lock_guard lock(buffers_lock);buffer->frame=position/buffer->format.block_align;
 }
 void audio_set_volume(AudioBuffer* buffer,int32_t value) {
+#ifdef __EMSCRIPTEN__
+    if (!buffer->block_bytes) {
+        web_sfx::volume(web_voice(buffer), gain(value));
+        return;
+    }
+#endif
     std::lock_guard lock(buffers_lock);buffer->volume=gain(value);
 }
 void audio_set_pan(AudioBuffer* buffer,int32_t value) {
+#ifdef __EMSCRIPTEN__
+    if (!buffer->block_bytes) {
+        web_sfx::pan(web_voice(buffer), value > 0 ? 1.0f - gain(-value) : gain(value) - 1.0f);
+        return;
+    }
+#endif
     std::lock_guard lock(buffers_lock);
     buffer->left=value>0?gain(-value):1;
     buffer->right=value<0?gain(value):1;
 }
 void audio_play(AudioBuffer* buffer,uint32_t flags) {
+#ifdef __EMSCRIPTEN__
+    if (!buffer->block_bytes) {
+        web_voice(buffer);
+        if (web_sfx::cursor(buffer) >= buffer->pcm->size() / buffer->format.block_align)
+            web_sfx::seek(buffer, 0, buffer->format.samples_per_sec);
+        web_sfx::play(buffer, (flags & 1) != 0);
+        return;
+    }
+#endif
     std::lock_guard lock(buffers_lock);
     if(buffer->frame>=buffer->pcm->size()/buffer->format.block_align)buffer->frame=0;
     buffer->looping=(flags&1)!=0;buffer->playing=true;
 }
-void audio_stop(AudioBuffer* buffer) {std::lock_guard lock(buffers_lock);buffer->playing=false;}
+void audio_stop(AudioBuffer* buffer) {
+#ifdef __EMSCRIPTEN__
+    if (!buffer->block_bytes) {
+        web_sfx::stop(buffer);
+        return;
+    }
+#endif
+    std::lock_guard lock(buffers_lock);buffer->playing=false;
+}
 uint32_t audio_status(AudioBuffer* buffer) {
+#ifdef __EMSCRIPTEN__
+    if (!buffer->block_bytes) return web_sfx::playing(buffer) ? AudioPlaying : 0;
+#endif
     std::lock_guard lock(buffers_lock);return buffer->playing?AudioPlaying:0;
 }
 bool audio_refill_available(AudioBuffer* buffer,uint32_t offset,uint32_t block_bytes,uint32_t) {
@@ -205,6 +264,12 @@ AudioOutputState audio_output_state() {
     std::lock_guard lock(buffers_lock);
     AudioOutputState result=output_state;
     for(const auto* buffer:buffers) {
+#ifdef __EMSCRIPTEN__
+        if (!buffer->block_bytes) {
+            if (web_sfx::playing(buffer)) ++result.voices;
+            continue;
+        }
+#endif
         if(buffer->playing)++result.voices;
         if(buffer->block_bytes) {
             result.music_playing=buffer->playing;
