@@ -513,7 +513,10 @@
     },
     "th18": {
       "builder": "cmake",
-      "sourceBuild": {"kind": "cmake"},
+      "sourceBuild": {
+        "kind": "cmake",
+        "commonInputs": ["cmake/EaglerCommon.cmake", "include/eagler/audio/WebSfx.hpp"]
+      },
       "assetRootVariable": "TH18_ASSET_ROOT",
       "workspaceRepository": "th18",
       "variants": {

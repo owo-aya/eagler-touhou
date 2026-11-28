@@ -57,6 +57,7 @@ ARTWORK_BY_GAME = {
     # same host artwork workflow and allow an explicit same-name override.
     "th14": ("th14-card.jpg",),
     "th17": ("th17-card.webp",),
+    "th18": ("th18-card.webp",),
     "th19": (),
 }
 # Launcher cards are presentation derivatives, not archival copies of the
@@ -347,15 +348,20 @@ def _extract_th13_title(root: Path, thdat: str, thanm: str) -> bytes:
         return _compose_th13_title((Path(directory) / "title.anm").read_bytes())
 
 
-def _extract_th17_title(root: Path, thdat: str, thanm: str) -> bytes:
-    archive = (root / "th17.dat").resolve()
+def _extract_title_layers(game: str, root: Path, thdat: str, thanm: str) -> bytes:
+    # TH18 title.anm script 35 ends its opening motion at (360, 700), scale 1.
+    archive_format, logo_size, logo_position = {
+        "th17": ("17", (496, 400), (736, 96)),
+        "th18": ("14", (643, 324), (38, 538)),
+    }[game]
+    archive = (root / f"{game}.dat").resolve()
     textures = ["title/title_bk00.png", "title/title_ch00.png", "title/title_logo.png"]
-    with tempfile.TemporaryDirectory(prefix="eagler-th17-artwork-") as directory:
+    with tempfile.TemporaryDirectory(prefix=f"eagler-{game}-artwork-") as directory:
         # thtk's Windows archive reader needs an ASCII path; Python copies the
         # user's original from Unicode directories without changing its bytes.
-        staged_archive = Path(directory) / "th17.dat"
+        staged_archive = Path(directory) / archive.name
         shutil.copyfile(archive, staged_archive)
-        for arguments in ([thdat, "-x", "17", str(staged_archive), "title.anm"],
+        for arguments in ([thdat, "-x", archive_format, str(staged_archive), "title.anm"],
                           [thanm, "-x", "title.anm", *textures]):
             result = subprocess.run(arguments, cwd=directory, capture_output=True,
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -364,11 +370,11 @@ def _extract_th17_title(root: Path, thdat: str, thanm: str) -> bytes:
         with Image.open(Path(directory) / textures[0]) as background, \
              Image.open(Path(directory) / textures[1]) as character, \
              Image.open(Path(directory) / textures[2]) as logo:
-            if background.size != (1280, 960) or character.size != background.size or logo.size != (496, 400):
-                raise ValueError("Unexpected TH17 title texture dimensions")
+            if background.size != (1280, 960) or character.size != background.size or logo.size != logo_size:
+                raise ValueError(f"Unexpected {game} title texture dimensions")
             combined = background.convert("RGBA")
             combined.alpha_composite(character.convert("RGBA"))
-            combined.alpha_composite(logo.convert("RGBA"), (736, 96))
+            combined.alpha_composite(logo.convert("RGBA"), logo_position)
             output = BytesIO()
             combined.convert("RGB").save(output, format="PNG")
             return output.getvalue()
@@ -408,8 +414,8 @@ def _default_artwork(game: str, name: str, roots: dict[str, Path], thdat: str = 
         return _extract_th15_title(root, thdat, thanm)
     if name == "th13-card.webp":
         return _extract_th13_title(root, thdat, thanm)
-    if name == "th17-card.webp":
-        return _extract_th17_title(root, thdat, thanm)
+    if name in ("th17-card.webp", "th18-card.webp"):
+        return _extract_title_layers(game, root, thdat, thanm)
     if name in ("th11-card.webp", "th20-card.webp"):
         raise FileNotFoundError(f"{game}: supply {name} through --override-dir; no retail artwork reader is available")
     raise AssertionError(name)
@@ -442,8 +448,11 @@ def prepare_host_artwork(
         shutil.rmtree(output)
     output.mkdir(parents=True)
     entries: list[dict[str, object]] = []
-    for game in games:
-        for name in ARTWORK_BY_GAME[game]:
+    artwork = {game: ARTWORK_BY_GAME[game] for game in games}
+    if "th06" not in artwork:
+        artwork["site"] = ("favicon.ico", *SITE_ICON_SPECS)
+    for game, names in artwork.items():
+        for name in names:
             derived_site_icon = name in SITE_ICON_SPECS
             if name.endswith(".webp"):
                 override, direct_webp = _card_override(override_dir, game)

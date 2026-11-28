@@ -798,11 +798,11 @@ export const PRODUCT_GAMES = Object.freeze({
         features: Object.freeze({thprac: true, languages: true, focusHitbox: false}),
     }),
     th18: Object.freeze({
-        number: "18", title: "東方虹龍洞", subtitle: "Unconnected Marketeers",
+        number: "18", title: "東方虹龍洞", subtitle: "Unconnected Marketeers", cardArtwork: "th18-card.webp",
         storage: Object.freeze({saveRoot: "/savesth18", scoreFile: "scoreth18.dat", configFiles: Object.freeze(["th18.cfg"])}),
         runtime: "./runtime/th18/th18.html", runtimeFileLayout: "directory", runtimeFileTree: true,
         requiredShared: Object.freeze(["/msgothic.ttc"]),
-        runtimeAssets: Object.freeze(["th18.html", "manifest.json", "game.css", "game.mjs", "launcher.mjs",
+        runtimeAssets: Object.freeze(["th18.html", "manifest.json", "game.css", "game.mjs", "launcher.mjs", "local-replay.mjs",
             "directory-keyboard.mjs", "direct-input-bridge.mjs", "runtime/th18.mjs", "runtime/th18.wasm",
             "licenses/Bochs-FSIN.txt", "licenses/Bochs-LGPL.txt", "licenses/FreeType.txt", "licenses/SDL3.txt",
             "licenses/SoftFloat3e.txt", "licenses/UpstreamInput.txt", "licenses/libogg.txt", "licenses/libvorbis.txt", "licenses/stb_image.txt"]),

@@ -1011,7 +1011,7 @@ export declare const PRODUCT_GAMES: Readonly<{
         }>;
     }>;
     th18: Readonly<{
-        number: "18"; title: "東方虹龍洞"; subtitle: "Unconnected Marketeers";
+        number: "18"; title: "東方虹龍洞"; subtitle: "Unconnected Marketeers"; cardArtwork: "th18-card.webp";
         storage: Readonly<{saveRoot: "/savesth18"; scoreFile: "scoreth18.dat"; configFiles: readonly string[]}>;
         runtime: "./runtime/th18/th18.html"; runtimeFileLayout: "directory"; runtimeFileTree: true; requiredShared: readonly string[];
         runtimeAssets: readonly string[]; dataProvider: "retail-memory"; runtimeResourceTransport: "resources";

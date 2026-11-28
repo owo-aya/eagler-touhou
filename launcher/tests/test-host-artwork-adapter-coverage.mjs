@@ -29,7 +29,7 @@ assert.equal(result.error, undefined, `cannot start configured Python interprete
 assert.equal(result.status, 0, result.stderr || result.stdout);
 const report = JSON.parse(result.stdout);
 assert.ok(Array.isArray(report.games));
-const registeredGames = Object.keys(PRODUCT_GAMES);
+const registeredGames = Object.keys(PRODUCT_GAMES).filter(game => !PRODUCT_GAMES[game].importOnly);
 assert.equal(new Set(report.games).size, report.games.length,
   "Host artwork format-adapter registry must not report duplicate games");
 assert.deepEqual([...report.games].sort(), [...registeredGames].sort(),
@@ -39,7 +39,8 @@ assert.ok(report.games.includes("th13"),
 for (const game of registeredGames) {
   const product = PRODUCT_GAMES[game];
   assert.ok(Array.isArray(report.files?.[game]), `${game}: artwork adapter did not report its outputs`);
-  assert.ok(report.files[game].length > 0, `${game}: artwork adapter must report at least one output`);
+  if (!product.cardArtwork && game !== "th06") assert.deepEqual(report.files[game], [],
+    `${game}: a product without owned artwork must not package an undeclared card`);
   assert.ok(report.files[game].every(file => typeof file === "string" && file.length > 0),
     `${game}: artwork adapter outputs must be non-empty file names`);
   if (product.cardArtwork) {

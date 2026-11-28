@@ -54,7 +54,18 @@ export function inspectInputs(target) {
   if (target.recipe.kind === 'cmake') {
     const cmake = readFileSync(resolve(owner, 'CMakeLists.txt'), 'utf8');
     const names = [...new Set([...cmake.matchAll(/\bsrc\/[A-Za-z0-9_./-]+\.(?:cpp|c)\b/g)].map(match => match[0]))].sort();
-    const files = [...names.map(name => resolve(owner, name)), ...headers(resolve(owner, 'src'))];
+    const additional = [];
+    if (target.game === 'th18') {
+      const numeric = resolve(owner, 'src/numeric/CMakeLists.txt');
+      const numericBuild = readFileSync(numeric, 'utf8');
+      for (const match of numericBuild.matchAll(/\b[A-Za-z0-9_/-]+\.(?:cpp|cc)\b/g))
+        names.push(`src/numeric/${match[0]}`);
+      names.sort();
+      additional.push(resolve(owner, 'CMakeLists.txt'), numeric,
+        ...headers(resolve(owner, 'portable/input')), ...headers(resolve(owner, 'portable/sdl')),
+        ...target.recipe.commonInputs.map(name => resolve(root, 'common', name)));
+    }
+    const files = [...names.map(name => resolve(owner, name)), ...headers(resolve(owner, 'src')), ...additional];
     for (const path of files) if (!existsSync(path)) throw new Error(`Missing declared CMake source: ${path}`);
     return {schema:'eagler-touhou/runtime-inputs/1', directory:target.directory.split('/').at(-1),
       selection:'cmake-declaration-union', translationUnits:names, inputFiles:files,
