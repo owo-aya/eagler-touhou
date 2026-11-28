@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <conio.h>
 #include <xmmintrin.h>
-#include "compare_fields.h"
+#include "../../ports/th18/src/dev/compare_fields.h"
 #include "th18_layout.h"
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "user32.lib")
@@ -1515,11 +1515,12 @@ int run() {
         matched = compare(!options.observe || !difference_seen);
         difference_seen |= !matched;
         if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
-            if (options.observe && (border_spawn_totals.original || border_spawn_totals.candidate) &&
+            if (options.observe &&
                 ((current_original.replay_end_open && !previous_original.replay_end_open) ||
                  (current_candidate.replay_end_open && !previous_candidate.replay_end_open)))
-                std::printf("BORDER_REPLAY_END tick=%u original=%u candidate=%u original_frame=%u candidate_frame=%u "
+                std::printf("%s tick=%u original=%u candidate=%u original_frame=%u candidate_frame=%u "
                     "score_div10=%u/%u graze=%u/%u graze_total=%u/%u\n",
+                    border_spawn_totals.original || border_spawn_totals.candidate ? "BORDER_REPLAY_END" : "REPLAY_END",
                     original.tick, current_original.replay_end_open, current_candidate.replay_end_open,
                     current_original.fields[FieldReplayFrame], current_candidate.fields[FieldReplayFrame],
                     current_original.fields[FieldScore], current_candidate.fields[FieldScore],

@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
-#include "../../ports/th18/src/platform/audio.h"
+#include "../platform/audio.h"
 
 // Raw 32-bit values, including IEEE float bits; no process-local pointers.
 #define TH18_COMPARE_FIELDS(X) \

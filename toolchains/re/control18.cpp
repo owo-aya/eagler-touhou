@@ -8,7 +8,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#include "compare_fields.h"
+#include "../../ports/th18/src/dev/compare_fields.h"
 
 // Interactive TH18 developer control. It uses the game's existing logical
 // frame handshake; no desktop keyboard injection or state/trajectory files.
