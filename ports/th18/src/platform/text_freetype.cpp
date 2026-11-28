@@ -21,8 +21,7 @@
 
 namespace {
 FT_Library library;
-struct FontFile {FT_Face face=nullptr;void* bytes=nullptr;};
-FontFile files[3]; // Gothic, Mincho, Meiryo.
+FT_Face faces[3]{}; // Gothic, Mincho, Meiryo.
 struct Glyph {
     int left,top,width,height,advance;
     std::vector<uint8_t> rgb;
@@ -39,14 +38,9 @@ bool meiryo;
 uint32_t settings[4]; // FontSmoothing, Type, Contrast, Orientation from the source machine.
 double linear_color[256];
 
-void font_path(char* path,const char* name) {
-    std::snprintf(path,600,"%s/fonts/%s",storage_game_dir(),name);
-}
-void load_font(FontFile& file,const char* name) {
-    char path[600];font_path(path,name);size_t bytes;
-    file.bytes=file_read(path,&bytes,true);
-    FT_New_Memory_Face(library,static_cast<const FT_Byte*>(file.bytes),FT_Long(bytes),0,&file.face);
-    FT_Select_Charmap(file.face,FT_ENCODING_UNICODE);
+void load_font(FT_Face& face,const char* path) {
+    FT_New_Face(library, path, 0, &face);
+    FT_Select_Charmap(face, FT_ENCODING_UNICODE);
 }
 uint16_t next_character(const uint8_t*& text,const uint8_t* end) {
     const uint8_t first=*text++;
@@ -66,11 +60,23 @@ const Glyph& glyph(Font& font,uint16_t code) {
     FT_Load_Char(font.face,code,flags);
     FT_GlyphSlot slot=font.face->glyph;
     const int advance=int((slot->advance.x+32)/64)+(font.bold?1:0);
+    // GDI lays out a 15px MS Gothic glyph on the rounded 16px horizontal grid,
+    // but takes the ink from its 15x15 embedded strike.
+    if (font.mode == FT_RENDER_MODE_MONO && font.x_ppem != font.y_ppem && FT_HAS_FIXED_SIZES(font.face)) {
+        FT_Set_Pixel_Sizes(font.face, font.y_ppem, font.y_ppem);
+        if (FT_Load_Char(font.face, code, FT_LOAD_SBITS_ONLY | FT_LOAD_TARGET_MONO)) {
+            FT_Set_Pixel_Sizes(font.face, font.x_ppem, font.y_ppem);
+            FT_Load_Char(font.face, code, flags);
+        }
+    }
     // GDI's synthetic bold on these faces grows the cell horizontally by one
     // pixel; the measured ascent, descent and glyph origin stay unchanged.
     if(font.bold) {
         if(slot->format==FT_GLYPH_FORMAT_OUTLINE)FT_Outline_EmboldenXY(&slot->outline,64,0);
-        else FT_Bitmap_Embolden(library,&slot->bitmap,64,0);
+        else {
+            FT_GlyphSlot_Own_Bitmap(slot);
+            FT_Bitmap_Embolden(library,&slot->bitmap,64,0);
+        }
     }
     FT_Render_Glyph(slot,font.mode);
     const auto& bitmap=slot->bitmap;
@@ -95,16 +101,16 @@ struct TextRaster {Font* font;int width,height;std::vector<uint16_t> pixels;};
 
 void text_raster_init() {
     FT_Init_FreeType(&library);
-    FT_UInt interpreter=35;
-    FT_Property_Set(library,"truetype","interpreter-version",&interpreter);
-    FT_Library_SetLcdFilter(library,FT_LCD_FILTER_DEFAULT);
-    load_font(files[0],"msgothic.ttc");
-    char path[600];font_path(path,"msmincho.ttc");
-    if(file_exists(path))load_font(files[1],"msmincho.ttc");
-    font_path(path,"meiryo.ttc");meiryo=file_exists(path);
-    if(meiryo)load_font(files[2],"meiryo.ttc");
-    font_path(path,"gdi-settings.dat");size_t bytes;void* data=file_read(path,&bytes,true);
+    load_font(faces[0], "fonts/msgothic.ttc");
+    if (file_exists("fonts/msmincho.ttc")) load_font(faces[1], "fonts/msmincho.ttc");
+    meiryo = file_exists("fonts/meiryo.ttc");
+    if (meiryo) load_font(faces[2], "fonts/meiryo.ttc");
+    size_t bytes;
+    void* data = file_read("fonts/gdi-settings.dat", &bytes, true);
     std::memcpy(settings,data,sizeof(settings));std::free(data);
+    FT_UInt interpreter = settings[0] && settings[1] == 2 ? TT_INTERPRETER_VERSION_40 : TT_INTERPRETER_VERSION_35;
+    FT_Property_Set(library, "truetype", "interpreter-version", &interpreter);
+    FT_Library_SetLcdFilter(library, FT_LCD_FILTER_DEFAULT);
     for(int i=0;i<256;++i)linear_color[i]=std::pow(i/255.0,settings[2]/1000.0);
     const int heights[]={32,32,15,15,40,40,15,15,28,24,64,64};
     const int meiryo_heights[]={48,32,16,15,60,40,16,15,42,36,96,64};
@@ -113,7 +119,7 @@ void text_raster_init() {
         const bool small=i==2||i==3||i==6||i==7;
         const bool use_meiryo=meiryo&&!serif;
         auto& font=fonts[i];font.glyphs.clear();
-        font.face=use_meiryo?files[2].face:serif&&files[1].face?files[1].face:files[0].face;
+        font.face=use_meiryo?faces[2]:serif&&faces[1]?faces[1]:faces[0];
         const auto* os2=static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(font.face,ft_sfnt_os2));
         const int height=use_meiryo?meiryo_heights[i]:heights[i];
         font.y_ppem=int(FT_MulDiv(height,font.face->units_per_EM,os2->usWinAscent+os2->usWinDescent));
@@ -129,8 +135,9 @@ void text_raster_init() {
 }
 void text_raster_shutdown() {
     for(auto& font:fonts)font.glyphs.clear();
-    for(auto& file:files)if(file.face) {
-        FT_Done_Face(file.face);std::free(file.bytes);file={};
+    for (FT_Face& face : faces) if (face) {
+        FT_Done_Face(face);
+        face = nullptr;
     }
     FT_Done_FreeType(library);
 }

@@ -83,7 +83,7 @@ SDL 的启动、事件、逐帧更新和退出在 `platform/sdl_app.cpp`，命�
 
 `presentation/sound.cpp` 共用原声音队列、分阶段请求、音量曲线、暂停／恢复与循环点；设备操作分别由 `platform/audio_native.cpp` 和 `audio_sdl.cpp` 实现。72 个实际 WAV 涵盖 8／16 位、单／双声道、22050／44100 Hz，SDL 以 44100 Hz 双声道浮点混音，音乐保留八个半秒缓冲块。流式与预载两条路径均已实际输出非零 PCM，观察到通知续写、暂停时音乐游标冻结及恢复后继续推进；后续继续核对整局场景和听感。
 
-`platform/text_freetype.cpp` 按实际使用的字形缓存 FreeType 光栅结果，CP932 表由 `portable/gen_cp932.py` 生成；排版、描边、ARGB4444 后处理仍由 `presentation/text.cpp` 共用。字体高度按 Windows ascent/descent 换算，固定宽字体先舍入半角宽度，合成粗体横向增加一像素。本机未安装明朝／Meiryo，原 GDI 实际选中 MS Gothic。卡牌详情已显示且固定输入的 5000 帧状态对照通过；字缘抗锯齿仍与 GDI 不同，当前 gamma 混合不能视为 ClearType 的精确实现。
+`platform/text_freetype.cpp` 按实际使用的字形缓存 FreeType 光栅结果，CP932 表由 `portable/gen_cp932.py` 生成；排版、描边、ARGB4444 后处理仍由 `presentation/text.cpp` 共用。字体高度按 Windows ascent/descent 换算，固定宽字体先舍入半角宽度，合成粗体横向增加一像素。MS Gothic 的小号点阵使用标称像素高度选取内嵌字形，字符推进仍按 GDI 的横向舍入。启用 ClearType 时采用 FreeType 的子像素 TrueType 解释器。本机未安装明朝／Meiryo，原 GDI 实际选中 MS Gothic。卡牌详情已显示且固定输入的 5000 帧状态对照通过；字缘抗锯齿仍与 GDI 不同，当前 gamma 混合不能视为 ClearType 的精确实现。
 
 ## 内容放在哪里
 
