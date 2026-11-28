@@ -208,6 +208,14 @@ try{
         assert.equal(await page.evaluate(request=>events.some(event=>event.request===request),stale),false);
         return{files:Object.fromEntries(Object.entries(contents).map(([name,bytes])=>[name,{bytes:bytes.length,sha256:hash(new Uint8Array(bytes))}])),oldEpochIgnored:true};
       });
+      if(target.game==='th18')await check('touch-replay-round-trip',['INPUT-05','TOUCH-01','REPLAY-02','REPLAY-03','REPLAY-04'],async()=>{
+        frame=page.frames().find(frame=>frame.url().includes(`/runtime/${target.id}/`));
+        const sharedResources=Object.keys(config.shared??{}).map(name=>({path:`/${name}`,url:`/shared/${name}`}));
+        await page.evaluate(sharedResources=>rpc('configure',{language:'ja',music:'none',sharedResources,
+          options:{touchEnabled:true,touchMovementMode:'touch',touchSensitivity:100}}),sharedResources);
+        await page.evaluate(()=>rpc('launch'));
+        return th18.touchReplay(page,frame,key);
+      });
     }catch(error){record.failure=String(error.stack||error);await page.screenshot({path:resolve(output,target.id+'-failure.png')}).catch(()=>{});}
     finally{
       record.events=[...(record.priorSessionEvents??[]),...await page.evaluate(()=>window.events??[]).catch(()=>[])];
