@@ -116,6 +116,31 @@ export async function touchReplay(page, frame, key) {
   return {retail, extended, before, recorded, played: await state(frame)};
 }
 
+export async function workbenchPlayback(page, frame, {retail, extended, recorded}) {
+  const playback = (action, fields = {}) => page.evaluate(fields => rpc('playback', fields), {action, ...fields});
+  const descriptions = {};
+  for (const path of [retail, extended]) {
+    const {description} = await playback('inspect', {path});
+    assert.equal(description.stages[0].id, 1);
+    assert.ok(description.stages[0].frames > 100);
+    descriptions[path] = description;
+    await playback('open', {path, stage: 1});
+    await frame.waitForFunction(() => window.__th18Runtime.status()?.world >= 45);
+  }
+  await playback('pause');
+  await playback('seek', {value: recorded.world});
+  await frame.waitForFunction(recorded => {
+    const s = window.__th18Runtime.status();
+    return s.world === recorded.world && s.x === recorded.x && s.y === recorded.y;
+  }, recorded);
+  await playback('seek', {value: 20});
+  await frame.waitForFunction(() => window.__th18Runtime.status()?.world === 20);
+  await playback('rate', {value: 2});
+  await playback('play');
+  await frame.waitForFunction(() => window.__th18Runtime.status()?.world > 25);
+  return {descriptions, replayed: await state(frame)};
+}
+
 export async function confirmRestart(frame, key, paused) {
   assert.ok(paused.state?.paused && paused.state.stage === 1, 'TH18 must enter the pause menu');
   // R opens the native confirmation with No selected. Up chooses Yes.

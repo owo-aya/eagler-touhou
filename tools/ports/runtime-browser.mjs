@@ -216,6 +216,16 @@ try{
         await page.evaluate(()=>rpc('launch'));
         return th18.touchReplay(page,frame,key);
       });
+      if(target.game==='th18')await check('workbench-stage-playback',['REPLAY-01','REPLAY-04'],async()=>{
+        const previous=record.checks.find(check=>check.id==='touch-replay-round-trip').observation;
+        await page.goto(`http://127.0.0.1:${server.address().port}/host/${target.id}?epoch=3`);
+        await page.waitForFunction(()=>events.some(e=>e.event==='ready'&&e.epoch===3),null,{timeout:120000});
+        frame=page.frames().find(frame=>frame.url().includes(`/runtime/${target.id}/`));
+        const sharedResources=Object.keys(config.shared??{}).map(name=>({path:`/${name}`,url:`/shared/${name}`}));
+        await page.evaluate(sharedResources=>rpc('configure',{language:'ja',music:'none',sharedResources,options:{replayViewer:true}}),sharedResources);
+        await page.evaluate(()=>rpc('launch'));
+        return th18.workbenchPlayback(page,frame,previous);
+      });
     }catch(error){record.failure=String(error.stack||error);await page.screenshot({path:resolve(output,target.id+'-failure.png')}).catch(()=>{});}
     finally{
       record.events=[...(record.priorSessionEvents??[]),...await page.evaluate(()=>window.events??[]).catch(()=>[])];

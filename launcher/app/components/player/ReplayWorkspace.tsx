@@ -1,4 +1,5 @@
 import {Input} from '../../ui/input';
+import {gameLoadouts} from '../../models/game-loadouts';
 import {Button as UiButton} from '../../ui/controls';
 import {ArrowLeft, ChevronDown, Upload, Folder, FileText, MoreHorizontal, Play, Pause, RotateCcw} from 'lucide-react';
 import {useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
@@ -178,7 +179,7 @@ function replayLoadout(d: ReplayDescription, game: keyof typeof PRODUCT_GAMES, t
     const keys = ['multiplayer.loadout.reimuA', 'multiplayer.loadout.reimuB', 'multiplayer.loadout.marisaA', 'multiplayer.loadout.marisaB', 'multiplayer.loadout.sakuyaA', 'multiplayer.loadout.sakuyaB'] as const;
     return t(keys[d.character * 2 + (d.shot ?? 0)]);
   }
-  const product = PRODUCT_GAMES[game], loadouts = 'multiplayer' in product ? product.multiplayer.loadouts : [];
+  const loadouts = gameLoadouts(game);
   return (game === 'th05' && d.characters ? d.characters : [d.character]).map(character => {
     const loadout = loadouts.find(item => item.character === character && item.shot === (d.shot ?? 0));
     return loadout ? t(loadout.labelKey as UiMessageKey) : String(character);
