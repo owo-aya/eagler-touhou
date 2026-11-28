@@ -31,18 +31,19 @@ public static class Th18GdiFonts {
     [DllImport("gdi32")] static extern bool GetTextExtentPoint32W(IntPtr dc, ref ushort character, int count, out Size size);
     [DllImport("gdi32")] static extern bool GdiFlush();
 
-    const int Origin = 16;
     sealed class Dib : IDisposable {
         internal readonly IntPtr Dc;
-        internal readonly int Width, Height;
+        internal readonly int Width, Height, Origin;
         internal readonly short[] Pixels;
         readonly short[] fill;
         readonly IntPtr pixels;
         int fillColor = -1;
         readonly IntPtr bitmap, oldBitmap, oldFont;
-        internal Dib(IntPtr font, int width, int height) {
-            Width = (width + 1) & ~1;
-            Height = height;
+        internal Dib(IntPtr font, Metrics metrics) {
+            // Linked CP932 private-use characters can overhang by more than 16 px in a 64 px face.
+            Origin = metrics.Height;
+            Width = (metrics.Maximum + 2*Origin + 1) & ~1;
+            Height = metrics.Height + 2*Origin;
             Dc = CreateCompatibleDC(IntPtr.Zero);
             int[] info = new int[27];
             info[0]=108; info[1]=Width; info[2]=-Height; info[3]=(16<<16)|1; info[4]=3;
@@ -84,8 +85,8 @@ public static class Th18GdiFonts {
             GetTextFaceW(dc,selected.Capacity,selected);
             Name=selected.ToString(); Height=tm.Height; Weight=tm.Weight;
             SelectObject(dc,old); DeleteDC(dc);
-            Light=new Dib(Font,tm.Maximum+2*Origin,tm.Height+2*Origin);
-            Dark=new Dib(Font,tm.Maximum+2*Origin,tm.Height+2*Origin);
+            Light=new Dib(Font,tm);
+            Dark=new Dib(Font,tm);
         }
         public void Dispose() { Light.Dispose(); Dark.Dispose(); DeleteObject(Font); }
     }
@@ -128,7 +129,7 @@ public static class Th18GdiFonts {
         }
         var e=new Entry {Offset=(uint)output.Position, Advance=(short)size.Width};
         if (right==0) return e;
-        e.Left=(short)(left-Origin); e.Top=(short)(top-Origin);
+        e.Left=(short)(left-face.Light.Origin); e.Top=(short)(top-face.Light.Origin);
         e.Width=(ushort)(right-left); e.Height=(ushort)(bottom-top);
 
         byte[] pixels=new byte[e.Width*e.Height*3];
