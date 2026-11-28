@@ -2,7 +2,7 @@
 
 struct AchievementMenu;
 AchievementMenu* achievement_menu_create();
-bool achievement_menu_update(AchievementMenu* menu);
+bool achievement_menu_update(AchievementMenu* menu, int& substate, int& timer);
 void achievement_menu_render(const AchievementMenu* menu);
 void achievement_menu_destroy(AchievementMenu* menu);
 // 464860: the original unlock operation shared by both raw-key sequences.
