@@ -65,12 +65,11 @@ struct Texture {
 struct Depth {GLuint id;int references=1;};
 SDL_GLContext context;
 void* window_handle;
-Texture *scene,*sample,*bound_texture;
+Texture *scene, *layer_textures[2], *bound_texture, *draw_target;
 Depth* depth_surface;
 GLuint program,vertices,vertex_array;
 float render_scale=1;
 bool reset_pending,interval_one,raster_wait;
-uint32_t clear_color=0xff000000;
 uint32_t render_state[256],texture_stage[33],sampler[14],vertex_format;
 GfxMatrix transforms[257];
 GfxViewport viewport;
@@ -217,7 +216,7 @@ GLuint framebuffer(Texture* texture) {
 }
 
 void bind_scene() {
-    pBindFramebuffer(GL_FRAMEBUFFER,framebuffer(scene));
+    pBindFramebuffer(GL_FRAMEBUFFER,framebuffer(draw_target));
     pFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,depth_surface?depth_surface->id:0);
 }
 
@@ -240,8 +239,14 @@ void reset_state() {
 void create_scene() {
     render_scale=platform_display_scale();
     scene=create_texture(int(640*render_scale),int(480*render_scale),GfxArgb8888);
-    sample=create_texture(scene->width,scene->height,GfxArgb8888);
-    framebuffer(sample);bind_scene();
+    draw_target = scene;
+    for (Texture*& layer : layer_textures) {
+        layer = create_texture(scene->width, scene->height, GfxArgb8888);
+        framebuffer(layer);
+    }
+    auto* depth = gfx_create_depth_surface(scene->width, scene->height);
+    gfx_set_depth_surface(depth);
+    gfx_release_depth_surface(depth);
     viewport={0,0,uint32_t(scene->width),uint32_t(scene->height),0,1};
     gfx_create_camera_state();
 }
@@ -250,7 +255,8 @@ void release_scene() {
     gfx_set_texture(nullptr);
     gfx_set_depth_surface(nullptr);
     gfx_release_camera_state();
-    gfx_release_texture(scene);gfx_release_texture(sample);
+    gfx_release_texture(scene);
+    for (Texture* layer : layer_textures) gfx_release_texture(layer);
 }
 
 void enable(GLenum state,bool value) {if(value)glEnable(state);else glDisable(state);}
@@ -329,13 +335,7 @@ bool gfx_begin() {
     if(reset_pending)return false;
     bind_scene();gfx_begin_anm_frame();return true;
 }
-void gfx_clear() {
-    anm_flush_batch();bind_scene();
-    viewport={0,0,uint32_t(scene->width),uint32_t(scene->height),0,1};
-    render_state[GfxScissor]=false;
-    gfx_clear_surface(GfxClearColor,clear_color,1);
-    gfx_select_camera(2);
-}
+
 void gfx_end() {
     anm_end_batch();pBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
     glDisable(GL_SCISSOR_TEST);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
@@ -361,7 +361,6 @@ bool gfx_present_interval_one() {return interval_one;}
 void gfx_wait_vblank() {} // SDL swap interval owns the portable presentation wait.
 float gfx_render_scale() {return render_scale;}
 void* gfx_native_window() {return window_handle;}
-void gfx_set_clear_color(uint32_t color) {clear_color=color;}
 
 void gfx_set_render_state(GfxRenderState state,uint32_t value) {render_state[state]=value;}
 void gfx_get_render_state(GfxRenderState state,uint32_t* value) {*value=render_state[state];}
@@ -374,13 +373,16 @@ void gfx_set_viewport(const GfxViewport* value) {viewport=*value;}
 void gfx_get_viewport(GfxViewport* value) {*value=viewport;}
 void gfx_set_scissor(const GfxRect* value) {scissor=*value;}
 void gfx_set_vertex_format(uint32_t value) {vertex_format=value;}
+void* gfx_anm_target(int index) { return &layer_textures[index]; }
 void gfx_set_texture(const void* handle) {
-    auto* texture=static_cast<Texture*>(const_cast<void*>(handle));
+    auto* texture = handle == gfx_anm_target(0) ? layer_textures[0] :
+                    handle == gfx_anm_target(1) ? layer_textures[1] : static_cast<Texture*>(const_cast<void*>(handle));
     if(texture)++texture->references;
     if(bound_texture)gfx_release_texture(bound_texture);
     bound_texture=texture;
 }
 void gfx_release_texture(void* handle) {
+    if (handle == gfx_anm_target(0) || handle == gfx_anm_target(1)) return;
     auto* texture=static_cast<Texture*>(handle);
     if(--texture->references)return;
     if(texture->framebuffer)pDeleteFramebuffers(1,&texture->framebuffer);
@@ -421,6 +423,14 @@ void gfx_clear_surface(uint32_t flags,uint32_t color,float depth) {
 #endif
     glClearColor(float(color>>16&255)/255,float(color>>8&255)/255,float(color&255)/255,float(color>>24)/255);
     glClear((flags&GfxClearColor?GL_COLOR_BUFFER_BIT:0)|(flags&GfxClearDepth?GL_DEPTH_BUFFER_BIT:0));
+}
+
+void gfx_clear_area(const GfxRect& area, uint32_t flags, uint32_t color) {
+    auto previous = viewport;
+    viewport = {uint32_t(area.left), uint32_t(area.top), uint32_t(area.right - area.left),
+                uint32_t(area.bottom - area.top), 0, 1};
+    gfx_clear_surface(flags, color, 1);
+    viewport = previous;
 }
 
 void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_t stride) {
@@ -500,7 +510,7 @@ void gfx_copy_scene_texture(void* handle,const GfxRect& destination,const GfxRec
     const int source_width=source.right-source.left,source_height=source.bottom-source.top;
     const int width=destination.right-destination.left,height=destination.bottom-destination.top;
     std::vector<uint32_t> input(size_t(source_width)*source_height),output(size_t(width)*height);
-    pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(scene));
+    pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(opaque && gfx_game_surfaces_prepared() ? layer_textures[1] : scene));
     read_pixels(source.left,source.top,source_width,source_height,input.data());
     for(int y=0;y<height;++y)for(int x=0;x<width;++x) {
         // D3DX_FILTER_POINT maps the destination's integer coordinate; GL's
@@ -514,23 +524,12 @@ void gfx_copy_scene_texture(void* handle,const GfxRect& destination,const GfxRec
     write_pixels(texture->format,destination.left,destination.top,width,height,output.data());
     bind_scene();
 }
-const void* gfx_sample_scene() {
+void gfx_set_layer_target(int index) {
     anm_flush_batch();
-    pBindFramebuffer(GL_DRAW_FRAMEBUFFER,framebuffer(sample));
-    pBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer(scene));glDisable(GL_SCISSOR_TEST);
-    pBlitFramebuffer(0,0,scene->width,scene->height,0,0,sample->width,sample->height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    gfx_set_texture(nullptr);
+    draw_target = index < 0 ? scene : layer_textures[index];
     bind_scene();
-    viewport={0,0,uint32_t(scene->width),uint32_t(scene->height),0,1};
-    render_state[GfxScissor]=false;render_state[GfxDepthTest]=false;
-    render_state[GfxCull]=GfxCullNone;
-    render_state[GfxBlend]=render_state[GfxAlphaTest]=true;
-    render_state[GfxSourceAlphaBlend]=GfxSourceAlpha;
-    render_state[GfxDestinationAlphaBlend]=GfxBlendOne;render_state[GfxAlphaBlendOperation]=GfxBlendAdd;
-    texture_stage[GfxColorOperation]=texture_stage[GfxAlphaOperation]=GfxModulate;
-    texture_stage[GfxColorArgument1]=texture_stage[GfxAlphaArgument1]=GfxTexture;
-    vertex_format=GfxScreenPosition|GfxTextureCoordinates;
-    anm_reset_blend_cache();anm_flush_batch();gfx_set_texture(nullptr);
-    return sample;
+    viewport = {0, 0, uint32_t(scene->width), uint32_t(scene->height), 0, 1};
 }
 
 namespace {
