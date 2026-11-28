@@ -17,7 +17,7 @@ function savePath(name) {
 
 function targetPath(path) {
   if (path === '/msgothic.ttc') return '/game/fonts/msgothic.ttc';
-  if (/^\/(?:game\/)?fonts\/(?:msgothic\.ttc|msmincho\.ttc|meiryo\.ttc|gdi-settings\.dat)$/.test(path)) {
+  if (/^\/(?:game\/)?fonts\/(?:msgothic\.ttc|msmincho\.ttc|meiryo\.ttc|gdi-settings\.dat|th18-gdi\.bin)$/.test(path)) {
     return '/game/fonts/' + path.split('/').pop();
   }
   if (/^\/bgm-ogg\/(?:th18_\d{2}|th128_08)\.ogg$/.test(path)) return path;

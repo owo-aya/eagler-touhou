@@ -26,7 +26,7 @@ SDL 在浏览器动画帧回调中以 60 Hz 推进游戏逻辑。高刷呈现复
 
 `portable/web/serve.py` 为 Wasm 线程设置跨源隔离响应头，并从主项目 `toolchains/game18/` 提供本机的 `th18.dat`、`thbgm.dat` 和字体。设置、成绩与录像写入 IndexedDB 挂载的 `/savesth18`，下次启动时恢复。
 
-托管页面与启动器同源，顶层文档和 iframe 均需支持跨源隔离。启动器在 URL 中提供 `managedData=1`、`gameGeneration`、`runtimeEpoch`。页面向启动器的 `__eaglerPrepareManagedRuntimeDataV1` 领取日文版数据并挂到 `/game/th18.dat`，随后上报 `ready`。`configure` 接收共用字体 `/msgothic.ttc` 和所选音乐资源。Web 版字体使用 RGB ClearType 和 1200 对比度，宿主可用 `/game/fonts/gdi-settings.dat` 覆盖。收到 `launch` 后开始游戏，SDL 交换首帧时上报 `first-frame`。构建产品登记和正式发布使用上游的目录型 Runtime 入口。
+托管页面与启动器同源，顶层文档和 iframe 均需支持跨源隔离。启动器在 URL 中提供 `managedData=1`、`gameGeneration`、`runtimeEpoch`。页面向启动器的 `__eaglerPrepareManagedRuntimeDataV1` 领取日文版数据并挂到 `/game/th18.dat`，随后上报 `ready`。`configure` 接收共用字体 `/msgothic.ttc` 和所选音乐资源。宿主可在 `/game/fonts/th18-gdi.bin` 挂载部署者本地生成的 GDI 字形；只提供 TTC 的宿主仍使用 FreeType 和 `gdi-settings.dat`。收到 `launch` 后开始游戏，SDL 交换首帧时上报 `first-frame`。构建产品登记和正式发布使用上游的目录型 Runtime 入口。
 
 已在静音的无窗口 Chromium 用页面键盘从标题进入一面，核对了移动、射击、低速、符卡、暂停和同局恢复。`game.mjs` 的 `gameState()` 可读取菜单、自机、关卡帧和混音状态。
 
@@ -83,7 +83,9 @@ SDL 的启动、事件、逐帧更新和退出在 `platform/sdl_app.cpp`，命�
 
 `presentation/sound.cpp` 共用原声音队列、分阶段请求、音量曲线、暂停／恢复与循环点；设备操作分别由 `platform/audio_native.cpp` 和 `audio_sdl.cpp` 实现。72 个实际 WAV 涵盖 8／16 位、单／双声道、22050／44100 Hz，SDL 以 44100 Hz 双声道浮点混音，音乐保留八个半秒缓冲块。流式与预载两条路径均已实际输出非零 PCM，观察到通知续写、暂停时音乐游标冻结及恢复后继续推进；后续继续核对整局场景和听感。
 
-Web 的 `platform/text_freetype.cpp` 按实际使用的字形缓存 FreeType 光栅结果，CP932 表由 `portable/gen_cp932.py` 生成；排版、描边、ARGB4444 后处理仍由 `presentation/text.cpp` 共用。字体高度按 Windows ascent/descent 换算，固定宽字体先舍入半角宽度，合成粗体横向增加一像素。MS Gothic 的小号点阵使用标称像素高度选取内嵌字形，字符推进仍按 GDI 的横向舍入。启用 ClearType 时采用 FreeType 的子像素 TrueType 解释器。本机未安装明朝／Meiryo，原 GDI 实际选中 MS Gothic。卡牌详情已显示且固定输入的 5000 帧状态对照通过；字缘抗锯齿仍与 GDI 不同，当前 gamma 混合不能视为 ClearType 的精确实现。
+Web 的 `prepare-fonts.ps1` 在 Windows 上用 TH18 的字体规格、实际选中的系统字体和 16 位 DIB 生成 `toolchains/game18/fonts/th18-gdi.bin`。文件包含 CP932 字符的笔距、墨迹位置、按字压缩的三通道覆盖，以及本机 GDI 的 4 位目标颜色混合表。Web 按需解压字形，再执行游戏原有的描边、透明边缘与纹理上传。独立服务优先提供这一份本地文件；字体文件及这些测量数据仅由使用者或获授权的资源包提供。
+
+没有 GDI 文件的环境可沿用 TTC 字体和 FreeType。该路径从内嵌点阵读取小字号 MS Gothic，按 GDI 的横向舍入推进字符，在启用 ClearType 时使用子像素解释器。
 
 ## 内容放在哪里
 
