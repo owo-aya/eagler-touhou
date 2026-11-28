@@ -95,29 +95,32 @@ int32_t gfx_upload_anm_segment(const AnmSegment& segment, void*& texture_result)
         return 0;
     }
 
+    // 4863ed–486515: scale both the allocation and the populated THTX rectangle.
+    const auto* thtx = reinterpret_cast<const AnmThxHeader*>(segment.thtx);
+    const float scale = gfx_render_scale();
+    const bool shrink = thtx && header->low_res_scale && scale < 2.0f;
+    const auto size = [=](int length) { return shrink ? int(length * scale * 0.5f) : length; };
     IDirect3DTexture9* texture = nullptr;
-    const HRESULT created=gfx_device()->CreateTexture(header->width, header->height, 1, 0, format.d3d,
-                                D3DPOOL_MANAGED, &texture, nullptr);
-    // 48648e propagates THTX creation failure; the @ empty-texture branch
-    // at 486cc5 does not inspect HRESULT.
-    if(header->has_data!=0 && created!=D3D_OK) {storage_log("anm: texture upload failed %s",segment.name);return -1;}
-
-    const AnmThxHeader* thx = reinterpret_cast<const AnmThxHeader*>(segment.thtx);
-    D3DLOCKED_RECT locked;
-    texture->LockRect(0, &locked, nullptr, 0);
-    // THTX 的 width/height 可以小于段声明尺寸（ascii.anm 的 512x288 数据放进 512x512 贴图），
-    // 只拷 THTX 覆盖的行，剩余行清零。
-    const uint32_t row_bytes = thx != nullptr ? thx->width * format.bytes : 0;
-    const uint8_t* src = thx != nullptr ? thx->data : nullptr;
-    for (uint32_t y = 0; y < header->height; ++y) {
-        uint8_t* dst = static_cast<uint8_t*>(locked.pBits) + static_cast<size_t>(y) * locked.Pitch;
-        if (thx != nullptr && y < thx->height) {
-            std::memcpy(dst, src + static_cast<size_t>(y) * row_bytes, row_bytes);
-        } else {
-            std::memset(dst, 0, static_cast<size_t>(header->width) * format.bytes);
-        }
+    const HRESULT created = gfx_device()->CreateTexture(size(header->width), size(header->height),
+        1, 0, format.d3d, D3DPOOL_MANAGED, &texture, nullptr);
+    if (header->has_data && FAILED(created)) {
+        storage_log("anm: texture upload failed %s", segment.name);
+        return -1;
     }
-    texture->UnlockRect(0);
+    if (thtx) {
+        using LoadSurfaceMemory = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*,
+            const RECT*, const void*, D3DFORMAT, UINT, const PALETTEENTRY*, const RECT*, DWORD, D3DCOLOR);
+        static const auto load = reinterpret_cast<LoadSurfaceMemory>(GetProcAddress(
+            GetModuleHandleA("d3dx9_43.dll"), "D3DXLoadSurfaceFromMemory"));
+        const RECT source{0, 0, thtx->width, thtx->height};
+        const RECT destination{0, 0, size(thtx->width), size(thtx->height)};
+        const auto& source_format = kFormats[thtx->format];
+        IDirect3DSurface9* surface;
+        texture->GetSurfaceLevel(0, &surface);
+        load(surface, nullptr, &destination, thtx->data, source_format.d3d,
+             thtx->width * source_format.bytes, nullptr, &source, shrink ? 0x30004 : 1, 0);
+        surface->Release();
+    }
     texture_result = texture;
     return 0;
 }
