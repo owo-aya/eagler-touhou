@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "platform/web_input.h"
 #endif
 #include <atomic>
 #include <cstring>
@@ -200,7 +201,7 @@ uint32_t input_sample_device() {
     host_pad=EM_ASM_INT({ return globalThis.__eaglerGamepadInputBridge?.sample(0) ?? -1; });
     if(host_pad>=0) {
         constexpr uint32_t mapped[]={ACTION_SHOT,ACTION_BOMB,ACTION_SLOW,ACTION_MENU_CANCEL,
-            ACTION_UP,ACTION_DOWN,ACTION_LEFT,ACTION_RIGHT,0,ACTION_MENU_OK,ACTION_CARD,0x200000};
+            ACTION_UP,ACTION_DOWN,ACTION_LEFT,ACTION_RIGHT,0x200,ACTION_MENU_OK,ACTION_CARD,0x200000};
         for(unsigned i=0;i<sizeof(mapped)/sizeof(*mapped);++i)
             if(host_pad&(1<<i))bits|=mapped[i];
     }
@@ -236,7 +237,7 @@ uint32_t input_sample_device() {
         if(bits!=previous)device=1;
     }
 #ifdef __EMSCRIPTEN__
-    bits|=EM_ASM_INT({ return Module['th18TouchBits']?.() ?? 0; });
+    bits|=web_touch_sample(bits);
 #endif
     return bits;
 }

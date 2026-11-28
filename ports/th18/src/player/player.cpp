@@ -16,6 +16,9 @@
 #include "core/thread.h"
 #include "presentation/anm.h"
 #include "platform/gfx.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/web_input.h"
+#endif
 #include "resources/dat.h"
 #include "cards/card_manager.h"
 #include "gameplay/spell.h"
@@ -256,7 +259,11 @@ void normal_move_velocity(Player* p, int32_t& dx, int32_t& dy) {
         focus = (held & ACTION_SLOW) != 0;
     }
     p->focus_mode = focus ? 1 : 0;
-    if(!focus) {
+    bool display_focus = focus;
+#ifdef __EMSCRIPTEN__
+    display_focus |= web_always_hitbox();
+#endif
+    if(!display_focus) {
         if(g_focus_vm) {
             anm_set_label(g_focus_vm,1);
             anm_manage_vm(g_focus_vm,nullptr);
@@ -291,6 +298,19 @@ void normal_move_velocity(Player* p, int32_t& dx, int32_t& dy) {
         static_cast<float>(kDirection[dir][1] * speed -
                            static_cast<int32_t>(p->shake_y * -128.0f)) *
         p->move_scale);
+    const int32_t digital_x = dx, digital_y = dy;
+    bool touched = false;
+#ifdef __EMSCRIPTEN__
+    touched = web_touch_velocity(dx, dy, focus);
+#endif
+    replay_player_motion(dx, dy, touched);
+    if (dx != digital_x || dy != digital_y) {
+        const int vertical = (dy > 0) - (dy < 0);
+        const int horizontal = (dx > 0) - (dx < 0);
+        for (int direction = 0; direction < 9; ++direction)
+            if (kDirection[direction][0] == horizontal && kDirection[direction][1] == vertical)
+                p->direction = direction;
+    }
 }
 
 

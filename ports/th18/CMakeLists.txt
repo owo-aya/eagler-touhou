@@ -81,7 +81,8 @@ set(TH18_SOURCES
 )
 
 if(TH18_PLATFORM STREQUAL "web")
-    list(APPEND TH18_SOURCES src/dev/compare_web.cpp src/platform/web_state.cpp src/platform/web_bgm.cpp)
+    list(APPEND TH18_SOURCES src/dev/compare_web.cpp src/platform/web_state.cpp
+        src/platform/web_bgm.cpp src/platform/web_input.cpp)
     set_source_files_properties(src/platform/web_bgm.cpp PROPERTIES COMPILE_OPTIONS "--use-port=vorbis")
 else()
     list(APPEND TH18_SOURCES src/dev/compare.cpp)
