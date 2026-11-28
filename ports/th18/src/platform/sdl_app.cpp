@@ -2,6 +2,8 @@
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include "../../portable/sdl/FrameCadence.hpp"
+#include "platform/web_presentation.h"
+#include "stage/session.h"
 #endif
 
 #include <algorithm>
@@ -166,6 +168,7 @@ void resolve_dirs(int argc,char** argv) {
         else if(std::strcmp(argv[i],"--user-dir")==0)user_dir=argv[++i];
 #ifdef __EMSCRIPTEN__
         else if(std::strcmp(argv[i],"--music")==0)sound_set_music_source(argv[++i]);
+        else if(std::strcmp(argv[i],"--bgm-archive-url")==0)sound_set_music_archive_url(argv[++i]);
 #endif
     }
     auto game_path=path_from_utf8(game_dir);
@@ -354,10 +357,18 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
 #ifdef __EMSCRIPTEN__
     if (reset_browser_clock) {
         cadence.reset();
+        web_presentation::begin(false,true);
         last_clock = now - step;
         reset_browser_clock = false;
     }
-    steps_due = cadence.advance(now - last_clock);
+    const double callback_interval=now-last_clock;
+    static double display_interval=step;
+    if(callback_interval>0 && callback_interval<0.05)
+        display_interval+=(callback_interval-display_interval)*0.125;
+    else display_interval=step;
+    const bool smooth=display_interval<step*0.90 && skip==0 &&
+        !EM_ASM_INT({ return !!Module['eaglerOptions']?.limitPresentationTo60; });
+    steps_due = cadence.advance(callback_interval);
     last_clock = now;
     bool drew_frame = false;
 #else
@@ -389,6 +400,18 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
         }
         ++draw_cycle;
         if(draw_cycle>skip && gfx_begin()) {
+#ifdef __EMSCRIPTEN__
+            static uint32_t prior_state=0, prior_stage=0;
+            static StageSession* prior_session=nullptr;
+            static bool prior_paused=false;
+            auto* session=stage_session();
+            const bool paused=session && (stage_session_flags()&0x10u);
+            auto* app=app_context();
+            const bool scene_changed=app->state!=prior_state || app->current_stage!=prior_stage ||
+                session!=prior_session || paused!=prior_paused;
+            web_presentation::begin(smooth,scene_changed);
+            prior_state=app->state;prior_stage=app->current_stage;prior_session=session;prior_paused=paused;
+#endif
             gfx_clear();
             thread_run_render();
             gfx_end();
@@ -404,6 +427,7 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
             }
             anm_process_copy_requests(); // 472d18/472f57/473124: all three Present branches.
 #ifdef __EMSCRIPTEN__
+            web_presentation::end();
             drew_frame = true;
 #else
             gfx_present();
@@ -427,7 +451,7 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
         app_context()->runtime_flags &= ~0x10u;
     }
 #ifdef __EMSCRIPTEN__
-    if (drew_frame) gfx_present();
+    if ((smooth && web_presentation::interpolate(cadence.fraction())) || drew_frame) gfx_present();
 #endif
     return SDL_APP_CONTINUE;
 }

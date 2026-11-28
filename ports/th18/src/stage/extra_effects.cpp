@@ -173,10 +173,9 @@ void extra_lightning_draw(AnmVm* vm) {
     // 40613e checks n+1 vertices, but 406279 advances only n vertices.
     if(vertices+lightning.time+1>=manager->primitive_vertices+0x10000)return;
     anm_flush_batch();
-    const auto& camera=gfx_anm_camera();
     for(int n=0;n<lightning.time;++n) {
         const float x=position[0]+lightning.points[n][0],y=position[1]+lightning.points[n][1];
-        vertices[n]={x*camera.scene_scale+camera.scene_x,y*camera.scene_scale+camera.scene_y,
+        vertices[n]={x,y,
                      0,1,lightning.colors[n]};
     }
     anm_prepare_untextured();

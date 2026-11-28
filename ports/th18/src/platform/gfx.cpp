@@ -16,8 +16,15 @@ static IDirect3DDevice9* g_dev = nullptr;
 static HWND g_hwnd = nullptr;
 static IDirect3DTexture9* g_scene_texture = nullptr;
 static IDirect3DSurface9* g_scene_surface = nullptr;
-static IDirect3DTexture9* g_scene_sample_texture = nullptr;
-static IDirect3DSurface9* g_scene_sample_surface = nullptr;
+static IDirect3DTexture9* g_layer_textures[2];
+static IDirect3DSurface9* g_layer_surfaces[2];
+
+void* gfx_anm_target(int index) { return &g_layer_textures[index]; }
+static IDirect3DTexture9* resolve_texture(const void* handle) {
+    if (handle == gfx_anm_target(0)) return g_layer_textures[0];
+    if (handle == gfx_anm_target(1)) return g_layer_textures[1];
+    return static_cast<IDirect3DTexture9*>(const_cast<void*>(handle));
+}
 static IDirect3DSurface9* g_backbuffer = nullptr;
 static HMODULE g_d3dx = nullptr;
 using LoadSurfaceFromSurface = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*, const RECT*,
@@ -26,7 +33,6 @@ static LoadSurfaceFromSurface g_load_surface = nullptr;
 static D3DPRESENT_PARAMETERS g_present;
 static bool g_reset_pending = false;
 static bool g_raster_wait;
-static D3DCOLOR g_clear_color = 0xff000000; // DAT_004cd948
 static float g_render_scale = 1.0f;
 void gfx_set_render_state(GfxRenderState state,uint32_t value) {g_dev->SetRenderState(D3DRENDERSTATETYPE(state),value);}
 void gfx_get_render_state(GfxRenderState state,uint32_t* value) {
@@ -55,7 +61,12 @@ void gfx_set_scissor(const GfxRect* value) {
     const RECT rectangle{value->left,value->top,value->right,value->bottom};g_dev->SetScissorRect(&rectangle);
 }
 void gfx_set_vertex_format(uint32_t format) {g_dev->SetFVF(format);}
-void gfx_set_texture(const void* texture) {g_dev->SetTexture(0,static_cast<IDirect3DTexture9*>(const_cast<void*>(texture)));}
+void gfx_set_texture(const void* texture) {g_dev->SetTexture(0,resolve_texture(texture));}
+void gfx_clear_area(const GfxRect& area, uint32_t flags, uint32_t color) {
+    const D3DRECT rect{area.left, area.top, area.right, area.bottom};
+    g_dev->Clear(1, &rect, flags, color, 1, 0);
+}
+
 void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* vertices,uint32_t stride) {g_dev->DrawPrimitiveUP(D3DPRIMITIVETYPE(type),count,vertices,stride);}
 void gfx_clear_surface(uint32_t flags,uint32_t color,float depth) {g_dev->Clear(0,nullptr,flags,color,depth,0);}
 void* gfx_create_depth_surface(uint32_t width,uint32_t height) {
@@ -76,6 +87,7 @@ void* gfx_create_text_texture(int width, int height) {
 }
 
 void gfx_release_texture(void* texture) {
+    if (texture == gfx_anm_target(0) || texture == gfx_anm_target(1)) return;
     static_cast<IDirect3DTexture9*>(texture)->Release();
 }
 
@@ -123,9 +135,11 @@ static void create_scene_surface() {
     g_dev->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, static_cast<D3DFORMAT>(kGfxSceneColorFormat),
                         D3DPOOL_DEFAULT, &g_scene_texture, nullptr);
     g_scene_texture->GetSurfaceLevel(0, &g_scene_surface);
-    g_dev->CreateTexture(width,height,1,D3DUSAGE_RENDERTARGET,static_cast<D3DFORMAT>(kGfxSceneColorFormat),
-                        D3DPOOL_DEFAULT,&g_scene_sample_texture,nullptr);
-    g_scene_sample_texture->GetSurfaceLevel(0,&g_scene_sample_surface);
+    for (int i = 0; i < 2; ++i) {
+        g_dev->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+                             D3DPOOL_DEFAULT, &g_layer_textures[i], nullptr);
+        g_layer_textures[i]->GetSurfaceLevel(0, &g_layer_surfaces[i]);
+    }
     gfx_create_camera_state();
 }
 
@@ -133,8 +147,12 @@ static void release_scene_surface() {
     // 456180 / Reset release the native +1ac surface before preparation.
     gfx_release_camera_state();
     g_dev->SetTexture(0,nullptr);
-    g_scene_sample_surface->Release();g_scene_sample_surface=nullptr;
-    g_scene_sample_texture->Release();g_scene_sample_texture=nullptr;
+    for (int i = 0; i < 2; ++i) {
+        g_layer_surfaces[i]->Release();
+        g_layer_textures[i]->Release();
+        g_layer_surfaces[i] = nullptr;
+        g_layer_textures[i] = nullptr;
+    }
     g_scene_surface->Release();
     g_scene_texture->Release();
     g_backbuffer->Release();
@@ -175,6 +193,9 @@ bool gfx_init(void* native_window) {
 
     D3DPRESENT_PARAMETERS pp{};
     pp.Windowed = TRUE;
+    pp.EnableAutoDepthStencil = TRUE;
+    pp.AutoDepthStencilFormat = D3DFMT_D16;
+    pp.Flags = D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.BackBufferFormat = D3DFMT_A8R8G8B8;
     pp.BackBufferWidth = 640;
@@ -273,17 +294,8 @@ bool gfx_begin() {
     return true;
 }
 
-void gfx_set_clear_color(uint32_t color) { g_clear_color = color; }
 
-void gfx_clear() {
-    anm_flush_batch();
-    g_dev->SetRenderTarget(0, g_scene_surface);
-    const D3DVIEWPORT9 viewport{0, 0, DWORD(640 * g_render_scale), DWORD(480 * g_render_scale), 0, 1};
-    g_dev->SetViewport(&viewport);
-    g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
-    g_dev->Clear(0, nullptr, D3DCLEAR_TARGET, g_clear_color, 1.0f, 0);
-    gfx_select_camera(2); // 4553b0 B01 -> 455512, separately from the pre-A selection.
-}
+
 
 void gfx_end() {
     anm_end_batch();
@@ -324,7 +336,7 @@ void gfx_copy_scene_texture(void* handle, const GfxRect& destination, const GfxR
     auto* texture=static_cast<IDirect3DTexture9*>(handle);
     IDirect3DSurface9* surface;
     if(texture->GetSurfaceLevel(0,&surface)!=D3D_OK)return;
-    const HRESULT copied=g_load_surface(surface,nullptr,&rectangle,g_scene_surface,nullptr,&source,2,0);
+    const HRESULT copied=g_load_surface(surface,nullptr,&rectangle,opaque && gfx_game_surfaces_prepared() ? g_layer_surfaces[1] : g_scene_surface,nullptr,&source,2,0);
     if(copied==D3D_OK) {
         if(opaque) {
             D3DLOCKED_RECT locked;
@@ -339,64 +351,10 @@ void gfx_copy_scene_texture(void* handle, const GfxRect& destination, const GfxR
     surface->Release();
 }
 
-const void* gfx_sample_scene() {
-    anm_flush_batch(); // 455610: commit the source before changing its RT.
-    // 455610/455530 keep @R on the GPU. Copy into a second render target
-    // so the distortion never reads back into a MANAGED texture each frame.
-    // The port-only blit borrows actual device state without changing App caches.
-    DWORD min_filter,mag_filter,address_u,address_v;
-    DWORD fog,depth_write;
-    g_dev->GetRenderState(D3DRS_FOGENABLE,&fog);
-    g_dev->GetRenderState(D3DRS_ZWRITEENABLE,&depth_write);
-    g_dev->GetSamplerState(0,D3DSAMP_MINFILTER,&min_filter);
-    g_dev->GetSamplerState(0,D3DSAMP_MAGFILTER,&mag_filter);
-    g_dev->GetSamplerState(0,D3DSAMP_ADDRESSU,&address_u);
-    g_dev->GetSamplerState(0,D3DSAMP_ADDRESSV,&address_v);
-    struct Vertex {float x,y,z,rhw,u,v;};
-    const float right = 640 * g_render_scale - 0.5f, bottom = 480 * g_render_scale - 0.5f;
-    const Vertex quad[]={{-0.5f,-0.5f,0,1,0,0},{right,-0.5f,0,1,1,0},
-                         {-0.5f,bottom,0,1,0,1},{right,bottom,0,1,1,1}};
-    g_dev->SetRenderTarget(0,g_scene_sample_surface);
-    const D3DVIEWPORT9 viewport{0,0,DWORD(640*g_render_scale),DWORD(480*g_render_scale),0,1};
-    g_dev->SetViewport(&viewport);
-    g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE);
-    g_dev->SetRenderState(D3DRS_ZENABLE,FALSE);
-    g_dev->SetRenderState(D3DRS_ZWRITEENABLE,FALSE);
-    g_dev->SetRenderState(D3DRS_FOGENABLE,FALSE);
-    g_dev->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE);
-    g_dev->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
-    g_dev->SetRenderState(D3DRS_ALPHATESTENABLE,FALSE);
-    g_dev->SetTexture(0,g_scene_texture);
-    g_dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_SELECTARG1);
-    g_dev->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
-    g_dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_SELECTARG1);
-    g_dev->SetTextureStageState(0,D3DTSS_ALPHAARG1,D3DTA_TEXTURE);
-    g_dev->SetSamplerState(0,D3DSAMP_MINFILTER,D3DTEXF_POINT);
-    g_dev->SetSamplerState(0,D3DSAMP_MAGFILTER,D3DTEXF_POINT);
-    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP);
-    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSV,D3DTADDRESS_CLAMP);
-    g_dev->SetFVF(D3DFVF_XYZRHW|D3DFVF_TEX1);
-    g_dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(Vertex));
-    g_dev->SetSamplerState(0,D3DSAMP_MINFILTER,min_filter);
-    g_dev->SetSamplerState(0,D3DSAMP_MAGFILTER,mag_filter);
-    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSU,address_u);
-    g_dev->SetSamplerState(0,D3DSAMP_ADDRESSV,address_v);
-    g_dev->SetRenderState(D3DRS_FOGENABLE,fog);
-    g_dev->SetRenderState(D3DRS_ZWRITEENABLE,depth_write);
-    // 455878..455913: after the diffuse-only alpha fill, restore TSS/test,
-    // invalidate only blend (+3120e08), then set the inherited separate-alpha factors.
-    g_dev->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE);
-    g_dev->SetRenderState(D3DRS_ALPHATESTENABLE,TRUE);
-    g_dev->SetTextureStageState(0,D3DTSS_ALPHAOP,D3DTOP_MODULATE);
-    g_dev->SetTextureStageState(0,D3DTSS_COLOROP,D3DTOP_MODULATE);
-    anm_reset_blend_cache(); // 4558da: 11 is a blend sentinel, not a filter value.
-    g_dev->SetRenderState(D3DRS_SRCBLENDALPHA,D3DBLEND_SRCALPHA);
-    g_dev->SetRenderState(D3DRS_DESTBLENDALPHA,D3DBLEND_ONE);
-    g_dev->SetRenderState(D3DRS_BLENDOPALPHA,D3DBLENDOP_ADD);
-    anm_flush_batch(); // 45591f, before the render-target switch.
-    g_dev->SetTexture(0,nullptr);
-    g_dev->SetRenderTarget(0,g_scene_surface);
-    return g_scene_sample_texture;
+void gfx_set_layer_target(int index) {
+    anm_flush_batch();
+    g_dev->SetTexture(0, nullptr);
+    g_dev->SetRenderTarget(0, index < 0 ? g_scene_surface : g_layer_surfaces[index]);
 }
 
 IDirect3DDevice9* gfx_device() {

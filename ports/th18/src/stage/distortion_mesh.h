@@ -20,3 +20,5 @@ struct DistortionMesh {
 void distortion_displace(AnmScreenVertex& vertex, float direction[3], float weight,
                          float phase_x, float phase_y);
 void distortion_register_draw_tasks();
+
+void distortion_prepare_surfaces();

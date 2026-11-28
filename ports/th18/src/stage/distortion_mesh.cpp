@@ -7,8 +7,7 @@
 #include "platform/gfx.h"
 
 namespace {
-int active_meshes;
-const void* sampled_scene;
+AnmVm composites[4];
 
 // 455d80: the first script 66 is a controller. Each subsequent VM owns
 // the XYZRHW strip that render type 0x0c submits directly from its buffer.
@@ -39,15 +38,13 @@ void create_mesh_vm(AnmResource* resource, int points, AnmVm*& slot) {
     }
 }
 
-// The port composites the native playfield into its scene before this pass.
-// With no mesh the scene already contains the image the native pass copies.
+// 455610: complete the alpha of the first target's camera-3 crop.
 ThreadStatus prepare_distortion(void*) {
-    if (!active_meshes || !gfx_game_surfaces_prepared()) return THREAD_CONTINUE;
+    if (!gfx_game_surfaces_prepared()) return THREAD_CONTINUE;
     anm_flush_batch();
-    gfx_select_camera(3);
     gfx_set_render_state(GfxLighting, false);
     gfx_set_render_state(GfxCull, GfxCullNone);
-    gfx_set_render_state(GfxDepthTest, false);
+    gfx_set_render_state(GfxDepthCompare, GfxAlways);
     gfx_set_render_state(GfxBlend, true);
     gfx_set_render_state(GfxAlphaTest, false);
     gfx_set_render_state(GfxBlendOperation, GfxBlendAdd);
@@ -63,37 +60,86 @@ ThreadStatus prepare_distortion(void*) {
     gfx_set_texture_stage(GfxAlphaOperation, GfxSelectArgument2);
     gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
     gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor | GfxTextureCoordinates);
-    const float scale = gfx_render_scale();
+    const auto& vp = gfx_screen_anm_camera(3).viewport;
+    const float x = float(vp.X), y = float(vp.Y), r = float(vp.X + vp.Width), b = float(vp.Y + vp.Height);
     const AnmScreenVertex area[] = {
-        {32*scale,16*scale,0,1,0xff000000,0,0}, {416*scale,16*scale,0,1,0xff000000,0,0},
-        {32*scale,464*scale,0,1,0xff000000,0,0}, {416*scale,464*scale,0,1,0xff000000,0,0}
+        {x,y,0,1,0xff000000,0,0}, {r,y,0,1,0xff000000,0,0},
+        {x,b,0,1,0xff000000,0,0}, {r,b,0,1,0xff000000,0,0}
     };
     gfx_draw_vertices(GfxTriangleStrip, 2, area, sizeof(AnmScreenVertex));
-    sampled_scene = gfx_sample_scene(); // 455610: preserve RGB and make the sampled playfield opaque.
+    gfx_set_texture_stage(GfxAlphaOperation, GfxModulate);
+    gfx_set_texture_stage(GfxColorOperation, GfxModulate);
+    gfx_set_texture_stage(GfxColorArgument1, GfxTexture);
+    gfx_set_texture_stage(GfxAlphaArgument1, GfxTexture);
+    gfx_set_render_state(GfxAlphaTest, true);
+    anm_reset_blend_cache();
+    gfx_set_render_state(GfxSourceAlphaBlend, GfxSourceAlpha);
+    gfx_set_render_state(GfxDestinationAlphaBlend, GfxBlendOne);
+    gfx_set_render_state(GfxAlphaBlendOperation, GfxBlendAdd);
+    gfx_set_layer_target(1);
+    gfx_clear_area({int(x), int(y), int(r), int(b)}, GfxClearDepth, 0);
     return THREAD_CONTINUE;
 }
 
-ThreadStatus draw_distortion(void*) {
-    if (!active_meshes || !gfx_game_surfaces_prepared()) return THREAD_CONTINUE;
-    gfx_set_depth_write(false);
-    gfx_select_camera(3);
+ThreadStatus switch_target(void* ctx) {
+    if (!gfx_game_surfaces_prepared()) return THREAD_CONTINUE;
+    const auto index = int(reinterpret_cast<intptr_t>(ctx));
+    gfx_set_layer_target(index);
+    if (index < 0) {
+        gfx_set_render_state(GfxScissor, false);
+        gfx_clear_surface(GfxClearColor | GfxClearDepth, 0xff000000, 1);
+    } else {
+        const auto& vp = gfx_screen_anm_camera(index == 0 ? 3 : 1).main_viewport;
+        gfx_clear_area({int(vp.X),int(vp.Y),int(vp.X+vp.Width),int(vp.Y+vp.Height)}, GfxClearDepth, 0);
+    }
+    return THREAD_CONTINUE;
+}
+
+ThreadStatus draw_composite(void* ctx) {
+    if (!gfx_game_surfaces_prepared()) return THREAD_CONTINUE;
+    const auto pass = int(reinterpret_cast<intptr_t>(ctx));
+    if (pass < 3) gfx_set_depth_write(false);
+    if (pass < 2) gfx_select_camera(3);
     gfx_set_render_state(GfxAlphaTest, false);
-    anm_draw_layer(35); // 455530: controllers and strips in actual ANM queue order.
+    anm_draw_vm(&composites[pass]);
+    composites[pass].color = 0xffffffffu;
+    if (pass == 0) anm_draw_layer(35);
     anm_flush_batch();
     gfx_set_render_state(GfxAlphaTest, true);
     return THREAD_CONTINUE;
 }
+
+void render_pass(int priority, ThreadStatus (*callback)(void*), intptr_t arg) {
+    Thread* task = thread_create(callback);
+    task->flags |= 2;
+    thread_set_ctx(task, reinterpret_cast<void*>(arg));
+    thread_set_priority(task, priority);
+    thread_enqueue_render(task);
+}
+}
+
+void distortion_prepare_surfaces() {
+    auto* resource = anm_manager()->resources[0];
+    if (!resource || !resource->segment_textures[2]) return;
+    anm_resize_target_sprites(resource);
+    const int size = int(gfx_render_scale()*2) - 2;
+    for (int i = 0; i < 4; ++i) {
+        static constexpr int scripts[] = {66, 72, 69, 75};
+        anm_vm_bind_script(&composites[i], resource, scripts[i] + size);
+        anm_vm_update_self(&composites[i]);
+    }
+    if (size == 1) composites[2].flags3 &= ~0x2000u;
 }
 
 void distortion_register_draw_tasks() {
-    Thread* prepare = thread_create(prepare_distortion);
-    prepare->flags |= 2;
-    thread_set_priority(prepare, 0x0e);
-    thread_enqueue_render(prepare);
-    Thread* draw = thread_create(draw_distortion);
-    draw->flags |= 2;
-    thread_set_priority(draw, 0x0f);
-    thread_enqueue_render(draw);
+    render_pass(0x0e, prepare_distortion, 0);
+    render_pass(0x0f, draw_composite, 0);
+    render_pass(0x19, switch_target, 0);
+    render_pass(0x1a, draw_composite, 1);
+    render_pass(0x2c, switch_target, 1);
+    render_pass(0x2d, draw_composite, 2);
+    render_pass(0x3a, switch_target, -1);
+    render_pass(0x3b, draw_composite, 3);
 }
 
 DistortionMesh::DistortionMesh(int row_count) {
@@ -111,7 +157,6 @@ DistortionMesh::DistortionMesh(int row_count) {
         strip->flags2 &= ~0x1e0u; // 42b3a7: normal alpha blend.
         strip->flags3 &= ~0x300000u;
     }
-    ++active_meshes;
 }
 
 DistortionMesh::~DistortionMesh() {
@@ -120,7 +165,6 @@ DistortionMesh::~DistortionMesh() {
     // A22 owns their buffers and returns the VM slots on the following pass.
     anm_vm_retire(controller);
     for (auto& strip : strips) anm_vm_retire(strip);
-    --active_meshes;
 }
 
 void DistortionMesh::set_rectangle(float x, float y, float width, float height) {
@@ -140,21 +184,12 @@ void DistortionMesh::set_rectangle(float x, float y, float width, float height) 
 
 void DistortionMesh::copy_strips() {
     if (!rows) return;
-    const auto& camera = gfx_screen_anm_camera(3);
-    const float screen_w = 640 * gfx_render_scale(), screen_h = 480 * gfx_render_scale();
     for (int col = 0; col < columns - 1; ++col) {
         auto* strip = static_cast<AnmScreenVertex*>(strips[col]->draw_buffer);
-        strips[col]->texture = sampled_scene;
         for (int row = 0; row < rows; ++row) {
             for (int side = 0; side < 2; ++side) {
                 auto& out = strip[2 * row + side];
                 out = vertices[(col + side) * rows + row];
-                // Both the submitted vertex and @R's source texel belong to
-                // the same native offscreen camera crop in the port scene.
-                out.x = out.x * camera.scene_scale + camera.scene_x;
-                out.y = out.y * camera.scene_scale + camera.scene_y;
-                out.u = out.u * camera.scene_scale + camera.scene_x / screen_w;
-                out.v = out.v * camera.scene_scale + camera.scene_y / screen_h;
             }
         }
     }

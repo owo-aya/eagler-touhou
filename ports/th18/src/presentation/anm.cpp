@@ -15,6 +15,9 @@
 
 #include "dev/compare.h"
 #include "../platform/gfx.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/web_presentation.h"
+#endif
 #include "../core/rng.h"
 #include "../core/x87.h"
 #include "numeric/crt_trig.h"
@@ -157,6 +160,9 @@ struct SpriteBatch {
     const void* texture=nullptr;
     uint32_t blend=0,sampling=0;
     std::vector<ScreenVertex> vertices;
+#ifdef __EMSCRIPTEN__
+    std::vector<web_presentation::Identity> owners;
+#endif
     size_t first_vertex=0; // 3820e74; vertices.size() is 3820e70.
 } g_sprite_batch;
 
@@ -170,7 +176,13 @@ void flush_sprite_batch() {
     gfx_set_texture_stage(GfxColorArgument0,0);
     gfx_set_texture_stage(GfxAlphaArgument0,0);
     gfx_set_vertex_format(GfxScreenPosition|GfxVertexColor|GfxTextureCoordinates);
+#ifdef __EMSCRIPTEN__
+    if(web_presentation::recording)web_presentation::batch=batch.owners.data()+batch.first_vertex/6;
+#endif
     gfx_draw_vertices(GfxTriangles,uint32_t(count/3),batch.vertices.data()+batch.first_vertex,sizeof(ScreenVertex));
+#ifdef __EMSCRIPTEN__
+    web_presentation::batch=nullptr;
+#endif
     batch.first_vertex=batch.vertices.size();
 }
 
@@ -203,6 +215,9 @@ void append_sprite(AnmVm* vm,const ScreenVertex* vertices,bool depth=false) {
     batch.texture=vm->texture;batch.blend=blend;batch.sampling=sampling;batch.depth=depth;
     // 47e810: a full frame arena rejects the append; flushing does not rewind it.
     if((batch.vertices.size()+6)*sizeof(ScreenVertex)>=0x700000)return;
+#ifdef __EMSCRIPTEN__
+    if(web_presentation::recording)batch.owners.push_back(web_presentation::identify(vm));
+#endif
     for(int index:{0,1,2,1,2,3})batch.vertices.push_back(vertices[index]);
 }
 
@@ -303,8 +318,10 @@ void transform_scene_position(const AnmVm* vm, float* out)
         scene_position(vm->root, root_position);
         for (int axis = 0; axis < 3; ++axis) out[axis] += root_position[axis];
     } else if ((vm->flags3 & 0x300000u) != 0) {
-        out[0] += 224.0f;
-        out[1] += 16.0f;
+        const float scale = gfx_render_scale();
+        const int width = int(640 * scale), height = int(480 * scale);
+        out[0] += float(width / 2) / scale;
+        out[1] += float((vm->flags3 & 0x300000u) == 0x100000u ? (height - 448) / 2 : int(16 * scale)) / scale;
     }
 }
 
@@ -451,14 +468,21 @@ void build_segment_sprites(AnmResource* res, uint32_t index)
 {
     const AnmSegment& segment = res->segments[index];
     uint32_t width,height;
-    gfx_texture_size(res->segment_textures[index],width,height);
+    const bool target = segment.name[0] == '@' && segment.name[1] == 'R';
+    if (target) {
+        width = uint32_t(640 * gfx_render_scale());
+        height = uint32_t(480 * gfx_render_scale());
+    } else {
+        gfx_texture_size(res->segment_textures[index],width,height);
+    }
     uint32_t first = 0;
     for (uint32_t i = 0; i < index; ++i)
         first += res->segments[i].header->sprites;
     const float texture_width = static_cast<float>(width);
     const float texture_height = static_cast<float>(height);
-    const float scale_x = texture_width / segment.header->width;
-    const float scale_y = texture_height / segment.header->height;
+    // 486c5f updates the @R header to the target dimensions before 486d7e.
+    const float scale_x = target ? 1.0f : texture_width / segment.header->width;
+    const float scale_y = target ? 1.0f : texture_height / segment.header->height;
     for (uint32_t i = 0; i < segment.header->sprites; ++i) {
         const AnmSpriteDef& def = *segment.sprite(i);
         AnmSpriteEntry& sprite = res->sprites[first + i];
@@ -662,9 +686,21 @@ AnmResource* anm_get(int index, const char* name)
     return res;
 }
 
+void anm_resize_target_sprites(AnmResource* res) {
+    for (uint32_t i = 0; i < res->segment_count; ++i)
+        if (std::strcmp(res->segments[i].name, "@R") == 0) build_segment_sprites(res, i);
+}
+
 static void anm_upload_step(AnmResource* res, uint32_t segment)
 {
-    if(gfx_upload_anm_segment(res->segments[segment],res->segment_textures[segment])<0) {res->upload_state=0;return;} // 4869c1, no Session failure.
+    const char* name = res->segments[segment].name;
+    if (name[0] == '@' && name[1] == 'R') {
+        // 455ec0 obtains the two GPU surfaces from text.anm segments 2 and 3.
+        int target = 0;
+        for (uint32_t i = 0; i < segment; ++i)
+            if (std::strcmp(res->segments[i].name, "@R") == 0) ++target;
+        res->segment_textures[segment] = gfx_anm_target(target);
+    } else if(gfx_upload_anm_segment(res->segments[segment],res->segment_textures[segment])<0) {res->upload_state=0;return;} // 4869c1, no Session failure.
     build_segment_sprites(res, segment);
     if (segment + 1 == res->segment_count) {
         initialize_templates(res);
@@ -772,6 +808,9 @@ AnmVm* anm_vm_from_handle(uint32_t handle)
 void anm_begin_batch() {
     // 47e6e0 and 4553b0: once per drawn frame, independently of logic skips.
     g_sprite_batch.vertices.clear();
+#ifdef __EMSCRIPTEN__
+    g_sprite_batch.owners.clear();
+#endif
     g_sprite_batch.first_vertex=0;
     g_sprite_batch.texture=nullptr;
     g_sprite_batch.active=true;
@@ -785,13 +824,9 @@ void anm_flush_batch() {flush_sprite_batch();}
 // 4754e0 for a full native screen rectangle, using the current target and camera.
 void anm_draw_screen_cover(uint32_t color) {
     struct Vertex { float x, y, z, rhw; uint32_t color; };
-    const GfxAnmCamera& camera = gfx_anm_camera();
-    const float x = camera.scene_x;
-    const float y = camera.scene_y;
-    const float width = 640*gfx_render_scale()*camera.scene_scale;
-    const float height = 480*gfx_render_scale()*camera.scene_scale;
-    const Vertex vertices[] = {{x,y,0,1,color},{x+width,y,0,1,color},
-                               {x,y+height,0,1,color},{x+width,y+height,0,1,color}};
+    const float width = 640 * gfx_render_scale(), height = 480 * gfx_render_scale();
+    const Vertex vertices[] = {{0,0,0,1,color},{width,0,0,1,color},
+                               {0,height,0,1,color},{width,height,0,1,color}};
     anm_flush_batch();
     gfx_set_texture(nullptr);
     gfx_set_render_state(GfxDepthTest, false);
@@ -864,6 +899,9 @@ void anm_apply_texture_transform(AnmVm* vm) {
 }
 
 void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
+#ifdef __EMSCRIPTEN__
+    web_presentation::DrawOwner draw_owner(vm);
+#endif
     if((vm->flags2&3u)!=3u)return;
     anm_flush_batch();
     gfx_set_depth_write((vm->flags2&0x2000u)==0);
@@ -905,7 +943,7 @@ void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
     if(camera.background)gfx_draw_vertices(GfxTriangleStrip,count-2,vertices,24);
     else {
         // Screen passes use a virtual orthographic canvas in the port. XYZ keeps
-        // the native perspective camera; map its viewport through the compositor.
+        // the native perspective camera; use its render-target viewport.
         GfxViewport previous_viewport;
         GfxMatrix previous_view,previous_projection;
         gfx_get_viewport(&previous_viewport);
@@ -914,11 +952,7 @@ void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
         GfxMatrix projection=camera.projection;
         projection._31+=2*camera.shake_x/camera.viewport.Width;
         projection._32-=2*camera.shake_y/camera.viewport.Height;
-        const GfxViewport viewport{
-            uint32_t(camera.viewport.X*camera.scene_scale+camera.scene_x),
-            uint32_t(camera.viewport.Y*camera.scene_scale+camera.scene_y),
-            uint32_t(camera.viewport.Width*camera.scene_scale),
-            uint32_t(camera.viewport.Height*camera.scene_scale),0,1};
+        const auto& viewport = camera.viewport;
         gfx_set_viewport(&viewport);
         gfx_set_transform(GfxView,&camera.view);
         gfx_set_transform(GfxProjection,&projection);
@@ -1356,13 +1390,7 @@ void draw_screen_sprite(AnmVm* vm,uint32_t type) {
         viewport.X+viewport.Width<min_x || viewport.Y+viewport.Height<min_y;
     if(!rejected) {
         if(type!=6 && type!=7)sprite_colors(vm);
-        ScreenVertex submitted[4];
-        std::memcpy(submitted,g_screen_sprite,sizeof(submitted));
-        for(auto& vertex:submitted) {
-            vertex.x=vertex.x*camera.scene_scale+camera.scene_x;
-            vertex.y=vertex.y*camera.scene_scale+camera.scene_y;
-        }
-        append_sprite(vm,submitted,camera.background);
+        append_sprite(vm,g_screen_sprite,camera.background);
         if(!g_sprite_batch.active)flush_sprite_batch();
         ++anm_manager()->draw_count;
     }
@@ -1373,8 +1401,7 @@ void disable_depth_write() {
 }
 
 AnmPrimitiveVertex primitive_vertex(float x,float y,uint32_t color) {
-    const auto& camera=gfx_anm_camera();
-    return {x*camera.scene_scale+camera.scene_x,y*camera.scene_scale+camera.scene_y,0,1,color};
+    return {x,y,0,1,color};
 }
 
 void submit_untextured(GfxPrimitive type,int primitives,int vertices) {
@@ -1510,6 +1537,9 @@ void draw_primitive_vm(AnmVm* vm,uint32_t type) {
 
 void anm_draw_vm(AnmVm* vm)
 {
+#ifdef __EMSCRIPTEN__
+    web_presentation::DrawOwner draw_owner(vm);
+#endif
     // 481233: callbacks run before the flags gate; their return is ignored.
     switch(vm->callback_index) {
     case kLoadingTransitionCallback:
@@ -1831,39 +1861,34 @@ void anm_draw_vm(AnmVm* vm)
     }
     if (geometry_type == 8 && !background_3d) {
         // 480160保留三维顶点，54950用屏幕平面的透视相机；不能把旋转后的Z压在0..1。
-        // 世界XY仍使用本层已映射到最终Scene的原点，camera1的离屏裁剪在此等价折入viewport。
         GfxViewport previous_viewport;
         GfxMatrix previous_view, previous_projection;
         gfx_get_viewport(&previous_viewport);
         gfx_get_transform(GfxView, &previous_view);
         gfx_get_transform(GfxProjection, &previous_projection);
         const int camera = gfx_current_camera();
-        // 454b20 centers camera 3 on the offscreen playfield at X=320.
-        // transform_scene_position already maps that origin to Scene X=224;
-        // its viewport and perspective eye must undergo the same -96 shift.
-        const GfxViewport viewport = camera == 2 ? GfxViewport{0,0,640,480,0,1}
-            : camera == 3 ? GfxViewport{20,4,408,472,0,1}
-                          : GfxViewport{32,16,384,448,0,1};
+        const GfxViewport raster_viewport = gfx_screen_anm_camera(camera).viewport;
+        const float scale = gfx_render_scale();
+        const float cx = (raster_viewport.X + raster_viewport.Width * 0.5f) / scale;
+        const float cy = (raster_viewport.Y + raster_viewport.Height * 0.5f) / scale;
+        const float height = raster_viewport.Height / scale;
         const float cotangent = 1.0f / std::tan(0.5235987901687622f * 0.5f);
         GfxMatrix view{};
         view._11 = view._44 = 1;
         view._22 = view._33 = -1;
-        view._41 = -static_cast<float>(viewport.X * 2 + viewport.Width);
-        view._42 = static_cast<float>(viewport.Y * 2 + viewport.Height);
-        view._43 = viewport.Height * cotangent;
+        view._41 = -2.0f * cx;
+        view._42 = 2.0f * cy;
+        view._43 = height * cotangent;
         GfxMatrix projection{};
-        projection._11 = cotangent * viewport.Height / viewport.Width;
+        projection._11 = cotangent * raster_viewport.Height / raster_viewport.Width;
         projection._22 = cotangent;
         projection._33 = 20000.0f / 19998.0f;
         projection._34 = 1;
         projection._43 = -2.0f * projection._33;
         float shake_x, shake_y;
         gfx_get_camera_shake(camera, shake_x, shake_y);
-        projection._31 = 2.0f * shake_x / viewport.Width;
-        projection._32 = -2.0f * shake_y / viewport.Height;
-        const float raster_scale = gfx_render_scale();
-        const GfxViewport raster_viewport{uint32_t(viewport.X*raster_scale),uint32_t(viewport.Y*raster_scale),
-            uint32_t(viewport.Width*raster_scale),uint32_t(viewport.Height*raster_scale),0,1};
+        projection._31 = 2.0f * shake_x * scale / raster_viewport.Width;
+        projection._32 = -2.0f * shake_y * scale / raster_viewport.Height;
         gfx_set_viewport(&raster_viewport);
         set_matrix(GfxView, view);
         set_matrix(GfxProjection, projection);
@@ -1997,8 +2022,8 @@ void anm_copy_game_region(AnmVm* target)
         static_cast<int32_t>(sprite.x1 - 1), static_cast<int32_t>(sprite.y1 - 1)};
     void* texture=resource->segment_textures[sprite.segment_index];
     if(texture==nullptr)return; // 4875ab.
-    const GfxRect source{int32_t(32*gfx_render_scale()),int32_t(16*gfx_render_scale()),
-                      int32_t(416*gfx_render_scale())-1,int32_t(464*gfx_render_scale())-1};
+    const GfxRect source{int32_t(128*gfx_render_scale()),int32_t(16*gfx_render_scale()),
+                      int32_t(512*gfx_render_scale())-1,int32_t(464*gfx_render_scale())-1};
     gfx_copy_scene_texture(texture,destination,source,true);
 }
 
@@ -2088,6 +2113,9 @@ AnmVm* anm_find_child(AnmVm* vm, int script, int index)
 // sub_41b430：VM 重置（清脚本状态、颜色、变换）。
 void anm_vm_reset(AnmVm* vm)
 {
+#ifdef __EMSCRIPTEN__
+    web_presentation::forget(vm);
+#endif
     vm->flags2 = 3u;
     vm->script_cursor = -1;
     vm->script = nullptr;
@@ -2230,6 +2258,9 @@ void anm_vm_free(AnmVm* vm)
 // slots are port bookkeeping; keep them while clearing script callbacks/parents.
 void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id)
 {
+#ifdef __EMSCRIPTEN__
+    web_presentation::forget(vm);
+#endif
     if(vm->callback_index==2)extra_charge_free(vm);
     if(vm->callback_index==3)extra_lightning_free(vm);
     // Child ownership was formerly tracked by the allocation table, outside

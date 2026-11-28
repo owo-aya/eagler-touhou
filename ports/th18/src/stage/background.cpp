@@ -488,21 +488,8 @@ void setup_camera(Background& bg) {
     th18math::matrix_look_at(camera.view,eye.coordinates().data(),target.coordinates().data(),bg.up.coordinates().data());
     th18math::matrix_perspective(camera.projection,bg.fov,float(camera.viewport.Width)/float(camera.viewport.Height),30,8000);
     camera.background=true;
-    // The stored native viewport survives until the STD is recreated; the
-    // compositor's output size follows the current native resolution.
-    camera.scene_scale=camera.offscreen?scale:1;
-    camera.scene_x=camera.offscreen?224*scale-320*scale*scale:0;
-    camera.scene_y=camera.offscreen?16*scale-(480*scale-448)*0.5f*scale:0;
-    // The GPU draws directly to the final game rectangle. Fold only the native
-    // viewport/crop composition into its projection; CPU geometry keeps 41f950's matrices.
     bg.view=camera.view;
     bg.projection=camera.projection;
-    const float x_scale=float(camera.viewport.Width)*camera.scene_scale/(384*scale);
-    const float y_scale=float(camera.viewport.Height)*camera.scene_scale/(448*scale);
-    bg.projection._11*=x_scale;
-    bg.projection._22*=y_scale;
-    bg.projection._31=2*(camera.viewport.X*camera.scene_scale+camera.scene_x-32*scale)/(384*scale)+x_scale-1;
-    bg.projection._32=1-2*(camera.viewport.Y*camera.scene_scale+camera.scene_y-16*scale)/(448*scale)-y_scale;
     float shake_x, shake_y;
     gfx_get_camera_shake(3, shake_x, shake_y);
     bg.projection._31+=2*shake_x/384;
@@ -815,7 +802,7 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
     else {gfx_set_fog(false);gfx_set_depth_write(false);} // 41c787 / 41c7b7.
     gfx_set_depth_surface(bg.depth);
     const float scale = gfx_render_scale();
-    const GfxViewport viewport{uint32_t(32*scale),uint32_t(16*scale),uint32_t(384*scale),uint32_t(448*scale),0,1};
+    const GfxViewport viewport = bg.anm_camera.viewport;
     gfx_set_viewport(&viewport);
     const GfxMatrix world = identity();
     if(first_layer != 0) {
