@@ -20,7 +20,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\ports\th18\portable\prepar
 
 服务只监听本机。打开 [东方虹龙洞](http://127.0.0.1:8180/)，点击“开始游戏”后才读取素材、绘制游戏和启用游戏音频。标题、难度和选人用方向键选择、Z 确认。一面用方向键移动，Z 射击，Shift 低速，X 符卡，Esc 暂停或继续。
 
-`build-web.cmd` 使用主项目 `toolchains/` 下的 Emscripten 7.0.0、`sdl/SDL3-3.4.2-src/` 和 `freetype/freetype-2.15.0/`，将整作链接为 `ports/th18/build/web/th18.mjs` 和 `th18.wasm`。SDL 在浏览器动画帧回调中驱动游戏，键盘事件由画布进入 SDL 和原按键映射。WebGL 2 使用 GLES 3 着色器，上传时把原版像素转换为对应的 RGBA8、RGBA4 或 RGB565。
+`build-web.cmd` 使用 `toolchains/emsdk/` 中已激活的 Emscripten 7.0.0、CMake 和 Ninja。SDL 3.4.2 和 FreeType 2.15.0 优先使用 `toolchains/sdl/SDL3-3.4.2-src/` 和 `toolchains/freetype/freetype-2.15.0/` 的源码，缺少的库由 CMake 在首次配置时按固定提交下载。上游分发目录为 `ports/th18/build/web/dist/`，入口是 `th18.html`。
+
+SDL 在浏览器动画帧回调中驱动游戏，键盘事件由画布进入 SDL 和原按键映射。WebGL 2 使用 GLES 3 着色器，上传时把原版像素转换为对应的 RGBA8、RGBA4 或 RGB565。
 
 `portable/web/serve.py` 为 Wasm 线程设置跨源隔离响应头，并从主项目 `toolchains/game18/` 提供本机的 `th18.dat`、`thbgm.dat` 和字体。设置、成绩与录像写入 IndexedDB 挂载的 `/savesth18`，下次启动时恢复。
 

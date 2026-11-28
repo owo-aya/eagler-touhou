@@ -12,6 +12,10 @@ if not exist "%TEMP%\" mkdir "%TEMP%"
 set "EMSDK_QUIET=1"
 call "%TOOLCHAINS%\emsdk\emsdk_env.bat"
 if errorlevel 1 exit /b 1
-emcmake cmake -S "%ROOT%" -B "%BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DTH18_PLATFORM=web "-DSDL3_SOURCE_DIR=%TOOLCHAINS%\sdl\SDL3-3.4.2-src" "-DFREETYPE_SOURCE_DIR=%TOOLCHAINS%\freetype\freetype-2.15.0"
+set "SDL_SOURCE=%TOOLCHAINS%\sdl\SDL3-3.4.2-src"
+set "FT_SOURCE=%TOOLCHAINS%\freetype\freetype-2.15.0"
+if not exist "%SDL_SOURCE%\CMakeLists.txt" set "SDL_SOURCE="
+if not exist "%FT_SOURCE%\CMakeLists.txt" set "FT_SOURCE="
+emcmake cmake -S "%ROOT%" -B "%BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DTH18_PLATFORM=web "-DSDL3_SOURCE_DIR:PATH=%SDL_SOURCE%" "-DFREETYPE_SOURCE_DIR:PATH=%FT_SOURCE%"
 if errorlevel 1 exit /b 1
 cmake --build "%BUILD%" %*
