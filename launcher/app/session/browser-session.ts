@@ -62,6 +62,7 @@ import {createAppShellService, type AppShellOptions} from '../services/app-shell
 import {createBrowserPorts} from '../services/browser-ports';
 import {createFileActions, type ImportFileKind} from '../services/files';
 import {createReplayStorageReader} from '../services/replay-storage';
+import {prepareTh18ReplayMusic, prepareTh18RequestedTrack} from '../services/game-preparation-background';
 import {accountRequest} from '../services/account-client';
 import type {Th09ReplayEntry, WatchTh09Replay} from '../models/th09-replay-archive';
 import {errorText} from '../services/error-text';
@@ -654,6 +655,12 @@ export function createBrowserSession({document, window, baseUrl: configuredBaseU
       onEvent: (message, context) => {const ownsPresentation = !context.fileOnly || fileRuntimePresentation?.() !== false; if (ownsPresentation) transfer.runtimeEvent(message); if (ownsPresentation && message.event === 'ready') {nativeFailure=null;gameData.finish();}
       if (ownsPresentation && message.event === 'first-frame' && runtime?.getSnapshot().firstFrame) {reportGameLoaded(); transfer.launchAcknowledged();}
       if (message.event === 'network-request') titleNetwork.open();
+      if (message.game === 'th18' && message.event === 'runtime-info' && typeof message.th18OggRequest === 'string') {
+        const owner = requiredRuntime(), epoch = owner.getSnapshot().epoch;
+        void prepareTh18RequestedTrack(owner, message.th18OggRequest).catch(error => {
+          if (owner.getSnapshot().epoch === epoch) feedback.toast(t('music.backgroundInterrupted', {reason: errorText(error)}));
+        });
+      }
       if (message.event === 'runtime-info' && message.netplayTiming) {calibration.record(message.netplayTiming, runtime!.getSnapshot().epoch ?? 0); roomSession?.service.acceptMeasuredTiming(message.netplayTiming);}
       if (message.event === 'runtime-info' && (message.th09Match || message.th03Match || message.th075Match))
         roomSession?.service.acceptTh09Match(message.th09Match || message.th03Match || message.th075Match);
@@ -750,7 +757,12 @@ export function createBrowserSession({document, window, baseUrl: configuredBaseU
         await relocateReplayPlayback(requiredRuntime(), product, access.epoch, source, target, access.playback);
         if (selectedReplayPath === source) selectedReplayPath = target;
       },
-      watch: async (_product, path, stage) => {await requiredRuntime().send('playback', {action: 'open', path, ...(stage !== undefined ? {stage} : {})});}});
+      watch: async (product, path, stage) => {
+        const owner = requiredRuntime(), epoch = owner.getSnapshot().epoch;
+        if (product === 'th18' && stage !== undefined) await prepareTh18ReplayMusic(owner, stage);
+        if (owner.getSnapshot().epoch !== epoch) throw new RuntimeSessionSupersededError();
+        await owner.send('playback', {action: 'open', path, ...(stage !== undefined ? {stage} : {})});
+      }});
     files = createFileActions({runtime, prepareFiles, releasePrepared, translate: stringTranslate, confirm: decisions.askConfirmation,
       pickFile: ports.pickFile, download: ports.download, feedback, replayMutations: replays.mutations,
       replayManager: {open: async product => {requiredNavigation().openInfoDialog('replayDialog', {replace: true}); await replays!.open(product);},
