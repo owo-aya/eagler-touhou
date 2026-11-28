@@ -157,7 +157,7 @@ void main() {
     vertexColor=color.bgra;
     textureUV=textureTransform&&!transformed?(textureMatrix*vec4(texcoord,1.0,0.0)).xy:texcoord;
     float distance=fogRange?length(eye.xyz):abs(eye.z);
-    vertexFog=fogEnabled&&!transformed?clamp((fogEnd-distance)/(fogEnd-fogStart),0.0,1.0):1.0;
+    vertexFog=fogEnabled&&!transformed?(fogEnd-distance)/(fogEnd-fogStart):1.0;
 })GLSL";
 constexpr const char* fragment_source=R"GLSL(
 in vec4 vertexColor;
@@ -180,7 +180,8 @@ void main() {
     pixel=combine(colorOp,argument(colorArg1,texel),argument(colorArg2,texel));
     pixel.a=combine(alphaOp,argument(alphaArg1,texel),argument(alphaArg2,texel)).a;
     if(alphaTest&&pixel.a*255.0<alphaRef)discard;
-    if(fogEnabled)pixel.rgb=mix(fogColor.rgb,pixel.rgb,vertexFog);
+    // D3D9 saturates the linear fog factor after perspective interpolation.
+    if(fogEnabled)pixel.rgb=mix(fogColor.rgb,pixel.rgb,clamp(vertexFog,0.0,1.0));
 })GLSL";
 
 GLuint compile_shader(GLenum kind,const char* source) {
@@ -1179,6 +1180,7 @@ void gfx_set_layer_target(int index) {
     draw_target = index < 0 ? scene : layer_textures[index];
     bind_scene();
     viewport = {0, 0, uint32_t(scene->width), uint32_t(scene->height), 0, 1};
+    scissor = {0, 0, scene->width, scene->height};
 }
 
 namespace {

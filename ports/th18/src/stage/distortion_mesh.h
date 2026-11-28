@@ -22,3 +22,5 @@ void distortion_displace(AnmScreenVertex& vertex, float direction[3], float weig
 void distortion_register_draw_tasks();
 
 void distortion_prepare_surfaces();
+void distortion_update_composites();
+void distortion_set_playfield_tint(uint32_t color);

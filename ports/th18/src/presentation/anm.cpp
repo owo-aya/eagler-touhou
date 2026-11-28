@@ -412,6 +412,19 @@ void polar_position(float angle,float radius,float* x,float* y)
     x87_polar(angle,radius,x,y);
 }
 
+float wrap_strip_angle(float angle) {
+    int wraps = 0;
+    while (angle > 3.1415927410125732f) {
+        angle -= 6.2831854820251465f;
+        if (wraps++ >= 0x21) break;
+    }
+    while (angle < -3.1415927410125732f) {
+        angle += 6.2831854820251465f;
+        if (wraps++ >= 0x21) break;
+    }
+    return angle;
+}
+
 struct WorldStripVertex {float x,y,z;uint32_t color;float u,v;};
 
 // 47bef0 case18/19: generate local cylinder/ring vertices after interpolation.
@@ -422,13 +435,7 @@ void update_world_strip(AnmVm* vm) {
     const auto* f=reinterpret_cast<const float*>(raw+0x4b4);
     const int points=int32_t(vm->frame_counter);
     const int repeat=*reinterpret_cast<const int32_t*>(raw+0x4a8);
-    const auto wrap=[](float angle) {
-        int wraps=0;
-        while(angle>3.1415927410125732f){angle-=6.2831854820251465f;if(wraps++>=0x21)break;}
-        while(angle< -3.1415927410125732f){angle+=6.2831854820251465f;if(wraps++>=0x21)break;}
-        return angle;
-    };
-    float angle=wrap(f[3]-f[0]*0.5f);
+    float angle=wrap_strip_angle(f[3]-f[0]*0.5f);
     const float angle_step=f[0]/float(points-1);
     const float v_step=float(repeat)/float(points-1);
     float height=f[1]*0.5f,first_radius=f[2],second_radius=f[2];
@@ -443,7 +450,7 @@ void update_world_strip(AnmVm* vm) {
         vertices[0]={x,height,z,color,vm->uv[0][0]+vm->uv_offset_u,v+vm->uv_offset_v};
         polar_position(angle,second_radius,&x,&z);
         vertices[1]={x,-height,z,color,vm->uv[1][0]+vm->uv_offset_u,v+vm->uv_offset_v};
-        v+=v_step;angle=wrap(angle+angle_step);vertices+=2;
+        v+=v_step;angle=wrap_strip_angle(angle+angle_step);vertices+=2;
     }
 }
 
@@ -1129,6 +1136,54 @@ void native_sprite_position(const AnmVm* vm,float* position) {
     native_sprite_transform(vm,position);
 }
 
+// 47bef0 builds the XYZRHW strip during update. 480f70 consumes it even
+// if its owner moves between this callback and the draw pass.
+void update_screen_strip(AnmVm* vm, unsigned type) {
+    const int points = static_cast<int>(vm->frame_counter);
+    const int repeat = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(vm) + 0x4a8);
+    float outer = vm->scale_y + vm->scale_x * 0.5f;
+    float inner = vm->scale_y - vm->scale_x * 0.5f;
+    if (vm->parent && !(vm->flags3 & 0x40000)) {
+        const auto* parent = static_cast<const AnmVm*>(vm->parent);
+        outer *= parent->scale_x;
+        inner *= parent->scale_y;
+    }
+    const unsigned mode = (vm->flags3 >> 22) & 7;
+    if (mode == 1 || mode == 2) {
+        const float scale = gfx_render_scale() * (mode == 2 ? 0.5f : 1.0f);
+        outer *= scale;
+        inner *= scale;
+    }
+    const uint32_t color = type != 9 && (vm->flags2 & 0xe0000u) ? vm->color_alt : vm->color;
+    float position[3];
+    native_sprite_position(vm, position);
+    const float span = type == 9 ? 6.283185482f : vm->rot_a;
+    float angle = vm->rot_z - (type == 0xd ? span * 0.5f : 0.0f);
+    if (type != 9) angle = wrap_strip_angle(angle);
+    const float angle_step = span / (points - 1);
+    const float v_step = static_cast<float>(repeat) / (points - 1);
+    float v = 0.0f;
+    auto* strip = static_cast<ScreenVertex*>(vm->draw_buffer);
+    const int generated = type == 9 ? points - 1 : points;
+    for (int i = 0; i < generated; ++i) {
+        float x, y;
+        polar_position(angle, outer, &x, &y);
+        strip[i * 2] = {x + position[0], y + position[1], position[2], 1, color,
+                        vm->uv[0][0] + vm->uv_offset_u, v + vm->uv_offset_v};
+        polar_position(angle, inner, &x, &y);
+        strip[i * 2 + 1] = {x + position[0], y + position[1], position[2], 1, color,
+                            vm->uv[1][0] + vm->uv_offset_u, v + vm->uv_offset_v};
+        angle = wrap_strip_angle(angle + angle_step);
+        v += v_step;
+    }
+    if (type == 9) {
+        strip[(points - 1) * 2] = strip[0];
+        strip[(points - 1) * 2 + 1] = strip[1];
+        strip[(points - 1) * 2].v = v + vm->uv_offset_v;
+        strip[(points - 1) * 2 + 1].v = v + vm->uv_offset_v;
+    }
+}
+
 // 47e8f0/47ed50: finish the quad in native pixels, before camera composition.
 void native_planar_corners(AnmVm* vm,bool rotated,float corners[4][3]) {
     static const uint32_t anchors[7][4]={
@@ -1597,7 +1652,7 @@ void anm_draw_vm(AnmVm* vm)
     AnmManager* manager = anm_manager();
     const uint32_t render_type = (vm->flags2 >> 26) & 31;
     if(render_type<=7) {draw_screen_sprite(vm,render_type);return;}
-    if (render_type == 0x0c) {
+    if (render_type == 9 || render_type == 0x0c || render_type == 0x0d || render_type == 0x0e) {
         if ((vm->color >> 24) == 0) return;
         anm_flush_batch();
         gfx_set_texture(vm->texture);
@@ -1827,76 +1882,6 @@ void anm_draw_vm(AnmVm* vm)
     if(!batched) {
         gfx_set_vertex_format(kFvfSprite);
     }
-    const float raster_scale = gfx_render_scale();
-    if (geometry_type == 9 || geometry_type == 0xd || geometry_type == 0xe)
-    {
-        // 47bef0 builds XYZRHW vertices; 480f70 submits them unchanged (FVF 144).
-        // The center has already passed 4063d0. Neither the STD projection nor
-        // the camera's shake translation participates in this path.
-        if ((vm->color >> 24) == 0) return;
-        const int points = static_cast<int>(vm->frame_counter);
-        const int repeat = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(vm) + 0x4a8);
-        float outer = vm->scale_y + vm->scale_x * 0.5f;
-        float inner = vm->scale_y - vm->scale_x * 0.5f;
-        if (vm->parent && !(vm->flags3 & 0x40000)) {
-            const auto* parent = static_cast<const AnmVm*>(vm->parent);
-            outer *= parent->scale_x;
-            inner *= parent->scale_y;
-        }
-        outer *= size_scale * 0.5f * raster_scale;
-        inner *= size_scale * 0.5f * raster_scale;
-        const uint32_t secondary = (vm->flags2 & 0xe0000) == 0 ? vm->color : vm->color_alt;
-        const uint32_t outer_color = geometry_type == 9 ? vm->color : secondary;
-        const float center_x = position[0] * raster_scale;
-        const float center_y = position[1] * raster_scale;
-        const float z = position[2] * raster_scale;
-        const float span = geometry_type == 9 ? 6.283185482f : vm->rot_a;
-        float angle = vm->rot_z - (geometry_type == 0xd ? span * 0.5f : 0.0f);
-        if (geometry_type != 9) {
-            int wraps = 0;
-            while (angle > 3.1415927410125732f) {
-                angle -= 6.2831854820251465f;
-                if (wraps++ >= 0x21) break;
-            }
-            while (angle < -3.1415927410125732f) {
-                angle += 6.2831854820251465f;
-                if (wraps++ >= 0x21) break;
-            }
-        }
-        const float angle_step = span / (points - 1);
-        const float v_step = static_cast<float>(repeat) / (points - 1);
-        float v = 0.0f;
-        auto* strip=static_cast<ScreenVertex*>(vm->draw_buffer);
-        const int generated = geometry_type == 9 ? points - 1 : points;
-        for (int i = 0; i < generated; ++i) {
-            const float c = std::cos(angle), s = std::sin(angle);
-            strip[i * 2] = {center_x + outer * c, center_y + outer * s, z, 1,
-                            outer_color, vm->uv[0][0] + vm->uv_offset_u, v + vm->uv_offset_v};
-            strip[i * 2 + 1] = {center_x + inner * c, center_y + inner * s, z, 1,
-                                secondary, vm->uv[1][0] + vm->uv_offset_u, v + vm->uv_offset_v};
-            angle += angle_step;
-            v += v_step;
-            int wraps = 0;
-            while (angle > 3.1415927410125732f) {
-                angle -= 6.2831854820251465f;
-                if (wraps++ >= 0x21) break;
-            }
-            while (angle < -3.1415927410125732f) {
-                angle += 6.2831854820251465f;
-                if (wraps++ >= 0x21) break;
-            }
-        }
-        if (geometry_type == 9) {
-            strip[(points - 1) * 2] = strip[0];
-            strip[(points - 1) * 2 + 1] = strip[1];
-            strip[(points - 1) * 2].v = v + vm->uv_offset_v;
-            strip[(points - 1) * 2 + 1].v = v + vm->uv_offset_v;
-        }
-        gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor | GfxTextureCoordinates);
-        gfx_draw_vertices(GfxTriangleStrip, points * 2 - 2, strip, sizeof(ScreenVertex));
-        manager->draw_count++;
-        return;
-    }
     if (geometry_type == 8 && !background_3d) {
         // 480160保留三维顶点，54950用屏幕平面的透视相机；不能把旋转后的Z压在0..1。
         GfxViewport previous_viewport;
@@ -1910,7 +1895,8 @@ void anm_draw_vm(AnmVm* vm)
         const float cx = (raster_viewport.X + raster_viewport.Width * 0.5f) / scale;
         const float cy = (raster_viewport.Y + raster_viewport.Height * 0.5f) / scale;
         const float height = raster_viewport.Height / scale;
-        const float cotangent = 1.0f / std::tan(0.5235987901687622f * 0.5f);
+        // 454950 uses the selected camera's current FOV, including STD changes.
+        const float cotangent = gfx_screen_anm_camera(camera).projection._22;
         GfxMatrix view{};
         view._11 = view._44 = 1;
         view._22 = view._33 = -1;
@@ -3908,7 +3894,11 @@ static bool update_vm_scaled(AnmVm* vm)
         vm->uv_velocity_u = interp_eval1(raw + 0x34c);
     if (*reinterpret_cast<int32_t*>(raw + 0x3a4) != 0)
         vm->uv_velocity_v = interp_eval1(raw + 0x37c);
-    update_world_strip(vm); // 47bef0 follows 47c750, before the script clock.
+    const unsigned strip_type = (vm->flags2 >> 26) & 31;
+    if (strip_type == 9 || strip_type == 0xd || strip_type == 0xe)
+        update_screen_strip(vm, strip_type);
+    else
+        update_world_strip(vm); // 47bef0 follows 47c750, before the script clock.
     // 478580 leaves +414 to sprite assignment and the actual drawing entries.
     // 405990 uses MOVSS/ADDSS here: the fractional accumulator is preserved.
     const float speed = stage::g_speed_scale;

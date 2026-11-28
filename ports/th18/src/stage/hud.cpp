@@ -675,10 +675,17 @@ void hud_render() {
     text(620, 42, 1, alpha | 0x707070u, alpha | 0xffffffu, 2, value);
     number_string(value, score);
     text(620, 64, 1, alpha | 0x001080u, alpha | 0xffffffu, 2, value);
-    std::sprintf(value, "%3d/3", g_status.unk_070);
-    text(576, 120, .6f, alpha, alpha | 0xffffffu, 1, value);
-    std::sprintf(value, "%3d/3", g_status.unk_080);
+    // 43d269/43d2a2 use separate origins for the count and the denominator.
+    if (g_status.unk_074 < 30) {
+        std::sprintf(value, "%3d", g_status.unk_070);
+        text(576, 120, .6f, alpha, alpha | 0xffffffu, 1, value);
+        text(597, 120, .6f, alpha, alpha | 0xffffffu, 1, "/3");
+    } else {
+        text(569, 120, .6f, alpha, alpha | 0xffffffu, 1, "---/---");
+    }
+    std::sprintf(value, "%3d", g_status.unk_080);
     text(576, 158, .6f, alpha, alpha | 0xffffffu, 1, value);
+    text(597, 158, .6f, alpha, alpha | 0xffffffu, 1, "/3");
     std::sprintf(value, "%d.", g_status.power / g_status.power_step);
     text(540, 182, 1, alpha | 0x800000u, alpha | 0xffd0d0u, 1, value);
     std::sprintf(value, "%.2d", g_status.power % g_status.power_step * 100 / g_status.power_step);

@@ -14,6 +14,7 @@
 #include "core/game_session.h"
 #include "dev/compare.h"
 #include "replay/replay.h"
+#include "replay/replay_date.h"
 #include "replay/replay_menu.h"
 #include "gameplay/score_data.h"
 #include "player/player.h"
@@ -545,13 +546,12 @@ void render_data_records(const TitleMenu* menu)
                 text_draw_fmt(text_manager(),&pos,"%2d  %s  %9ld%d  ----/--/-- --:--  Stage -  ---%%",rank+1,
                     reinterpret_cast<const char*>(record+6),*reinterpret_cast<const uint32_t*>(record),record[5]);
             } else {
-                // Native display uses the low signed 32-bit Unix time with gmtime32.
-                const std::time_t time=static_cast<int32_t>(timestamp);const std::tm* utc=std::gmtime(&time);
+                const std::tm local = record_local_time(timestamp);
                 char stage[16];if(record[4]==8)std::strcpy(stage,"All    ");
                 else if(record[4]==7)std::strcpy(stage,"Extra  ");else std::sprintf(stage,"Stage %d",record[4]);
                 text_draw_fmt(text_manager(),&pos,"%2d  %s  %9ld%d  %.4d/%.2d/%.2d %.2d:%.2d  %s  %2.1f%%",rank+1,
                     reinterpret_cast<const char*>(record+6),*reinterpret_cast<const uint32_t*>(record),record[5],
-                    utc->tm_year+1900,utc->tm_mon+1,utc->tm_mday,utc->tm_hour,utc->tm_min,stage,
+                    local.tm_year+1900,local.tm_mon+1,local.tm_mday,local.tm_hour,local.tm_min,stage,
                     *reinterpret_cast<const float*>(record+0x18));
             }
         }
@@ -690,6 +690,7 @@ void update_option_or_manual(TitleMenu* menu)
         } else {
             if (menu->ambient == nullptr) create_ambient(menu);
             menu->manual_heading = create_vm(menu->anm, 0x2e);
+            anm_manage_vm(menu->manual_heading, &menu->manual_heading);
             menu->help = title_help_create();
         }
         menu->page_logic = thread_create(update_title_page);
@@ -823,6 +824,7 @@ void render_clear_result(const TitleMenu* menu)
     text_set_group(0);
     text_set_life(0);
     text_set_style(0);
+    text_set_shadow(true); // 46a260: ranking rows and the name-entry keyboard.
     text_set_alignment(1, 1);
     text_set_size(1, 1);
     for (int rank = 0; rank < 10; ++rank) {
@@ -838,8 +840,7 @@ void render_clear_result(const TitleMenu* menu)
                 "%2d  %.8s  %9u%d  ----/--/-- --:--  Stage -  ---%%", rank + 1,
                 reinterpret_cast<const char*>(record + 6), score, record[5]);
         } else {
-            const std::time_t time = static_cast<std::time_t>(timestamp);
-            const std::tm* utc = std::gmtime(&time);
+            const std::tm local = record_local_time(timestamp);
             char stage[16];
             if (record[4] == 8) std::strcpy(stage, "All    ");
             else if (record[4] == 7) std::strcpy(stage, "Extra  ");
@@ -847,7 +848,7 @@ void render_clear_result(const TitleMenu* menu)
             text_draw_fmt(text_manager(), &pos,
                 "%2d  %.8s  %9u%d  %.4d/%.2d/%.2d %.2d:%.2d  %s  %2.1f%%", rank + 1,
                 reinterpret_cast<const char*>(record + 6), score, record[5],
-                utc->tm_year + 1900, utc->tm_mon + 1, utc->tm_mday, utc->tm_hour, utc->tm_min,
+                local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min,
                 stage, *reinterpret_cast<const float*>(record + 0x18));
         }
     }
@@ -867,6 +868,7 @@ void render_clear_result(const TitleMenu* menu)
         }
     }
     text_set_color(0xffffffffu);
+    text_set_shadow(false);
 }
 
 void update_main_menu(TitleMenu* menu)

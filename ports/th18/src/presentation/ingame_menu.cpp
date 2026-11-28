@@ -16,9 +16,11 @@
 #include "presentation/sound.h"
 #include "presentation/text.h"
 #include "replay/replay.h"
+#include "replay/replay_date.h"
 #include "replay/replay_menu.h"
 #include "stage/stage.h"
 #include "stage/session.h"
+#include "stage/distortion_mesh.h"
 
 namespace {
 enum class MenuStep { Closed, Opening, Main, Confirm, ConfirmClosing,
@@ -301,10 +303,9 @@ void render_ranking(const IngameMenu* menu) {
         std::memcpy(&timestamp, record + 0x10, 8);
         char date[16] = "--/--/--";
         if (timestamp != 0) {
-            const std::time_t time = static_cast<std::time_t>(timestamp);
-            const std::tm* utc = std::gmtime(&time);
-            std::snprintf(date, sizeof(date), "%02d/%02d/%02d", utc->tm_year % 100,
-                          utc->tm_mon + 1, utc->tm_mday);
+            const std::tm local = record_local_time(timestamp);
+            std::snprintf(date, sizeof(date), "%02d/%02d/%02d", local.tm_year % 100,
+                          local.tm_mon + 1, local.tm_mday);
         }
         std::snprintf(line, sizeof(line), "%2d %.8s %9u%d %s %s", rank + 1,
                       reinterpret_cast<const char*>(record + 6), score,
@@ -629,6 +630,10 @@ void ingame_menu_finish_close(IngameMenu* menu) {
 }
 
 void ingame_menu_render(IngameMenu* menu) {
+    if (menu->background) {
+        if (const AnmVm* tint = anm_find_child(menu->background, 64))
+            distortion_set_playfield_tint(tint->color);
+    }
     if (menu->step == MenuStep::Closed) return;
     text_set_group(0); // B0x51 enqueues; native group 0 draws at B0x58.
     text_set_life(0);
