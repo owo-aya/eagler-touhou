@@ -163,6 +163,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
       if (url.origin !== location.origin) throw new Error('Cross-origin TH18 resource: ' + path);
       const bytes = await download(url);
       runtime.FS.writeFile(path, bytes, {canOwn: true});
+      if (path.startsWith('/bgm-ogg/')) runtime._th18_music_mounted();
       emit('transfer', {mode: path.startsWith('/bgm-ogg/') ? 'ogg' : 'runtime',
         path: resource.path, loaded: bytes.length, total: bytes.length});
     }
@@ -254,6 +255,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   try {
     runtime = await initialize({
       onAbort: fail, th18Presented: presented, th18Stopped: stopped,
+      th18RequestMusic: name => emit('runtime-info', {th18OggRequest: '/bgm-ogg/' + name.replace(/\.wav$/, '.ogg')}),
     });
     const data = await window.parent.__eaglerPrepareManagedRuntimeDataV1({
       game, generation: query.get('gameGeneration'), epoch,
