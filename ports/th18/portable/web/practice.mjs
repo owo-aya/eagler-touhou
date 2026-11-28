@@ -67,7 +67,7 @@ export function createPracticePanel({canvas, state, clearInput}) {
     addField(container, name, input);
   }
 
-  function options(control, entries, selected) {
+  function setOptions(control, entries, selected) {
     control.replaceChildren(...entries.map(([id, label]) => new Option(label, id)));
     if (entries.some(([id]) => id === selected)) control.value = selected;
   }
@@ -107,8 +107,8 @@ export function createPracticePanel({canvas, state, clearInput}) {
     const difficulty = Number(fields.difficulty.value || 1);
     const levels = stage === 7 ? [4] : [0, 1, 2, 3];
     const selected = stage === 7 ? 4 : difficulty === 4 ? 1 : difficulty;
-    options(fields.difficulty, levels.map(id => [id, copy.difficulties[id]]), selected);
-    options(fields.section, sectionOptions(stage, Number(fields.difficulty.value)), Number(fields.section.value));
+    setOptions(fields.difficulty, levels.map(id => [id, copy.difficulties[id]]), selected);
+    setOptions(fields.section, sectionOptions(stage, Number(fields.difficulty.value)), Number(fields.section.value));
     syncSection();
   }
 
@@ -165,8 +165,11 @@ export function createPracticePanel({canvas, state, clearInput}) {
       fields.funds.valueAsNumber, fields.score.valueAsNumber / 10, Number(fields.phase.value),
       Number(fields.dialogue.checked),
     );
-    if (started) close();
-    else {
+    if (started) {
+      available = false;
+      tools.hidden = true;
+      close();
+    } else {
       error.hidden = false;
       error.textContent = copy.rejected;
     }
@@ -200,8 +203,8 @@ export function createPracticePanel({canvas, state, clearInput}) {
       dialogue.type = 'checkbox';
       addField(selection, 'dialogue', dialogue);
       for (const args of resourceFields) addNumber(resources, ...args);
-      options(fields.stage, catalog.chapters.map((_, i) => [i + 1, stageLabel(i + 1)]), 1);
-      options(fields.character, copy.characters.map((name, i) => [i, name]), 0);
+      setOptions(fields.stage, catalog.chapters.map((_, i) => [i + 1, stageLabel(i + 1)]), 1);
+      setOptions(fields.character, copy.characters.map((name, i) => [i, name]), 0);
       syncRoute();
       fields.stage.addEventListener('change', syncRoute);
       fields.difficulty.addEventListener('change', syncRoute);
@@ -225,12 +228,12 @@ export function createPracticePanel({canvas, state, clearInput}) {
       if (!enabled || performance.now() < nextRefresh) return;
       nextRefresh = performance.now() + 150;
       const snapshot = state();
-      available = snapshot?.app === 4;
+      available = snapshot?.app === 4 && snapshot.sub === 2 && (snapshot.menu === 1 || snapshot.menu === 8);
       if (!available && dialog.open) close();
       toggle.hidden = !available;
-      const stage = snapshot?.practiceStage;
+      const stage = snapshot?.stage === snapshot?.practiceStage ? snapshot?.stage : 0;
       const section = snapshot?.practiceSection;
-      const match = !stage || section == null ? '' : sectionOptions(stage, snapshot.practiceDifficulty ?? Number(fields.difficulty.value))
+      const match = !stage || section == null ? '' : sectionOptions(stage, snapshot.difficulty)
         .find(([id]) => id === section)?.[1];
       const title = stage ? [stageLabel(stage), match].filter(Boolean).join(' · ') : '';
       if (current.textContent !== title) current.textContent = title;
