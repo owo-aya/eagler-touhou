@@ -16,6 +16,7 @@ function savePath(name) {
 }
 
 function targetPath(path) {
+  if (path === '/unifont.otf') return path;
   if (path === '/msgothic.ttc') return '/game/fonts/msgothic.ttc';
   if (/^\/(?:game\/)?fonts\/(?:msgothic\.ttc|msmincho\.ttc|meiryo\.ttc|gdi-settings\.dat|th18-gdi\.bin)$/.test(path)) {
     return '/game/fonts/' + path.split('/').pop();
@@ -24,7 +25,7 @@ function targetPath(path) {
   throw new Error('Unknown TH18 resource: ' + path);
 }
 
-export async function attachLauncher({query, canvas, initialize, run, showFailure}) {
+export async function attachLauncher({query, canvas, initialize, run, showFailure, practice, onClearInput}) {
   const epoch = Number(query.get('runtimeEpoch'));
   if (!Number.isSafeInteger(epoch) || epoch <= 0 || query.get('managedData') !== '1') {
     throw new Error('Invalid TH18 Launcher session');
@@ -99,7 +100,10 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
 
   const injectedEvents = new WeakSet();
   const keyboard = createBrowserKeyboard({
-    hostContext: {...identity, origin: location.origin, ready: () => live && !document.hidden},
+    hostContext: {
+      ...identity, origin: location.origin, ready: () => live && !document.hidden,
+      capture: (event, down) => practice.handleKey(event.code, down, event.repeat) || practice.open,
+    },
     send(code, down) {
       const event = new KeyboardEvent(down ? 'keydown' : 'keyup', {code, bubbles: true, cancelable: true});
       injectedEvents.add(event);
@@ -109,6 +113,12 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   for (const type of ['keydown', 'keyup']) {
     window.addEventListener(type, event => {
       if (injectedEvents.has(event) || !live || document.hidden) return;
+      if (practice.handleKey(event.code, type === 'keydown', event.repeat)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (practice.open) return;
       if (keyboard.mapNative(event, type === 'keydown')) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -119,6 +129,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
     keyboard.clear();
     runtime?._th18_touch_cancel();
   }
+  onClearInput(clearInput);
   const pointerTypes = {down: 0, move: 1, up: 2};
   function pointer(type, id, x, y) {
     const rect = canvas.getBoundingClientRect();
@@ -127,12 +138,14 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   function liveCommand(m) {
     switch (m.command) {
       case 'keyboard':
+        if (practice.handleKey(m.code, m.down) || practice.open) return true;
         keyboard.event(m, m.down, 'hosted');
         return true;
       case 'keyboard-clear':
         keyboard.clear();
         return true;
       case 'touch-controls': {
+        practice.touchControls(m);
         const sensitivity = m.touchSensitivity;
         if (sensitivity != null) {
           if (!(Number.isFinite(sensitivity) && sensitivity >= 100 && sensitivity <= 300))
@@ -144,6 +157,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         return true;
       }
       case 'direct-touch':
+        if (practice.open) return true;
         if (!Object.hasOwn(pointerTypes, m.type) || !Number.isSafeInteger(m.id)
           || !Number.isFinite(m.x) || !Number.isFinite(m.y)) throw new Error('Invalid TH18 touch coordinates');
         pointer(pointerTypes[m.type], m.id, m.x * innerWidth, m.y * innerHeight);
@@ -181,11 +195,12 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         await install(m.resources);
         options = {...m.options, touchSensitivity: Math.max(100, Math.min(300, Number(m.options?.touchSensitivity) || 100))};
         runtime.eaglerOptions = options;
+        await practice.configure(runtime, {...options, thpracEnabled: options.thpracEnabled && !options.replayViewer});
         runtime._th18_touch_config(!!options.touchEnabled,
           Math.max(0, ['touch', 'touch-unlimited', 'joystick', 'joystick-free'].indexOf(options.touchMovementMode)),
           options.touchSensitivity, options.touchFocusMode === 'two-finger',
           !!options.doubleTapBombEnabled, !!options.alwaysHitbox);
-        document.documentElement.style.touchAction = options.touchEnabled ? 'none' : '';
+        canvas.style.touchAction = options.touchEnabled ? 'none' : '';
         music = m.music;
         return;
       case 'resources':
@@ -280,7 +295,8 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
     window.addEventListener('blur', clearInput);
     for (const type of ['down', 'move', 'up', 'cancel']) {
       document.addEventListener('pointer' + type, event => {
-        if (event.pointerType !== 'touch' || !live || !options.touchEnabled) return;
+        if (event.pointerType !== 'touch' || !live || !options.touchEnabled
+          || practice.open || event.target.closest('[data-practice-ui]')) return;
         event.preventDefault();
         if (type === 'cancel') runtime._th18_touch_cancel();
         else {
