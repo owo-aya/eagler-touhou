@@ -78,9 +78,10 @@ export async function planRuntimeSourceBuild(options = {}, context = {}) {
       TH_EXTERNAL_ASSETS: !options.assets, CMAKE_TOOLCHAIN_FILE: toolchain, EAGLER_COMMON_ROOT: common,
       TH_RUNTIME_EXTENSION_CMAKE: options.runtimeExtension ?? "" };
     if (options.assets) cache[entry.assetRootVariable] = resolve(options.assets);
-    if (thprac && !options.runtimeExtension) throw new Error("THPrac requires an explicit runtimeExtension");
+    const externalThprac = thprac && !recipe.builtInThprac;
+    if (externalThprac && !options.runtimeExtension) throw new Error("THPrac requires an explicit runtimeExtension");
     if (options.imgui) cache.THPRAC_IMGUI_ROOT = resolve(options.imgui);
-    if (thcrap || thprac) {
+    if (thcrap || externalThprac) {
       const font = resolve(options.font ?? layout.path("dependencies", "unifont-15.1.05/unifont-15.1.05.otf"));
       if (!existsSync(font)) throw new Error(`font input not found: ${font}`);
       cache.TH_UNIFONT_FILE = font;

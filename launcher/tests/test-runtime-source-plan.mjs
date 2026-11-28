@@ -81,7 +81,10 @@ try {
       plans.push(plan);
     }
   }
-  assert.equal(plans.length, 33);
+  const th18 = plans.filter(plan => plan.game === 'th18');
+  assert.deepEqual(th18.map(plan => plan.variant), ['normal']);
+  assert.equal(th18[0].features.thprac, true);
+  assert(th18[0].steps[0].args.includes('-DTH_ENABLE_THPRAC=ON'));
   const th13 = plans.find(plan => plan.game === 'th13');
   assert.equal(th13.variant, 'normal');
   assert.equal(th13.source, layout.path('th13'));

@@ -133,7 +133,8 @@ export async function resolveRuntimeBuild({ game, variant = "normal", thcrap, th
   if (profile.builder !== "cmake") throw new Error(`${game}/${variant} is ${profile.builder}, not a CMake build`);
   const resolvedThcrap = resolveFeature(profile.definition.features.thcrap, thcrap, `${game}/${variant} thcrap`);
   const resolvedThprac = resolveFeature(profile.definition.features.thprac, thprac, `${game}/${variant} thprac`);
-  if (resolvedThprac && !runtimeExtension) throw new Error(`${game}/${variant} thprac requires runtimeExtension`);
+  const builtInThprac = profile.definition.sourceBuild?.builtInThprac ?? profile.sourceBuild?.builtInThprac;
+  if (resolvedThprac && !builtInThprac && !runtimeExtension) throw new Error(`${game}/${variant} thprac requires runtimeExtension`);
   const cache = {
     ...profile.defaults.cache,
     ...profile.definition.cache,

@@ -515,6 +515,7 @@
       "builder": "cmake",
       "sourceBuild": {
         "kind": "cmake",
+        "builtInThprac": true,
         "commonInputs": ["cmake/EaglerCommon.cmake", "include/eagler/audio/WebSfx.hpp"]
       },
       "assetRootVariable": "TH18_ASSET_ROOT",

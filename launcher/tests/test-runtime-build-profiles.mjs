@@ -58,7 +58,7 @@ for (const game of cmakeGames) {
     thcrap: normalThcrap,
     thprac: normalThprac,
     assetRoot: `C:/fixture/${game}`,
-    runtimeExtension: normalThprac ? "C:/fixture/thprac.cmake" : "",
+    runtimeExtension: normalThprac && !entry.sourceBuild?.builtInThprac ? "C:/fixture/thprac.cmake" : "",
   });
   assert.equal(normal.features.thcrap, normalThcrap);
   assert.equal(normal.features.thprac, normalThprac);
