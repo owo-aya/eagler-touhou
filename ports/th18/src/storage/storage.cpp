@@ -232,11 +232,25 @@ bool storage_config_load(ConfigBlob& out) {
 #endif
     size_t size;
     void* data = file_read(path, &size, true);
-    if (data == nullptr)
+    if (data == nullptr) {
+        storage_log("コンフィグデータが見つからないので初期化しました");
         return false;
-    std::memcpy(out.data, data, kConfigSize);
+    }
+
+    // 454408..4544ba selects the saved bindings/settings or the 444dd0 defaults.
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    uint32_t version = 0;
+    if (size == kConfigSize)
+        std::memcpy(&version, bytes, sizeof(version));
+    const bool use_saved = version == kConfigVersion &&
+        bytes[0x44] < 2 && bytes[0x45] < 3 && bytes[0x46] < 2 &&
+        bytes[0x47] < 10 && bytes[0x48] < 3 && bytes[0x49] < 3;
+    if (use_saved)
+        std::memcpy(out.data, bytes, kConfigSize);
+    else
+        storage_log("コンフィグデータが異常でしたので再初期化しました");
     std::free(data);
-    return true;
+    return use_saved;
 }
 
 void storage_config_init() {

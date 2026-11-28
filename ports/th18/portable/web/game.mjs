@@ -1,58 +1,95 @@
 const canvas = document.querySelector('#canvas');
-const launch = document.querySelector('#launch');
+const launchPanel = document.querySelector('#launch');
 const start = document.querySelector('#start');
 const status = document.querySelector('#status');
-let runtime;
+const query = new URLSearchParams(location.search);
+const hosted = window.parent !== window && query.has('runtimeEpoch');
+export const saveRoot = '/savesth18';
+let runtime, started = false;
+let pendingSync = Promise.resolve();
 
 export function gameState() {
-  return runtime ? JSON.parse(runtime.UTF8ToString(runtime._th18_host_state())) : null;
+  return started ? JSON.parse(runtime.UTF8ToString(runtime._th18_host_state())) : null;
 }
 
-async function load(path) {
+export async function download(path) {
   const response = await fetch(path);
   if (!response.ok) throw new Error(`${path}（HTTP ${response.status}）`);
-  return response;
+  return new Uint8Array(await response.arrayBuffer());
 }
 
-async function prepareGame(fs) {
-  const files = await (await load('/game-files.json')).json();
-  fs.mkdir('/game');
-  fs.mkdir('/game/fonts');
-  fs.mkdir('/user');
-  for (const name of files) {
-    const response = await load(`/game/${name}`);
-    const data = new Uint8Array(await response.arrayBuffer());
-    // MEMFS takes ownership of the download buffer, including the music archive.
-    fs.createDataFile(null, `/game/${name}`, data, true, false, true);
-  }
+export function syncSaves(populate = false) {
+  const flush = () => new Promise((resolve, reject) => {
+    runtime.FS.syncfs(populate, error => error ? reject(error) : resolve());
+  });
+  const operation = pendingSync.then(flush);
+  pendingSync = operation.catch(() => {});
+  return operation;
+}
+
+async function initialize(callbacks = {}) {
+  const {default: createTH18} = await import('./runtime/th18.mjs');
+  runtime = await createTH18({
+    canvas,
+    noInitialRun: true,
+    locateFile: name => new URL(`./runtime/${name}`, import.meta.url).href,
+    onAbort: showFailure,
+    ...callbacks,
+    th18Stopped(code) {
+      started = false;
+      callbacks.th18Stopped?.(code);
+    },
+  });
+  const fs = runtime.FS;
+  fs.mkdirTree('/game/fonts');
+  fs.mkdir(saveRoot);
+  fs.mount(runtime.IDBFS, {autoPersist: true}, saveRoot);
+  await syncSaves(true);
+  fs.mkdirTree(saveRoot + '/replay');
+  return runtime;
+}
+
+function run(args = []) {
+  canvas.hidden = false;
+  launchPanel.hidden = true;
+  canvas.focus({preventScroll: true});
+  started = true;
+  runtime.callMain(['--game-dir', '/game', '--user-dir', saveRoot, ...args]);
 }
 
 function showFailure(error) {
+  started = false;
   console.error(error);
   canvas.hidden = true;
-  launch.hidden = false;
+  launchPanel.hidden = false;
   status.textContent = `游戏启动失败。${error.message ?? error}`;
 }
 
-start.addEventListener('click', async () => {
+if (hosted) {
+  document.documentElement.classList.add('hosted');
   start.hidden = true;
-  status.textContent = '正在加载游戏…';
-  try {
-    const {default: createTH18} = await import('/runtime/th18.mjs');
-    const game = await createTH18({
-      canvas,
-      noInitialRun: true,
-      locateFile: name => `/runtime/${name}`,
-      onAbort: showFailure,
-    });
-    status.textContent = '正在读取本地游戏资源…';
-    await prepareGame(game.FS);
-    canvas.hidden = false;
-    launch.hidden = true;
-    canvas.focus();
-    game.callMain(['--game-dir', '/game', '--user-dir', '/user']);
-    runtime = game;
-  } catch (error) {
-    showFailure(error);
-  }
-}, {once: true});
+  import('./launcher.mjs').then(({attachLauncher}) =>
+    attachLauncher({query, canvas, initialize, run, showFailure})).catch(showFailure);
+} else {
+  start.addEventListener('click', async () => {
+    start.hidden = true;
+    status.textContent = '正在加载游戏…';
+    try {
+      const game = await initialize();
+      status.textContent = '正在读取本地游戏资源…';
+      const music = query.get('music');
+      const selectedMusic = music === 'ogg' || music === 'none';
+      const list = await fetch('./game-files.json' + (selectedMusic ? '?music=' + music : ''));
+      if (!list.ok) throw new Error(`game-files.json（HTTP ${list.status}）`);
+      if (music === 'ogg') game.FS.mkdir('/bgm-ogg');
+      for (const name of await list.json()) {
+        const data = await download(`./game/${name}`);
+        const path = name.startsWith('bgm-ogg/') ? '/' + name : '/game/' + name;
+        game.FS.createDataFile(null, path, data, true, false, true);
+      }
+      run(selectedMusic ? ['--music', music] : []);
+    } catch (error) {
+      showFailure(error);
+    }
+  }, {once: true});
+}
