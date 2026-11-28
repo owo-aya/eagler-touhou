@@ -17,7 +17,8 @@
     ],
     "daily": [
       "marisa-lunatic",
-      "marisa-extra"
+      "marisa-extra",
+      "marisa-extra-13721"
     ]
   },
   "cases": [
@@ -85,7 +86,8 @@
       ],
       "sourceUrl": "https://www.isndes.com/jc/rpy/th18_ud03vl.rpy",
       "replaySha256": "7ddbf3ebce1be4ecb91e82789bc1c58b269fabb3eee8c355582480bffded7a3e",
-      "status": "ready"
+      "status": "ready",
+      "recordedClearScoreDiv10": 68735705
     },
     {
       "id": "marisa-extra",
@@ -98,7 +100,22 @@
       ],
       "sourceUrl": "https://www.isndes.com/jc/rpy/th18_ud03X0.rpy",
       "replaySha256": "007508936d32624c6385ac6ffadbc131ee5e3641439212dc73420ff130f77e58",
-      "status": "ready"
+      "status": "ready",
+      "completion": "retail-replay-end-after-mukade-shop-desync"
+    },
+    {
+      "id": "marisa-extra-13721",
+      "kind": "extra",
+      "source": "MarisaExtra-13721.rpy",
+      "character": 1,
+      "difficulty": 4,
+      "stages": [
+        7
+      ],
+      "sourceUrl": "https://www.isndes.com/jc/rpy/th18_ud03ZJ.rpy",
+      "replaySha256": "766409d22a60459e82c75bcba9b8aac5453cb8be2d7207edaf837e2b28b49f1a",
+      "status": "ready",
+      "recordedClearScoreDiv10": 87133207
     }
   ],
   "demo": {

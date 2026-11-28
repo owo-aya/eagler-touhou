@@ -11,10 +11,21 @@ const {values: args, positionals: [mode]} = parseArgs({allowPositionals: true,
 const common = args.common ?? defaultCommon;
 const corpus = JSON.parse(await readFile(new URL('./corpus.json', import.meta.url)));
 const {acceptFileSuite} = await commonTool(common, 'file-suite.mjs');
-const {verifyGoldenFiles, assetPath} = await commonTool(common, 'golden-files.mjs');
+const {verifyGoldenFiles, assetPath, readTraceFile} = await commonTool(common, 'golden-files.mjs');
 if (!args.output) throw Error('Choose an external capture folder with --output');
 if (mode === 'accept-original') {
   if (!args.golden) throw Error('Choose a new immutable reference directory with --golden');
+  // 444650 opens ReplayEnd before awarding the stage/life/bomb clear points.
+  // A long replay that reaches ReplayEnd via an original desync does not prove
+  // the recorded clear. The two natural-clear fixtures publish their scores.
+  for (const fixture of corpus.cases.filter(entry => entry.recordedClearScoreDiv10 !== undefined)) {
+    let final;
+    for await (const record of readTraceFile(resolve(args.output, fixture.id + '.original.jsonl')))
+      if (record.type === 'tick') final = record.scalars;
+    const award = (final['status.current_stage'] + final['status.lives'] * 5 + final['status.bombs']) * 100000;
+    if (Math.min(999999999, final['status.score_div10'] + award) !== fixture.recordedClearScoreDiv10)
+      throw Error(fixture.id + ': final-stage replay state does not account for the recorded clear score');
+  }
   await acceptFileSuite({corpus, captureRoot: resolve(args.output), goldenRoot: resolve(args.golden)});
 } else {
   const paired = mode === 'capture-original';

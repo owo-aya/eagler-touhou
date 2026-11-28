@@ -4,6 +4,8 @@
 
 `corpus.json` 的 quick 顺序来自标题菜单使用的 `demo1.rpy` 至 `demo4.rpy`。从本机日文版的 `th18.dat` 解出这四个文件。daily 使用魔理沙的 Lunatic 六关和 Extra 录像，来源链接在各自的条目中。两组均由原生 Replay 菜单选择实际录像。
 
+15113 的六面与 13721 的七面在关底结束，实测结算前分数加关卡、残机与符卡奖励后与录像的通关分数一致。13578 单独保留原版蜈蚣卡在 Extra 商店后的失步，比较到原版实际打开 ReplayEnd 的时刻。
+
 ## 日常检查
 
 在 Windows x86 的重建可执行文件和 `compare18.exe` 构建完成后运行。TH18 源仓库的 `toolchains/re/compare18-build.cmd` 提供控制器。以下命令从作品目录 `ports/th18` 执行。PowerShell 变量指定本机绝对路径，`$capture`、`$reference` 是验收工作区内的两个独立目录，`$work` 是本机运行用户文件目录。
