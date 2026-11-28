@@ -24,6 +24,8 @@ struct Options {
     uint32_t seed = 0x1234, limit = 0;
     bool batch = false, observe = false, fast = false, live = false, offscreen = false;
     bool display_60hz = false;
+    bool export_replay_frames = false;
+    bool candidate_trace_only = false;
     std::vector<InputStep> steps;
 };
 struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
@@ -1379,13 +1381,55 @@ void load_inputs() {
     }
     std::fclose(file);
 }
+void trace_bytes(const void* data, size_t size) {
+    static constexpr char hex[] = "0123456789abcdef";
+    static std::string encoded;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    encoded.resize(size * 2);
+    for (size_t i = 0; i < size; ++i) {
+        encoded[2*i] = hex[bytes[i] >> 4];
+        encoded[2*i+1] = hex[bytes[i] & 15];
+    }
+    std::fwrite(encoded.data(), 1, encoded.size(), stdout);
+}
+void export_frame(const char* side, const Snapshot& frame) {
+    std::printf("TRACE18 %s %u %u", side, frame.tick, frame.replay_end_open);
+    for (const auto word : frame.fields) std::printf(" %u", word);
+    std::printf(" %u ", frame.shot_count);
+    trace_bytes(frame.cards, frame.fields[FieldCardCount] * sizeof(CompareCard));
+    std::putchar(' ');
+    trace_bytes(frame.shots, frame.shot_count * sizeof(CompareShot));
+    std::putchar('\n');
+}
+void export_field_names() {
+    std::fputs("TRACE18-FIELDS", stdout);
+    for (const char* name : kCompareFieldNames) std::printf(" %s", name);
+    std::putchar('\n');
+}
+int run_candidate_trace() {
+    export_field_names();
+    for (;;) {
+        const auto& frame = current_candidate;
+        if (frame.phase == StageStart) std::printf("TRACE18-STAGE candidate %u\n", frame.fields[FieldStage]);
+        if (frame.phase == FrameEnd) {
+            export_frame("candidate", frame);
+            if (frame.replay_end_open || (options.limit && frame.tick >= options.limit)) return 0;
+        }
+        if (frame.phase == MenuReady || frame.phase == FrameEnd)
+            channel->input = scheduled_input(frame.tick + 1);
+        SetEvent(resume);
+        if (!next_candidate()) return process_result;
+    }
+}
 int run() {
     options.original = fullpath(options.original); options.candidate = fullpath(options.candidate);
-    options.game = parent(options.original);
+    options.game = options.game.empty() ? parent(options.original) : fullpath(options.game);
     options.original_user = fullpath(options.original_user);
     options.candidate_user = fullpath(options.candidate_user);
-    SHCreateDirectoryExW(nullptr, options.original_user.c_str(), nullptr);
-    SHCreateDirectoryExW(nullptr, (options.original_user + L"\\replay").c_str(), nullptr);
+    if (!options.candidate_trace_only) {
+        SHCreateDirectoryExW(nullptr, options.original_user.c_str(), nullptr);
+        SHCreateDirectoryExW(nullptr, (options.original_user + L"\\replay").c_str(), nullptr);
+    }
     SHCreateDirectoryExW(nullptr, options.candidate_user.c_str(), nullptr);
     load_inputs();
     if (!options.save.empty()) {
@@ -1404,18 +1448,22 @@ int run() {
     mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(CompareChannel), name);
     channel = static_cast<CompareChannel*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(CompareChannel)));
     std::memset(channel, 0, sizeof(*channel));
-    launch(original.process, options.original, L"", true);
+    if (!options.candidate_trace_only) launch(original.process, options.original, L"", true);
     launch(candidate, options.candidate, L"--compare-ipc " + std::to_wstring(pid) +
         (options.display_60hz ? L" --display-60hz" : L"") +
         L" --game-dir \"" + options.game + L"\" --user-dir \"" + options.candidate_user + L"\"", false);
-    std::printf("START original_pid=%lu candidate_pid=%lu; waiting for title input readiness\n",
-        original.process.dwProcessId, candidate.dwProcessId); std::fflush(stdout);
-    if (!next_original() || !next_candidate()) return process_result;
-    seed_original();
+    if (options.candidate_trace_only)
+        std::printf("START candidate_pid=%lu; waiting for title input readiness\n", candidate.dwProcessId);
+    else std::printf("START original_pid=%lu candidate_pid=%lu; waiting for title input readiness\n",
+        original.process.dwProcessId, candidate.dwProcessId);
+    std::fflush(stdout);
+    if ((!options.candidate_trace_only && !next_original()) || !next_candidate()) return process_result;
+    if (!options.candidate_trace_only) seed_original();
     channel->seed = options.seed; channel->initialize = 1;
     SetEvent(resume);
     if (!next_candidate()) return process_result;
     channel->initialize = 0;
+    if (options.candidate_trace_only) return run_candidate_trace();
     if (options.fast) {
         // Both processes are still held at MenuReady after seed synchronization.
         disable_original_pacing_waits();
@@ -1427,6 +1475,7 @@ int run() {
     previous_candidate = current_candidate;
     have_previous = true;
     std::printf("ALIGNED menu-ready tick=0 seed=%04x fields=%u\n", options.seed, kCompareFieldCount);
+    if (options.export_replay_frames) export_field_names();
     if (options.live) {
         std::puts("LIVE: operate the ORIGINAL window (left); configured keyboard/XInput/DI input is mirrored.\n"
             "Running now. Ctrl+C, console q, or closing either game ends both. --observe keeps running after differences.");
@@ -1509,12 +1558,26 @@ int run() {
         if ((advance_original && !next_original()) || (advance_candidate && !next_candidate()))
             return process_result ? process_result : difference_seen ? 1 : 0;
         channel->initialize = 0;
+        if (options.export_replay_frames) {
+            // The status already names the next stage during the outgoing
+            // shop transition. StageStart precedes the replay clock reset.
+            if (advance_original && current_original.phase == StageStart)
+                std::printf("TRACE18-STAGE original %u\n", current_original.fields[FieldStage]);
+            if (advance_candidate && current_candidate.phase == StageStart)
+                std::printf("TRACE18-STAGE candidate %u\n", current_candidate.fields[FieldStage]);
+        }
         if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd &&
             current_original.tick == current_candidate.tick)
             compare_border_spawns();
         matched = compare(!options.observe || !difference_seen);
         difference_seen |= !matched;
         if (current_original.phase == FrameEnd && current_candidate.phase == FrameEnd) {
+            if (options.export_replay_frames) {
+                export_frame("original", current_original);
+                export_frame("candidate", current_candidate);
+                if (current_original.replay_end_open && current_candidate.replay_end_open)
+                    return difference_seen ? 1 : 0;
+            }
             if (options.observe &&
                 ((current_original.replay_end_open && !previous_original.replay_end_open) ||
                  (current_candidate.replay_end_open && !previous_candidate.replay_end_open)))
@@ -1588,6 +1651,8 @@ int wmain(int argc, wchar_t** argv) {
                 "--fast removes original pacing waits and forces immediate Present without skipping A/B or comparisons.\n"
                 "--display-60hz supplies 60 Hz for the D3D9 and GDI refresh queries in both Win32 games.\n"
                 "--offscreen places both game windows below every monitor instead of side by side; they stay restored.\n"
+                "--export-replay-frames streams decoded FrameEnd rows to the replay-verifier until ReplayEnd.\n"
+                "--candidate-trace-only --game-dir DIR captures only the reconstructed game's existing IPC stream.\n"
                 "--observe continues after differences, printing the first raw difference and paired progress;\n"
                 "exact fields and pre-restore observations are retained. Exit 1 means a raw difference occurred.");
             return 0;
@@ -1606,6 +1671,9 @@ int wmain(int argc, wchar_t** argv) {
         else if (arg == L"--live") options.live = true;
         else if (arg == L"--offscreen") options.offscreen = true;
         else if (arg == L"--display-60hz") options.display_60hz = true;
+        else if (arg == L"--export-replay-frames") options.export_replay_frames = true;
+        else if (arg == L"--candidate-trace-only") options.candidate_trace_only = true;
+        else if (arg == L"--game-dir") options.game = argv[++i];
     }
     if (options.original.empty() || options.candidate.empty() || options.original_user.empty() || options.candidate_user.empty()) {
         std::puts("compare18 --original EXE --candidate EXE --original-user-dir DIR --candidate-user-dir DIR\n"
