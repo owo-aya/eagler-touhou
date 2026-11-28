@@ -1,0 +1,105 @@
+:root {
+  color-scheme: dark;
+  font: 15px/1.5 system-ui, sans-serif;
+  color: #eef0fa;
+  background: #11121b radial-gradient(ellipse at 50% 0%, #24213c, transparent 70%) fixed;
+}
+
+body {
+  min-height: 100svh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+}
+
+main {
+  width: min(640px, calc(100vw - 32px), max(300px, calc((100svh - 160px) * 4 / 3)));
+  padding: 24px 0;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 1.65rem;
+  font-weight: 650;
+}
+
+.screen {
+  position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  background: #07080d;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px #3b3850, 0 18px 70px #05040d75;
+}
+
+canvas {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: inherit;
+}
+
+canvas:focus-visible {
+  outline: 2px solid #b9aafa;
+  outline-offset: 3px;
+}
+
+#launch {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: 24px;
+  text-align: center;
+}
+
+[hidden], #launch[hidden] {
+  display: none;
+}
+
+button {
+  min-height: 48px;
+  padding: 0 26px;
+  border: 0;
+  border-radius: 7px;
+  font: inherit;
+  font-weight: 680;
+  color: #18142a;
+  background: #c2b4ff;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #d5caff;
+}
+
+button:focus-visible {
+  outline: 2px solid #d5caff;
+  outline-offset: 4px;
+}
+
+#status {
+  margin: 0;
+  color: #c3c3d5;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 13px;
+  margin: 15px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+  color: #b6b4c8;
+}
+
+kbd {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: #262436;
+  color: #eef0fa;
+  font: inherit;
+}

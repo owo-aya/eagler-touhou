@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>东方虹龙洞</title>
+  <link rel="stylesheet" href="/game.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>东方虹龙洞</h1>
+    </header>
+    <div class="screen">
+      <canvas id="canvas" width="640" height="480" tabindex="0" aria-label="游戏画面" hidden></canvas>
+      <div id="launch">
+        <button id="start" type="button">开始游戏</button>
+        <p id="status" role="status"></p>
+      </div>
+    </div>
+    <ul class="controls" aria-label="默认按键">
+      <li><kbd>方向键</kbd> 移动</li>
+      <li><kbd>Z</kbd> 射击／确认</li>
+      <li><kbd>X</kbd> 符卡</li>
+      <li><kbd>Shift</kbd> 低速</li>
+      <li><kbd>C</kbd> 使用卡牌</li>
+      <li><kbd>D</kbd> 切换卡牌</li>
+      <li><kbd>Esc</kbd> 暂停／继续</li>
+    </ul>
+  </main>
+  <script type="module" src="/game.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,417 @@
+#include "stage/extra_effects.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "core/rng.h"
+#include "core/thread.h"
+#include "platform/gfx.h"
+#include "presentation/anm.h"
+#include "stage/background.h"
+#include "stage/distortion_mesh.h"
+#include "stage/enemy.h"
+#include "stage/stage.h"
+
+namespace {
+constexpr float pi=3.14159265358979323846f;
+struct EffectSlot {
+    AnmVm* vm;
+    bool recorded;
+};
+EffectSlot effect_slots[1024];
+int effect_cursor;
+Thread* effect_logic;
+Thread* effect_drawing;
+
+ThreadStatus update_effect_slots(void*) {
+    for(auto& slot:effect_slots)if(!slot.vm)slot.recorded=false;
+    return THREAD_CONTINUE;
+}
+struct Point {float x,y,z;};
+struct RibbonVertex {float x,y,z;uint32_t color;float u,v;};
+struct Lightning {
+    float points[64][2]{};
+    uint32_t colors[64];
+    float direction;
+    int previous=0,time=1;
+    float fraction=1;
+};
+struct Maple {
+    Point points[32],directions[32],shift;
+    uint32_t colors[32],head_color;
+    alignas(4) uint8_t motion[0x58];
+};
+// 404fc0/405030: 50 groups of four independent effect150/151 particles.
+struct Charge {
+    AnmVm* particles[200]{};
+    Point middle[200]{},tangent[200]{};
+    int phase[200]{};
+    int previous=-1,time=0;
+    float fraction=0;
+};
+float visual_random() {return float(rng_next(card_rng()))*2.3283064e-10f;}
+float angle(float value) {
+    while(value>pi)value-=2*pi;
+    while(value<-pi)value+=2*pi;
+    return value;
+}
+}
+
+void effect_slots_create() {
+    effect_logic=thread_create(update_effect_slots);
+    effect_logic->flags&=~2u;
+    thread_set_priority(effect_logic,0x20);
+    thread_enqueue_logic(effect_logic);
+    effect_drawing=thread_create([](void*){return THREAD_CONTINUE;}); // 42af60
+    effect_drawing->flags&=~2u;
+    thread_set_priority(effect_drawing,0x27);
+    thread_enqueue_render(effect_drawing);
+    effect_slots_start();
+}
+void effect_slots_start() {
+    if(effect_logic)effect_logic->flags|=2u;
+    if(effect_drawing)effect_drawing->flags|=2u;
+}
+void effect_slots_destroy() {
+    thread_remove(effect_logic);
+    thread_remove(effect_drawing);
+    effect_logic=effect_drawing=nullptr;
+    for(auto& slot:effect_slots) {
+        if(slot.vm)anm_manage_vm(slot.vm,nullptr);
+        slot={};
+    }
+    effect_cursor=0;
+}
+int reserve_effect_slot() {
+    // 422d00 returns the previous index after inspecting the following handle.
+    for(int i=0;i<1024;++i) {
+        const int previous=effect_cursor;
+        effect_cursor=(effect_cursor+1)%1024;
+        auto& next=effect_slots[effect_cursor];
+        if(!next.recorded || next.vm)return previous;
+        next.recorded=false;
+    }
+    return -1;
+}
+void store_effect(int index,AnmVm* vm) {
+    if(index<0)return;
+    auto& slot=effect_slots[index];
+    if(slot.vm)anm_manage_vm(slot.vm,nullptr);
+    slot.recorded=vm!=nullptr;
+    if(vm)anm_manage_vm(vm,&slot.vm);
+}
+void register_effect(AnmVm* vm) {
+    store_effect(reserve_effect_slot(),vm);
+}
+
+void extra_effects_stop() {
+    // The original EffectManager owns effect-3 VMs across Bomb completion.
+    auto* manager=anm_manager();
+    for(auto* head:{manager->queue_head,manager->queue_head2}) {
+        for(auto* vm=static_cast<AnmVm*>(head);vm;) {
+            auto* next=static_cast<AnmVm*>(vm->node_next);
+            if(vm->callback_index==3)anm_vm_free(vm);
+            vm=next;
+        }
+    }
+}
+
+AnmVm* extra_lightning_spawn(const float* position) {
+    // 422d70 -> 42af70 effect 3 -> 4062b0. Run script0 before installing callbacks.
+    const int slot=reserve_effect_slot();
+    if(slot<0)return nullptr;
+    auto* resource=anm_get(8,"effect.anm");
+    auto* vm=anm_vm_alloc(resource);
+    anm_vm_bind_script(vm,resource,0);vm->flags3|=0x1000u;
+    anm_vm_update(vm);anm_queue_add(vm);anm_manage_vm(vm,nullptr);
+    auto* lightning=new Lightning{};
+    lightning->direction=(visual_random()*2.0f-1.0f)*pi;
+    for(int n=0;n<64;++n) {
+        uint32_t blue=n<8?255-n*32:80;
+        uint32_t alpha=n>31?uint8_t(~((n-32)<<4)):255;
+        lightning->colors[n]=(alpha<<24)|0x505000u|blue;
+    }
+    vm->callback_object=lightning;vm->callback_index=3;
+    vm->extra_x=position[0];vm->extra_y=position[1];vm->extra_z=position[2];
+    vm->flags2&=~0x1e0u;
+    vm->draw_layer=19;vm->flags3=(vm->flags3&~0x200000u)|0x100000u;
+    store_effect(slot,vm);
+    return vm;
+}
+
+bool extra_lightning_update(AnmVm* vm) {
+    auto& lightning=*static_cast<Lightning*>(vm->callback_object);
+    const int time=lightning.time;
+    if(time>63)return true;
+    if(time!=lightning.previous) {
+        for(int n=0;n<time;++n) {
+            const uint32_t alpha=lightning.colors[n]>>24;
+            lightning.colors[n]=(lightning.colors[n]&0xffffffu)|((alpha<16?0:alpha-16)<<24);
+        }
+        const float distance=visual_random()*5.0f+4.0f;
+        const float dx=float(std::cos(double(lightning.direction))*distance);
+        const float dy=float(std::sin(double(lightning.direction))*distance);
+        lightning.points[time][0]=lightning.points[time-1][0]+dx;
+        lightning.points[time][1]=lightning.points[time-1][1]+dy;
+        const float turn=(visual_random()*2.0f-1.0f)*pi;
+        lightning.direction=angle(turn/5.0f+lightning.direction);
+    }
+    lightning.previous=time;
+    const float speed=stage::g_speed_scale;
+    if(speed>0.99f && speed<1.01f){++lightning.time;lightning.fraction+=1;}
+    else {lightning.fraction+=speed;lightning.time=int(lightning.fraction);}
+    return false;
+}
+
+void extra_lightning_draw(AnmVm* vm) {
+    // 4060ab applies VM state before the arena check, without a flags/alpha gate.
+    auto& lightning=*static_cast<Lightning*>(vm->callback_object);
+    anm_apply_blend(vm);
+    float position[3];anm_vm_native_position(vm,position);
+    auto* manager=anm_manager();auto* vertices=manager->primitive_current;
+    // 40613e checks n+1 vertices, but 406279 advances only n vertices.
+    if(vertices+lightning.time+1>=manager->primitive_vertices+0x10000)return;
+    anm_flush_batch();
+    const auto& camera=gfx_anm_camera();
+    for(int n=0;n<lightning.time;++n) {
+        const float x=position[0]+lightning.points[n][0],y=position[1]+lightning.points[n][1];
+        vertices[n]={x*camera.scene_scale+camera.scene_x,y*camera.scene_scale+camera.scene_y,
+                     0,1,lightning.colors[n]};
+    }
+    anm_prepare_untextured();
+    gfx_draw_vertices(GfxLineStrip,lightning.time-1,vertices,sizeof(AnmPrimitiveVertex));
+    manager->primitive_current+=lightning.time;
+    ++manager->draw_count;
+}
+
+void extra_lightning_free(AnmVm* vm) {
+    delete static_cast<Lightning*>(vm->callback_object);
+    vm->callback_object=nullptr;vm->callback_index=0;
+}
+
+void extra_maple_spawn(AnmResource* resource) {
+    // 407590 / effect4: st07enm script7 supplies the texture; geometry is
+    // a 32-section ribbon in the STD camera's world coordinates.
+    // 42af70 first creates effect4's effect.anm/script0 through 405bf0.
+    const int slot=reserve_effect_slot();
+    if(slot<0)return;
+    auto* effect=anm_manager()->resources[8];
+    auto* vm=anm_vm_alloc(effect);
+    anm_vm_bind_script(vm,effect,0);vm->flags3|=0x1000u;vm->rot_z=0;
+    anm_vm_update_self(vm);anm_queue_add(vm);
+    // 407590 -> 4894e0 retains +30..38 across the script7 template copy.
+    const Point position{vm->pos_x,vm->pos_y,vm->pos_z};
+    anm_vm_bind_script(vm,resource,7);
+    vm->pos_x=position.x;vm->pos_y=position.y;vm->pos_z=position.z;
+    auto* maple=new Maple{};vm->callback_object=maple;vm->callback_index=7;
+    vm->flags2=(vm->flags2&~0x1e0u)|0x2021u;
+    Point start{stage_background_anm_value(10016)+stage_background_anm_value(10019)*260,
+                stage_background_anm_value(10017)+stage_background_anm_value(10020)*260,
+                stage_background_anm_value(10018)+stage_background_anm_value(10021)*260};
+    for(int n=0;n<32;++n){maple->points[n]=start;maple->directions[n]={0,1,0};maple->colors[n]=0x80ffffff;}
+    maple->head_color=0xffffffff;
+    auto* q=reinterpret_cast<float*>(maple->motion);auto* ints=reinterpret_cast<int32_t*>(maple->motion);
+    q[0]=start.x;q[1]=start.y;q[2]=start.z;
+    q[6]=(visual_random()*2-1)*10;q[7]=visual_random()*10;q[8]=(visual_random()*2-1)*10;
+    q[9]=visual_random()*800;if(start.x>0)q[9]=-q[9];q[10]=visual_random()*1000;q[11]=q[8];
+    q[3]=start.x;q[4]=start.y+200;q[5]=start.z+visual_random()*200+800;
+    ints[15]=-1;ints[19]=1;ints[20]=160;ints[21]=8;
+    auto* alpha=reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm)+0x140);
+    auto* clock=reinterpret_cast<int32_t*>(alpha);clock[0]=64;clock[1]=0;
+    clock[5]=-1;clock[6]=0;alpha[7]=0;clock[8]=0;clock[9]=1;clock[10]=160;clock[11]=0;
+    vm->draw_layer=0; // 40771c, overriding script7's resource layer.
+    anm_manage_vm(vm,nullptr);vm->node_flags=0;
+    store_effect(slot,vm);
+}
+
+bool extra_maple_update(AnmVm* vm) {
+    auto& maple=*static_cast<Maple*>(vm->callback_object);
+    stage_background_apply_camera_delta(vm);
+    const Point delta{vm->extra_x,vm->extra_y,vm->extra_z};vm->extra_x=vm->extra_y=vm->extra_z=0;
+    for(int n=31;n>0;--n) {
+        const Point old=maple.points[n],previous=maple.points[n-1];
+        maple.directions[n]={previous.x-old.x,previous.y-old.y,previous.z-old.z};
+        maple.points[n]={previous.x+delta.x,previous.y+delta.y,previous.z+delta.z};
+        maple.colors[n]=maple.colors[n-1];
+    }
+    maple.shift.x+=delta.x;maple.shift.y+=delta.y;maple.shift.z+=delta.z;
+    float pos[3];interp_eval3(maple.motion,pos);
+    maple.points[0]={pos[0]+maple.shift.x,pos[1]+maple.shift.y,pos[2]+maple.shift.z};
+    maple.directions[0]={maple.points[0].x-maple.points[1].x,maple.points[0].y-maple.points[1].y,maple.points[0].z-maple.points[1].z};
+    maple.colors[0]=maple.head_color;maple.head_color=0xffffff|(vm->color&0xff000000u);
+    return (maple.colors[31]&0xff000000u)==0;
+}
+void extra_maple_draw(AnmVm* vm) {
+    gfx_set_fog(true);
+    gfx_set_depth_write(false);
+    anm_flush_batch(); // 407d00 is unconditional, before ZFUNC and 480a50's flags gate.
+    gfx_set_render_state(GfxDepthCompare,GfxAlways);
+    auto& maple=*static_cast<Maple*>(vm->callback_object);RibbonVertex vertices[64];
+    for(int n=0;n<32;++n) {
+        const Point p=maple.points[n],d=maple.directions[n];
+        const float length=std::hypot(d.x,d.y);
+        // D3DXVec3Normalize returns zero for the initial zero-length tangent.
+        const float nx=length==0?0:d.y/length*5,ny=length==0?0:-d.x/length*5;
+        const float u=vm->uv[0][0]+(vm->uv[1][0]-vm->uv[0][0])*float(n+1)/32;
+        vertices[n*2]={p.x-nx,p.y-ny,p.z,maple.colors[n],u,vm->uv[2][1]};
+        vertices[n*2+1]={p.x+nx,p.y+ny,p.z,maple.colors[n],u,vm->uv[0][1]};
+    }
+    anm_draw_world_strip(vm,vertices,64); // 407d21 -> 480a50, also used by type24/25.
+}
+void extra_maple_free(AnmVm* vm) {delete static_cast<Maple*>(vm->callback_object);vm->callback_object=nullptr;}
+
+namespace {
+Point charge_polar(float direction,float radius) {
+    return {std::cos(direction)*radius,std::sin(direction)*radius,0};
+}
+Point charge_add(Point a,Point b) {return {a.x+b.x,a.y+b.y,a.z+b.z};}
+Point charge_sub(Point a,Point b) {return {a.x-b.x,a.y-b.y,a.z-b.z};}
+Point charge_scale(Point a,float scale) {return {a.x*scale,a.y*scale,a.z*scale};}
+Point charge_normalize(Point a) {
+    const float length=std::sqrt(a.x*a.x+a.y*a.y+a.z*a.z);
+    return length==0?Point{}:charge_scale(a,1.0f/length);
+}
+Point charge_jitter(float radius) {
+    // 405030 uses the gameplay RNG (4cf288), angle before distance.
+    const float direction=rng_float_pm1()*pi;
+    return charge_polar(direction,rng_float01()*radius);
+}
+void charge_path(AnmVm* vm,int duration,Point start,Point end,Point tangent_start,Point tangent_end) {
+    // 405ad0 / ANM position interpolator: cubic Hermite, mode 8.
+    auto* raw=reinterpret_cast<uint8_t*>(vm)+0x90;
+    std::memcpy(raw,&start,12);std::memcpy(raw+12,&end,12);
+    std::memcpy(raw+24,&tangent_start,12);std::memcpy(raw+36,&tangent_end,12);
+    auto* ints=reinterpret_cast<int32_t*>(raw);
+    ints[15]=-1;ints[16]=0;ints[17]=0;ints[18]=0;ints[19]|=1;
+    ints[20]=duration;ints[21]=8;
+}
+}
+
+void extra_charge_start(AnmVm* vm) {
+    vm->callback_object=new Charge{};
+    vm->callback_index=2;
+}
+bool extra_charge_update(AnmVm* vm) {
+    auto& charge=*static_cast<Charge*>(vm->callback_object);
+    const Point center{vm->extra_x,vm->extra_y,vm->extra_z};
+    const float curve=*reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(vm)+0x4cc);
+    const int duration=*reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(vm)+0x4a4);
+    const Point source=charge_add(center,charge_polar(vm->rot_z,300));
+    const Point middle=charge_add(center,charge_polar(vm->rot_z+curve,150));
+    if(charge.time!=charge.previous && charge.time<50) {
+        for(int n=0;n<4;++n) {
+            const int slot=charge.time*4+n;
+            auto* particle=anm_vm_alloc(anm_manager()->resources[8]);
+            anm_vm_bind_script(particle,anm_manager()->resources[8],n==3?151:150);
+            particle->flags3|=0x1000u;
+            particle->rot_z=0;anm_vm_update_self(particle);
+            anm_queue_add(particle);anm_manage_vm(particle,&charge.particles[slot]);
+            particle->color=vm->color;
+            if(n==3) {
+                uint32_t rgb=0;
+                for(int shift=0;shift<24;shift+=8)
+                    rgb|=uint32_t(uint8_t(300-((vm->color>>shift)&255)))<<shift;
+                particle->color=(vm->color&0xff000000u)|rgb;
+            }
+            *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(particle)+0x4a4)=duration;
+        }
+    }
+    int active=0;
+    for(int n=0;n<200;++n) {
+        auto* particle=charge.particles[n];
+        if(!particle)continue;
+        if(charge.phase[n]==0) {
+            const Point start=charge_add(source,charge_jitter(150));
+            const Point end=charge_add(middle,charge_jitter(50));
+            const Point direction=charge_normalize(charge_sub(end,start));
+            const Point bend=charge_normalize(charge_add(direction,charge_normalize(charge_sub(center,end))));
+            const Point tangent_end=charge_scale(bend,rng_float01()*200+200);
+            const Point tangent_start=charge_scale(direction,rng_float01()*100+100);
+            charge_path(particle,duration,start,end,tangent_start,tangent_end);
+            charge.middle[n]=end;charge.tangent[n]=tangent_end;charge.phase[n]=1;
+        } else if(charge.phase[n]==1 && particle->elapsed>=duration+1) {
+            const Point end=charge_add(center,charge_jitter(20));
+            const Point tangent_end=charge_jitter(20);
+            charge_path(particle,duration,charge.middle[n],end,charge.tangent[n],tangent_end);
+            charge.phase[n]=2;
+        }
+        ++active;
+    }
+    if(active==0)return true;
+    charge.previous=charge.time;
+    charge.fraction+=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
+    charge.time=int(charge.fraction);
+    return false;
+}
+void extra_charge_label(AnmVm* vm,int label) {
+    if(label!=1)return;
+    auto& charge=*static_cast<Charge*>(vm->callback_object);
+    charge.previous=charge.time;
+    charge.fraction+=300*(stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale);
+    charge.time=int(charge.fraction);
+}
+void extra_charge_free(AnmVm* vm) {
+    auto* charge=static_cast<Charge*>(vm->callback_object);
+    for(auto* particle:charge->particles)if(particle) {
+        // 4058c0 marks particles deleted; the ANM pass reclaims them later.
+        particle->script_cursor=-1;particle->flags2&=~1u;
+        anm_manage_vm(particle,nullptr);
+    }
+    delete charge;vm->callback_object=nullptr;vm->callback_index=0;
+}
+
+void extra_aura_free(stage::Enemy& enemy) {
+    delete enemy.aura;
+    enemy.aura = nullptr;
+}
+
+void extra_aura_set(stage::Enemy& enemy, float radius, uint32_t color) {
+    extra_aura_free(enemy);
+    enemy.aura_target = radius;
+    enemy.aura_radius = 16;
+    enemy.aura_color = color;
+    enemy.aura_phase_x = enemy.aura_phase_y = 0;
+    if (radius > 0) enemy.aura = new DistortionMesh(17);
+}
+
+void extra_aura_update(stage::Enemy& enemy) {
+    if (!enemy.aura) return;
+    auto& mesh = *enemy.aura;
+    const float radius = enemy.aura_radius;
+    if (radius < enemy.aura_target) enemy.aura_radius += stage::g_speed_scale * 2;
+    const float diameter = radius + radius + 40;
+    mesh.set_rectangle(enemy.x - radius - 20, enemy.y - radius - 20, diameter, diameter);
+
+    const float width = 640 * gfx_render_scale(), height = 480 * gfx_render_scale();
+    const float left = (width - 384) * 0.5f, top = (height - 448) * 0.5f;
+    const float cx = width * 0.5f + enemy.x, cy = top + enemy.y;
+    const float radius_sq = radius * radius;
+    float phase_x = enemy.aura_phase_x, phase_y = enemy.aura_phase_y;
+    for (auto& vertex : mesh.vertices) {
+        float sx = vertex.x, sy = vertex.y;
+        float direction[3] = {sx - cx, sy - cy, -enemy.z};
+        const float inside = radius_sq - (direction[1]*direction[1] + direction[0]*direction[0]);
+        if (inside >= 0) {
+            const float weight = inside / radius_sq;
+            vertex.color = 0xff000000u;
+            for (int shift : {0, 8, 16}) {
+                const int component = (enemy.aura_color >> shift) & 255;
+                vertex.color |= uint32_t(255.0f - float(255 - component) * weight) << shift;
+            }
+            distortion_displace(vertex, direction, weight, phase_x, phase_y);
+        } else {
+            vertex.color = 0x00ffffffu;
+        }
+        phase_x = angle(phase_x + pi/32);
+        phase_y = angle(phase_y - pi/64);
+        if (sx <= left) vertex.x = sx = left + 1;
+        else if (sx >= left + 384) vertex.x = sx = left + 383;
+        if (sy <= top) vertex.y = sy = top + 1;
+        else if (sy >= top + 448) vertex.y = sy = top + 447;
+        vertex.u = std::max(0.f, sx / width);
+        vertex.v = std::max(0.f, sy / height);
+    }
+    enemy.aura_phase_x = angle(enemy.aura_phase_x + stage::g_speed_scale * (pi/16));
+    enemy.aura_phase_y = angle(enemy.aura_phase_y + stage::g_speed_scale * (pi/32));
+}
