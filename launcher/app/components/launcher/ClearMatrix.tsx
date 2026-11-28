@@ -1,6 +1,7 @@
 import {useState, type CSSProperties, type ReactNode} from 'react';
 import {Check, Dot} from 'lucide-react';
-import {PRODUCT_GAMES, multiplayerConfigForProduct, multiplayerProductIdForGame, type GameId} from '../../../src/contracts/product-catalog.mts';
+import {PRODUCT_GAMES, type GameId} from '../../../src/contracts/product-catalog.mts';
+import {gameLoadouts} from '../../models/game-loadouts';
 import {type SaveProgress} from '../../services/cloud-saves';
 import {Button} from '../../ui/button';
 import {ChoiceGroup, ChoiceItem} from '../../ui/choice-group';
@@ -39,11 +40,6 @@ function hasDifficulty(game: GameId, difficulty: SaveProgress['difficulty']) {
   if (difficulty === 'phantasm') return game === 'th07';
   if (difficulty === 'overdrive') return game === 'th20';
   return true;
-}
-
-function gameLoadouts(game: GameId) {
-  const product = multiplayerProductIdForGame(game);
-  return product ? multiplayerConfigForProduct(product)?.loadouts ?? [] : [];
 }
 
 function groupProgress(game: GameId, progress: readonly SaveProgress[]) {
