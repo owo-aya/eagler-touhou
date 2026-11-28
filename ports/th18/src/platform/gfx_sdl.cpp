@@ -694,7 +694,8 @@ bool interpolate(float alpha) {
     for (auto& [key, d] : depth_copies)
         if (d.tick == tick)
             copy_surface(base[0], work[0], d.base, d.work);
-    previous_weight = 1 - alpha;
+    // The Launcher predicts from the current tick by at most one logic frame.
+    previous_weight = -alpha;
     for (const Command& c : commands) {
         c.pipeline.apply();
         draw_target = work_image(draw_target);

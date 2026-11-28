@@ -22,7 +22,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\ports\th18\portable\prepar
 
 `build-web.cmd` 使用 `toolchains/emsdk/` 中已激活的 Emscripten 7.0.0、CMake 和 Ninja。SDL 3.4.2 和 FreeType 2.15.0 优先使用 `toolchains/sdl/SDL3-3.4.2-src/` 和 `toolchains/freetype/freetype-2.15.0/` 的源码，缺少的库由 CMake 在首次配置时按固定提交下载。上游分发目录为 `ports/th18/build/web/dist/`，入口是 `th18.html`。
 
-SDL 在浏览器动画帧回调中以 60 Hz 推进游戏逻辑。高刷呈现复用该逻辑帧已经提交的顶点和绘图状态，在独立的颜色、深度及 `@R` 表面中绘制。连续两帧的同一 ANM 实例可插值，出生、脚本重新绑定、瞬移与场景切换时直接绘制当前姿态。启动器的 `limitPresentationTo60` 关闭额外呈现。键盘事件由画布进入 SDL 和原按键映射。WebGL 2 使用 GLES 3 着色器，上传时把原版像素转换为对应的 RGBA8、RGBA4 或 RGB565。
+SDL 在浏览器动画帧回调中以 60 Hz 推进游戏逻辑。高刷呈现复用该逻辑帧已经提交的顶点和绘图状态，在独立的颜色、深度及 `@R` 表面中绘制。同一 ANM 实例连续两帧的位移用于从当前位置向前预测，最多一帧。出生、脚本重新绑定、瞬移与场景切换时直接绘制当前姿态。启动器的 `limitPresentationTo60` 关闭额外呈现。键盘事件由画布进入 SDL 和原按键映射。WebGL 2 使用 GLES 3 着色器，上传时把原版像素转换为对应的 RGBA8、RGBA4 或 RGB565。
 
 `portable/web/serve.py` 为 Wasm 线程设置跨源隔离响应头，并从主项目 `toolchains/game18/` 提供本机的 `th18.dat`、`thbgm.dat` 和字体。设置、成绩与录像写入 IndexedDB 挂载的 `/savesth18`，下次启动时恢复。
 
