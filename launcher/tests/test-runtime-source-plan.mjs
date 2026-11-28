@@ -81,6 +81,7 @@ try {
       plans.push(plan);
     }
   }
+  assert.equal(plans.length, 36);
   const th18 = plans.filter(plan => plan.game === 'th18');
   assert.deepEqual(th18.map(plan => plan.variant), ['normal']);
   assert.equal(th18[0].features.thprac, true);
