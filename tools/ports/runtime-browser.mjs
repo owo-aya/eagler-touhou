@@ -9,6 +9,7 @@ import {runWithReport} from '../testing/cli-report.mjs';
 import {runtimeTestTargets,selectRuntimeInputs,resultCoverage,runtimeTargetKey} from './runtime-targets.mjs';
 import {PRODUCT_GAMES} from '../../common/contracts/product-catalog.mjs';
 import {gamepadProbeBundle,prepareVirtualGamepad,bindProtocolHostGamepad,probeNativeGamepad} from './gamepad-probe.mjs';
+import * as th18 from './th18-runtime-browser.mjs';
 
 const argument=name=>process.argv.find(value=>value.startsWith(`--${name}=`))?.slice(name.length+3);
 if(!argument('output'))throw Error('Required: --manifest=private-inputs.json --output=directory');
@@ -37,6 +38,9 @@ const routes=new Map();
 for(const [name,file] of Object.entries(config.shared??{}))routes.set(`/shared/${name}`,resolve(file));
 const server=createServer(async(request,response)=>{
   try{
+    // A threaded Wasm player and its same-origin test host must both be isolated.
+    response.setHeader('Cross-Origin-Opener-Policy','same-origin');
+    response.setHeader('Cross-Origin-Embedder-Policy','require-corp');
     const url=new URL(request.url,'http://localhost');
     if(url.pathname==='/favicon.ico'){response.writeHead(204).end();return;}
     const selected=config.targets.find(target=>url.pathname===`/host/${target.id}`);
@@ -138,9 +142,12 @@ try{
       });
       await check('physical-keyboard-path',['INPUT-01'],async()=>{
         await frame.locator('canvas').first().focus();
-        for(let i=0;i<(target.game==='th20'?28:12);i++)await key('KeyZ','z',90);
-        await key('ControlLeft','Control',17,1600);
-        await page.waitForTimeout(1600);
+        if(target.game==='th18')await th18.enterStage(frame,key);
+        else {
+          for(let i=0;i<(target.game==='th20'?28:12);i++)await key('KeyZ','z',90);
+          await key('ControlLeft','Control',17,1600);
+          await page.waitForTimeout(1600);
+        }
         const stage=await inspect();record.observations.afterKeyboard=stage;
         await page.screenshot({path:resolve(output,target.id+'-keyboard.png')});
         return stage;
@@ -155,6 +162,7 @@ try{
         await key('KeyR','r',82);await page.waitForTimeout(1000);
         const afterRestartKey=await inspect();await page.screenshot({path:resolve(output,target.id+'-after-restart-key.png')});
         record.observations.restart={paused,afterRestartKey};
+        if(target.game==='th18')record.observations.restart.afterConfirmation=await th18.confirmRestart(frame,key,paused);
         if(target.game==='th09'){
           assert.notEqual(afterRestartKey.state?.session?.[1],paused.state?.session?.[1],
             'TH09 remains at the paused native frame after the required R restart');
@@ -179,6 +187,7 @@ try{
         const fatal=await page.evaluate(()=>events.filter(event=>['error','abort'].includes(event.event)));
         assert.deepEqual(fatal,[]);assert.deepEqual(record.httpErrors,[]);assert.deepEqual(record.consoleErrors,[]);return true;
       });
+      if(target.game==='th18')await check('quit-through-title',['RUNTIME-04'],()=>th18.leaveGame(page,frame,key));
       await check('reload-storage-and-epoch',['SAVE-03','SAVE-04','RUNTIME-01'],async()=>{
         await page.evaluate(()=>rpc('sync'));
         const listed=(await page.evaluate(()=>rpc('list'))).files;
