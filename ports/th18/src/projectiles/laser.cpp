@@ -458,6 +458,15 @@ void axis_collision(Laser& l,bool query) {
     }
 }
 
+void scale_axis_sprite(Laser& laser) {
+    AnmVm& body = *laser.body;
+    const auto& sprite = anm_manager()->resources[body.anm_table_index]->sprites[body.sprite_id];
+    // 44a4f0 / 44cae0: +38 is the atlas width, +34 is the atlas height.
+    body.flags2 |= 8u;
+    body.scale_x = laser.width / sprite.width;
+    body.scale_y = laser.length / sprite.height;
+}
+
 bool update_line(Laser& l) {
     line_extras(l);
     if(l.length<l.line.max_length)l.length=std::min(l.length+l.speed*stage::g_speed_scale,l.line.max_length);
@@ -478,8 +487,7 @@ bool update_line(Laser& l) {
     const float timer_step=stage::g_speed_scale>0.99f && stage::g_speed_scale<1.01f?1.0f:stage::g_speed_scale;
     if(int(l.outside)>0)l.outside-=timer_step;if(int(l.delay)>0)l.delay-=timer_step;
     axis_collision(l,false);
-    l.body->flags2|=8u;
-    l.body->scale_x=l.width/l.body->sprite_h;l.body->scale_y=l.length/l.body->sprite_w;
+    scale_axis_sprite(l);
     anm_vm_update_self(l.body);
     if(l.traveled==0)anm_vm_update_self(l.start);
     anm_vm_update_self(l.tip);
@@ -538,8 +546,7 @@ bool update_infinite(Laser& l) {
     case 5:if(l.wave1>=a.shrink)return true;else l.width=a.max_width-l.wave_frac*a.max_width/a.shrink;break;
     }
     if(l.state==4 || l.state==2)axis_collision(l,false);
-    l.body->flags2|=8u;
-    l.body->scale_x=l.width/l.body->sprite_h;l.body->scale_y=l.length/l.body->sprite_w;
+    scale_axis_sprite(l);
     anm_vm_update_self(l.body);if(l.traveled==0)anm_vm_update_self(l.start);
     return false;
 }

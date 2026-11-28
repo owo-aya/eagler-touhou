@@ -139,8 +139,7 @@ void draw_row(const ReplayMenu* menu, int slot, const ReplayInfo* info,
                          "User  -------- --/--/-- --:-- ------  ------- --- ---%%"), slot + 1);
         return;
     }
-    // 457d8c / 4681cf / 46ac8e call 49b739, which is _gmtime32 over the low 32 bits.
-    const std::tm time = replay_gmtime32(info->date);
+    const std::tm time = record_local_time(info->date);
     const char* name = menu->page == ReplayPage::Name ? "        " : info->name;
     const bool spell = (info->mode_flags & 2) != 0;
     if (in_game) {
@@ -314,6 +313,8 @@ void replay_menu_render(ReplayMenu* menu) {
     text_set_alignment(1, 1);
     text_set_size(1.0f, 1.0f);
     const bool in_game = menu->mode == ReplayMenuMode::InGameSave;
+    // 468130 / 46ac00 own the title pages. 458090 owns the in-game shadow state.
+    if (!in_game) text_set_shadow(true);
     if (menu->page == ReplayPage::Slots) {
         for (int row = 0; row < 25; ++row) {
             const int slot = menu->bank * 25 + row;
@@ -362,4 +363,5 @@ void replay_menu_render(ReplayMenu* menu) {
         }
     }
     text_set_color(0xffffffff);
+    if (!in_game) text_set_shadow(false);
 }

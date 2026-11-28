@@ -868,7 +868,7 @@ void replay_save(int32_t slot, const char* name, bool partial) {
 
     const char* players[] = {"Reimu ", "Marisa", "Sakuya", "Sanae "};
     const char* difficulties[] = {"Easy   ", "Normal ", "Hard   ", "Lunatic", "Extra  "};
-    const std::tm utc = replay_gmtime32(g_info.date); // 4623e7: 49b739 is _gmtime32.
+    const std::tm local = record_local_time(g_info.date);
     char stage_text[64];
     if (g_info.last_stage >= 8)
         std::snprintf(stage_text, sizeof(stage_text), "%s", first_stage == 7 ? "Extra Stage Clear" : "Stage All Clear");
@@ -884,7 +884,7 @@ void replay_save(int32_t slot, const char* name, bool partial) {
         "\x83\x8a\x83\x76\x83\x8c\x83\x43\x83\x74\x83\x40\x83\x43\x83\x8b\x8f\xee\x95\xf1\r\n"
         "Version 1.00a\r\nName %s\r\nDate %02d/%02d/%02d %02d:%02d\r\n"
         "Chara %s\r\nRank %s\r\n%s\r\nScore %d\r\nSlow Rate %2.2f\r\n",
-        g_info.name, utc.tm_year % 100, utc.tm_mon + 1, utc.tm_mday, utc.tm_hour, utc.tm_min,
+        g_info.name, local.tm_year % 100, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min,
         players[g_info.player + g_info.shot], difficulties[g_info.difficulty], stage_text,
         static_cast<int32_t>(g_info.score), g_info.slow_rate);
     append_user(file, 0, text);

@@ -46,6 +46,7 @@
 #include "stage/extra_effects.h"
 #include "stage/hud.h"
 #include "stage/background.h"
+#include "stage/distortion_mesh.h"
 #include "storage/storage.h"
 
 static void draw_clear_bonus();
@@ -800,6 +801,7 @@ ThreadStatus session_update(void* ctx) {
             s->ending_frame = 0;
         }
     }
+    distortion_update_composites(); // 443860 advances the four standalone ANM VMs here.
     ++g_status.counter_00c;++g_status.counter_010;++g_status.counter_014;
     *reinterpret_cast<int32_t*>(reinterpret_cast<uint8_t*>(g_player)+0x47984)=*reinterpret_cast<const int32_t*>(static_cast<const uint8_t*>(g_player->sht)+0x28);
     s->field00c=s->event_timer;
