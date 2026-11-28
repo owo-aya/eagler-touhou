@@ -218,6 +218,7 @@ try{
       });
       if(target.game==='th18')await check('workbench-stage-playback',['REPLAY-01','REPLAY-04'],async()=>{
         const previous=record.checks.find(check=>check.id==='touch-replay-round-trip').observation;
+        record.priorSessionEvents.push(...await page.evaluate(()=>events));
         await page.goto(`http://127.0.0.1:${server.address().port}/host/${target.id}?epoch=3`);
         await page.waitForFunction(()=>events.some(e=>e.event==='ready'&&e.epoch===3),null,{timeout:120000});
         frame=page.frames().find(frame=>frame.url().includes(`/runtime/${target.id}/`));
