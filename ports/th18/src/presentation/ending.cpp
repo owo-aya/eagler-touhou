@@ -1,5 +1,6 @@
 #include "presentation/ending.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -7,6 +8,7 @@
 #include "core/app.h"
 #include "core/game_session.h"
 #include "core/input.h"
+#include "dev/compare.h"
 #include "core/thread.h"
 #include "gameplay/score_data.h"
 #include "platform/gfx.h"
@@ -20,7 +22,7 @@
 namespace {
 struct Ending {
     AppWorker worker;
-    volatile bool loading;
+    std::atomic<bool> loading;
     int loading_slot;
     const char* loading_name;
     Thread* logic;
@@ -127,11 +129,16 @@ void decode_line(const uint8_t* input, char* output) {
 // 42be70: return true only when the script itself ends.
 unsigned load_picture_resource(void* context) {
     auto* ending = static_cast<Ending*>(context);
-    ending->resources[ending->loading_slot] = anm_get(20 + ending->loading_slot, ending->loading_name);
-    ending->loading = false;
-    text_loading_stop();
+    if (compare_load_enter()) {
+        ending->resources[ending->loading_slot] = anm_get(20 + ending->loading_slot, ending->loading_name);
+        ending->loading = false;
+        text_loading_stop();
+    } else {
+        ending->loading = false;
+    }
     ending->worker.working = 0;
     ending->worker.done = 1;
+    compare_load_leave();
     return 0;
 }
 
@@ -378,5 +385,6 @@ void ending_finish_fade_shutdown() {
     }
 }
 
+bool ending_compare_loading() { return g_ending && g_ending->loading; }
 bool ending_active() {return g_ending!=nullptr;}
 bool ending_finished() {return g_ending->finished;}

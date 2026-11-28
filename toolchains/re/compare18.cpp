@@ -44,8 +44,8 @@ struct Original {
     bool stepping_tf = false;
     DWORD held_thread = 0;
     std::vector<std::pair<Hook*, DWORD>> deferred;
-    DWORD stage_loader = 0, title_loader = 0;
-    bool loader_parked = false, title_loader_parked = false;
+    DWORD stage_loader = 0, ui_loader = 0;
+    bool loader_parked = false, ui_loader_parked = false;
     bool upload_active = false, main_parked = false;
     CONTEXT upload_context{};
     std::vector<HANDLE> suspended;
@@ -703,15 +703,21 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
     } else if (address == kStageLoaderEntry) {
         original.stage_loader = thread_id;
     } else if (address == kTitleLoaderEntry && original.started) {
-        original.title_loader = thread_id;
+        original.ui_loader = thread_id;
     } else if (address == kResourcePollBegin) {
         const uint32_t session = word(kSessionPointer);
+        const uint32_t ending_owner = word(0x4cf2cc);
+        // 42bb30 passes the owner's +14 interpreter to 42be70.
+        const uint32_t ending = ending_owner ? word(ending_owner + 0x14) : 0;
+        const bool ending_pending = ending && (word(ending + 0x74) & 4);
         const bool title_pending = original.started && title_load_pending();
         if (!original.upload_active && original.started &&
-            ((session && (word(session + 0xb0) & 4)) || title_pending)) {
+            ((session && (word(session + 0xb0) & 4)) || title_pending || ending_pending)) {
             // 464cb0 publishes this ID before the following A1, including
             // when the new worker has not reached its entry hook yet.
-            if (title_pending) original.title_loader = word(word(kMenuPointer) + 0x5d84);
+            if (title_pending) original.ui_loader = word(word(kMenuPointer) + 0x5d84);
+            // Ending opcode 7 publishes its AppWorker at +d0 before this A1.
+            if (ending_pending) original.ui_loader = word(ending + 0xd8);
             original.upload_active = true;
             original.upload_context = ctx;
             original.upload_context.Eip = kResourcePollBegin;
@@ -720,16 +726,16 @@ bool handle_hook(Hook* hook, DEBUG_EVENT& e, DWORD thread_id) {
                 ResumeThread(original.threads.at(original.stage_loader));
                 original.loader_parked = false;
             }
-            if (original.title_loader_parked) {
-                ResumeThread(original.threads.at(original.title_loader));
-                original.title_loader_parked = false;
+            if (original.ui_loader_parked) {
+                ResumeThread(original.threads.at(original.ui_loader));
+                original.ui_loader_parked = false;
             }
         }
     } else if (address == kResourcePollEnd && original.upload_active) {
         // Session loading bit 4 survives a real failure (which also sets bit 8).
         // AppWorker::working covers creation before the entry hook; its thread
         // ID keeps the service active until the worker has actually exited.
-        if (original.stage_loader || original.title_loader || word(0x4cd894) != 0) {
+        if (original.stage_loader || original.ui_loader || word(0x4cd894) != 0) {
             // 486880 waits for this main-thread upload loop.
             // 4424e0 also waits at 443166 for the BGM request queue to drain.
             // Run its native processor only with a pending request, returning
@@ -864,9 +870,9 @@ bool next_original() {
         } else if (e.dwDebugEventCode == CREATE_THREAD_DEBUG_EVENT) {
             original.threads[e.dwThreadId] = e.u.CreateThread.hThread;
         } else if (e.dwDebugEventCode == EXIT_THREAD_DEBUG_EVENT) {
-            if (e.dwThreadId == original.stage_loader || e.dwThreadId == original.title_loader) {
+            if (e.dwThreadId == original.stage_loader || e.dwThreadId == original.ui_loader) {
                 if (e.dwThreadId == original.stage_loader) original.stage_loader = 0;
-                if (e.dwThreadId == original.title_loader) original.title_loader = 0;
+                if (e.dwThreadId == original.ui_loader) original.ui_loader = 0;
                 if (original.main_parked) {
                     ResumeThread(original.threads.at(original.process.dwThreadId));
                     original.main_parked = false;
@@ -915,7 +921,7 @@ bool next_original() {
                         original.loader_parked = true;
                     } else if (completed == kTitleLoaderEntry && original.started && !original.upload_active) {
                         SuspendThread(original.threads.at(thread_id));
-                        original.title_loader_parked = true;
+                        original.ui_loader_parked = true;
                     }
                     // Another thread may already have trapped before SuspendThread
                     // took effect. Its event was continued while that thread stayed
@@ -1305,13 +1311,14 @@ bool compare(bool report = true) {
     return false;
 }
 
+auto first_input_after(uint32_t tick) {
+    return std::upper_bound(options.steps.begin(), options.steps.end(), tick,
+        [](uint32_t time, const InputStep& step) { return time < step.tick; });
+}
+
 uint32_t scheduled_input(uint32_t tick) {
-    const InputStep* selected = nullptr;
-    for (const auto& step : options.steps) {
-        if (step.tick <= tick && (!selected || step.tick >= selected->tick))
-            selected = &step;
-    }
-    return selected ? selected->bits : 0;
+    const auto next = first_input_after(tick);
+    return next == options.steps.begin() ? 0 : (next - 1)->bits;
 }
 bool commands(uint32_t& stop_tick) {
     char line[160];
@@ -1328,7 +1335,7 @@ bool commands(uint32_t& stop_tick) {
                 // At an intra-frame checkpoint, current.tick is already N
                 // although original.tick (completed frames) is still N-1.
                 const uint32_t tick = current_original.tick + 1;
-                options.steps.push_back({tick, value});
+                options.steps.insert(first_input_after(tick), {tick, value});
                 if (recording) { std::fprintf(recording, "at %u %08x\n", tick, value); std::fflush(recording); }
                 std::printf("INPUT tick=%u bits=%08x\n", tick, value);
             }
@@ -1379,6 +1386,8 @@ void load_inputs() {
         if (sscanf_s(line, "seed %x", &bits) == 1) options.seed = bits;
         else if (!options.live && sscanf_s(line, "at %u %x", &tick, &bits) == 2) options.steps.push_back({tick, bits});
     }
+    std::stable_sort(options.steps.begin(), options.steps.end(),
+        [](const InputStep& a, const InputStep& b) { return a.tick < b.tick; });
     std::fclose(file);
 }
 void trace_bytes(const void* data, size_t size) {
@@ -1611,6 +1620,11 @@ int run() {
             if (options.limit && original.tick >= options.limit) {
                 std::printf("LIMIT tick=%u stage=%u replay_frame=%u matched=%s\n", original.tick,
                     current_original.fields[FieldStage], current_original.fields[FieldReplayFrame], matched ? "yes" : "no");
+                std::printf("LIMIT_STATE app=%u/%u menu=%d/%d substate=%d/%d replay_end=%u/%u\n",
+                    current_original.fields[FieldState], current_candidate.fields[FieldState],
+                    int(current_original.fields[FieldMenuState]), int(current_candidate.fields[FieldMenuState]),
+                    int(current_original.fields[FieldMenuSubstate]), int(current_candidate.fields[FieldMenuSubstate]),
+                    current_original.replay_end_open, current_candidate.replay_end_open);
                 return (options.observe ? difference_seen : !matched) ? 1 : 0;
             }
             pause = (!matched && !options.observe) || (stop_tick && original.tick >= stop_tick);
