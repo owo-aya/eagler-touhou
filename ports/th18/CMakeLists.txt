@@ -17,9 +17,19 @@ endif()
 if(TH18_PLATFORM STREQUAL "web")
     add_compile_options(-pthread)
     enable_language(C)
+    include(FetchContent)
     set(SDL3_SOURCE_DIR "" CACHE PATH "SDL3 source used by the Web target")
     set(SDL_PTHREADS ON)
-    add_subdirectory("${SDL3_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sdl" EXCLUDE_FROM_ALL)
+    set(SDL_TEST_LIBRARY OFF)
+    if(SDL3_SOURCE_DIR)
+        add_subdirectory("${SDL3_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sdl" EXCLUDE_FROM_ALL)
+    else()
+        # SDL 3.4.2
+        FetchContent_Declare(th18_sdl URL
+            https://codeload.github.com/libsdl-org/SDL/tar.gz/683181b47cfabd293e3ea409f838915b8297a4fd)
+        FetchContent_MakeAvailable(th18_sdl)
+        set(SDL3_SOURCE_DIR "${th18_sdl_SOURCE_DIR}")
+    endif()
 endif()
 
 set(TH18_SOURCES
@@ -91,7 +101,14 @@ if(TH18_PLATFORM STREQUAL "sdl" OR TH18_PLATFORM STREQUAL "web")
     set(FT_DISABLE_HARFBUZZ ON)
     set(FT_DISABLE_BROTLI ON)
     set(FT_DISABLE_HVF ON)
-    add_subdirectory("${FREETYPE_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/freetype" EXCLUDE_FROM_ALL)
+    if(TH18_PLATFORM STREQUAL "web" AND NOT FREETYPE_SOURCE_DIR)
+        # FreeType 2.15.0
+        FetchContent_Declare(th18_freetype URL
+            https://codeload.github.com/freetype/freetype/tar.gz/37515cf56ba3349656049edbed89ffc6f6466f2d)
+        FetchContent_MakeAvailable(th18_freetype)
+    else()
+        add_subdirectory("${FREETYPE_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/freetype" EXCLUDE_FROM_ALL)
+    endif()
     target_compile_options(freetype PRIVATE "$<$<C_COMPILER_ID:MSVC>:/utf-8>")
     list(APPEND TH18_SOURCES src/platform/sdl_main.cpp src/platform/sdl_app.cpp
         src/platform/sdl_input.cpp src/platform/gfx_sdl.cpp src/platform/audio_sdl.cpp src/platform/text_freetype.cpp)
@@ -130,8 +147,26 @@ if(TH18_PLATFORM STREQUAL "web")
         -sEXPORT_NAME=createTH18
         -sINVOKE_RUN=0
         -sFORCE_FILESYSTEM=1
-        -sEXPORTED_RUNTIME_METHODS=FS,callMain,UTF8ToString
+        -lidbfs.js
+        -sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain,UTF8ToString
         -sENVIRONMENT=web,worker)
+
+    set(web_dist "${CMAKE_CURRENT_BINARY_DIR}/dist")
+    foreach(asset IN ITEMS index.html game.css game.mjs launcher.mjs directory-keyboard.mjs direct-input-bridge.mjs)
+        configure_file("portable/web/${asset}" "${web_dist}/${asset}" COPYONLY)
+    endforeach()
+    foreach(license IN ITEMS FreeType.txt libogg.txt libvorbis.txt stb_image.txt Bochs-FSIN.txt)
+        configure_file("portable/licenses/${license}" "${web_dist}/licenses/${license}" COPYONLY)
+    endforeach()
+    configure_file("${SDL3_SOURCE_DIR}/LICENSE.txt" "${web_dist}/licenses/SDL3.txt" COPYONLY)
+    configure_file(src/numeric/bochs/COPYING.LGPL "${web_dist}/licenses/Bochs-LGPL.txt" COPYONLY)
+    configure_file(src/numeric/bochs/softfloat3e/COPYING.txt "${web_dist}/licenses/SoftFloat3e.txt" COPYONLY)
+    add_custom_target(th18_web_dist ALL
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${web_dist}/runtime"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:th18>" "$<TARGET_FILE_DIR:th18>/th18.wasm" "${web_dist}/runtime"
+        DEPENDS th18
+        VERBATIM)
 elseif(TH18_PLATFORM STREQUAL "sdl")
     target_compile_definitions(th18 PRIVATE TH18_SDL)
     target_link_libraries(th18 PRIVATE SDL3::SDL3 opengl32 freetype)
