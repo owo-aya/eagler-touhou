@@ -9,6 +9,38 @@ namespace {
 thread_local uint16_t control_word = 0x027f;
 thread_local softfloat_status_t status = {0, 0x3f, 0, false, false, 64, 0};
 
+struct SinCosEntry {
+    uint32_t angle_bits;
+    uint16_t control;
+    int16_t incoming_flags, outgoing_flags;
+    bool valid, out_of_range;
+    floatx80 sine, cosine;
+};
+
+// Sprite corners, rotation matrices and polar motion repeatedly request the
+// same FSINCOS. Keep the extended results: callers multiply before storing to
+// float. FINIT and FLDCW can change the status between otherwise equal angles.
+const SinCosEntry& sincos_result(float angle) {
+    static thread_local SinCosEntry entries[4096]{};
+    const uint32_t bits = std::bit_cast<uint32_t>(angle);
+    const uint32_t key = bits ^ (bits >> 16) ^ control_word ^ (uint32_t(status.softfloat_exceptionFlags) << 12);
+    auto& entry = entries[(key * 0x9e3779b1u) >> 20];
+    if (entry.valid && entry.angle_bits == bits && entry.control == control_word &&
+        entry.incoming_flags == status.softfloat_exceptionFlags) {
+        status.softfloat_exceptionFlags = entry.outgoing_flags;
+        return entry;
+    }
+    entry.angle_bits = bits;
+    entry.control = control_word;
+    entry.incoming_flags = status.softfloat_exceptionFlags;
+    const auto input = f32_to_extF80(bits, &status);
+    entry.out_of_range = fsincos(input, &entry.sine, &entry.cosine, status) != 0;
+    if (entry.out_of_range) entry.cosine = input; // FSINCOS leaves ST0 unchanged.
+    entry.outgoing_flags = status.softfloat_exceptionFlags;
+    entry.valid = true;
+    return entry;
+}
+
 floatx80 multiply_memory_float(floatx80 value, uint32_t memory) {
     if ((memory & 0x7fffffffU) > 0x7f800000U) {
         // FMUL m32 chooses between the original NaNs before quieting them.
@@ -68,36 +100,27 @@ void x87_multiply_add(float value, float scale, float addend, float* result) {
 }
 
 void x87_sincos(float angle, float* cosine, float* sine) {
-    const auto input = f32_to_extF80(std::bit_cast<uint32_t>(angle), &status);
-    floatx80 sin_value, cos_value;
-    if (fsincos(input, &sin_value, &cos_value, status) != 0) {
-        *cosine = std::bit_cast<float>(extF80_to_f32(input, &status));
+    const auto& pair = sincos_result(angle);
+    *cosine = std::bit_cast<float>(extF80_to_f32(pair.cosine, &status));
+    if (pair.out_of_range) {
         softfloat_raiseFlags(&status, softfloat_flag_invalid);
         *sine = std::bit_cast<float>(0xffc00000U);
     } else {
-        *cosine = std::bit_cast<float>(extF80_to_f32(cos_value, &status));
-        *sine = std::bit_cast<float>(extF80_to_f32(sin_value, &status));
+        *sine = std::bit_cast<float>(extF80_to_f32(pair.sine, &status));
     }
 }
 
 void x87_polar_axes(float angle, float x_scale, float y_scale, float* x, float* y) {
-    const auto input = f32_to_extF80(std::bit_cast<uint32_t>(angle), &status);
-    floatx80 sine, cosine;
-    const int out_of_range = fsincos(input, &sine, &cosine, status);
-    if (out_of_range != 0) {
-        // FSINCOS leaves ST0 unchanged for |angle| >= 2^63. The second
-        // multiply then encounters the empty stack in this two-result caller.
-        cosine = input;
-    }
+    const auto& pair = sincos_result(angle);
     *x = std::bit_cast<float>(extF80_to_f32(
-        multiply_memory_float(cosine, std::bit_cast<uint32_t>(x_scale)), &status));
-    if (out_of_range != 0) {
+        multiply_memory_float(pair.cosine, std::bit_cast<uint32_t>(x_scale)), &status));
+    if (pair.out_of_range) {
         // An empty ST0 produces indefinite regardless of the memory operand.
         softfloat_raiseFlags(&status, softfloat_flag_invalid);
         *y = std::bit_cast<float>(0xffc00000U);
     } else {
         *y = std::bit_cast<float>(extF80_to_f32(
-            multiply_memory_float(sine, std::bit_cast<uint32_t>(y_scale)), &status));
+            multiply_memory_float(pair.sine, std::bit_cast<uint32_t>(y_scale)), &status));
     }
 }
 

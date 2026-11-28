@@ -150,12 +150,9 @@ static BX_CPP_INLINE float128_t f128_xorsign(float128_t v, int neg)
  * Three cases by the exponent of |x|:
  *   |x| < 1/2   : |x| is already below pi/4 - r = x, n = 0, no fold.
  *   |x| in [1/2,2) : at most one pi/2 fits - subtract it once if  x >= pi/2.
- *   |x| >= 2    : full remainder.  A restoring bit-serial division of
- *                 (aSig << expDiff) << 64  by pi/2 yields the quotient bits
- *                 (only the low ones matter) and the 128-bit remainder.
- *                 The callers reject |x| >= 2^63, so  aSig << expDiff < 2^126
- *                 is below pi/2: the upper 128 dividend bits produce no
- *                 quotient bits and only the low 64 (zero) bits are iterated.
+ *   |x| >= 2    : first reduce the significand as for an exponent of zero,
+ *                 then consume the expDiff trailing zero bits by restoring
+ *                 division. Only the low quotient bits matter.
  *
  * Then the fold: the raw remainder is in [0, pi/2); if it exceeds pi/4 replace
  * it with pi/2 - remainder (now in (0, pi/4]), remember that r is negative,
@@ -177,28 +174,20 @@ static int sincos_reduce(Bit32s aExp, Bit64u aSig, float128_t &r, int &rNeg, sof
         return 0;
     }
 
-    if (expDiff <= 0) {
-        /* |x| in [1/2, 2) : at most one pi/2 to subtract */
-        rem = MAKE128U(aSig, 0) >> ((expDiff == 0) ? 0 : 1);   /* x on the /2^127 scale */
-        if (rem >= pi2) {
-            rem -= pi2;
-            q = 1;
-        }
+    /* Before aSig reaches the high 64 bits all quotient bits are zero:
+       pi/2 has bit 127 set. At that point at most one pi/2 fits. */
+    rem = MAKE128U(aSig, 0) >> (expDiff < 0 ? 1 : 0);
+    if (rem >= pi2) {
+        rem -= pi2;
+        q = 1;
     }
-    else {
-        /* |x| >= 2 : bit-serial truncated remainder.  Dividend is
-           (aSig << expDiff) << 64  (so that quotient = x / (pi/2) on the
-           /2^127 scale), divisor is pi/2.  The upper 128 dividend bits
-           (aSig << expDiff) are below pi/2 and become the initial remainder. */
-        rem = (Bit128u) aSig << expDiff;
-        for (int idx = 0; idx < 64; idx++) {
-            Bit64u carry = GET128H(rem) >> 63;
-            rem <<= 1;
-            q <<= 1;
-            if (carry || rem >= pi2) {
-                rem -= pi2;     /* modulo 2^128, exact when carry is set */
-                q |= 1;
-            }
+    for (int idx = 0; idx < expDiff; idx++) {
+        Bit64u carry = GET128H(rem) >> 63;
+        rem <<= 1;
+        q <<= 1;
+        if (carry || rem >= pi2) {
+            rem -= pi2;     /* modulo 2^128, exact when carry is set */
+            q |= 1;
         }
     }
 
