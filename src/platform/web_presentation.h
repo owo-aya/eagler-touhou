@@ -18,7 +18,7 @@ struct DrawOwner {
 };
 void forget(const AnmVm* vm);
 void discontinuous_move(const AnmVm* vm);
-void begin(bool capture, bool discontinuity);
+void begin(bool capture, bool discontinuity, bool omit_composite = false);
 void end();
-bool interpolate(float alpha);
+void present(bool smooth, float alpha, bool drew_frame);
 }
