@@ -323,16 +323,19 @@ bool gfx_init(void* hwnd) {
 }
 
 void gfx_set_display_mode(bool,int,int) {
+    const auto& cfg = storage_config();
 #ifdef __EMSCRIPTEN__
-    // requestAnimationFrame presents the canvas. Logic has its own 60 Hz clock.
-    interval_one=false;
+    // The simulation runs on its 60 Hz clock. RAF controls presentation only.
+    const bool sixty_hz = true;
+    interval_one = false;
 #else
-    const auto* desktop=SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(platform_sdl_window()));
-    const auto& cfg=storage_config();
-    raster_wait=cfg.data[0x48]==0 && cfg.data[0x4d]==2 && desktop->refresh_rate==60.0f;
-    interval_one=!compare_enabled()&&cfg.data[0x4d]!=3&&desktop->refresh_rate==60.0f;
-    SDL_GL_SetSwapInterval(interval_one?1:0);
+    const auto* desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(platform_sdl_window()));
+    const bool sixty_hz = compare_display_refresh(static_cast<int>(desktop->refresh_rate)) == 60;
+    interval_one = !compare_enabled() && cfg.data[0x4d] != 3 && sixty_hz;
+    SDL_GL_SetSwapInterval(interval_one ? 1 : 0);
 #endif
+    // 473e69/473d36: this also selects the native frame layout for laser cancellation.
+    raster_wait = cfg.data[0x48] == 0 && cfg.data[0x4d] == 2 && sixty_hz;
     reset_pending=true;
 }
 bool gfx_ready() {
