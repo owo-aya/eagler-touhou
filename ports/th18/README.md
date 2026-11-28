@@ -33,4 +33,8 @@ Windows 上的 `portable/prepare-fonts.ps1` 可从本机字体生成原版 GDI �
 
 方向键移动，Z 确定／射击，X 使用符卡，Shift 低速，C 使用主动能力卡，D 切换主动卡，Esc 暂停。游戏记录保持 TH18 的原版格式，录入额外触控位移的录像由 Launcher 导出为 `.rpyx`。
 
+在 Launcher 的游戏选项中启用 thprac 后，可在标题或关卡练习选择页点击练习按钮，或按 Backspace 打开面板。可指定机体、难度、关段、持卡和初始资源。练习条件随录像保存。独立网页默认启用面板。
+
+默认构建按 thprac 的做法，仅用 X、Y 坐标决定 Extra 六符的发弹端点。关闭练习面板仍沿用该规则。编译时指定 `-DTH_ENABLE_THPRAC=OFF` 可对照未接入 thprac 的日文原版。
+
 归属、素材来源及第三方组件的许可证见[项目声明](https://github.com/owo-aya/th18/blob/main/NOTICE.md)与[随附声明](portable/licenses/)。
