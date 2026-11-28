@@ -1,6 +1,6 @@
 # 文档总表
 
-共 671 份可读文档，包含贡献入口、适配说明、服务文档、生成报告、许可证和历史记录。由 `npm run docs:index` 更新。
+共 686 份可读文档，包含贡献入口、适配说明、服务文档、生成报告、许可证和历史记录。由 `npm run docs:index` 更新。
 
 项目说明按当前目录重写；许可证保留原文，生成报告由各自工具更新。原有 498 份 Markdown 的逐篇去向见[旧文档去向](history/INDEX.md)。
 
@@ -61,6 +61,7 @@
 | 作品入口 | [ports/th15/README.md](../ports/th15/README.md) | 東方紺珠伝 TH15 |
 | 作品入口 | [ports/th17-mp/README.md](../ports/th17-mp/README.md) | TH17 MP · 东方鬼形兽联机版 |
 | 作品入口 | [ports/th17/README.md](../ports/th17/README.md) | TH17 · 东方鬼形兽 |
+| 作品入口 | [ports/th18/README.md](../ports/th18/README.md) | TH18 · 東方虹龍洞 ～ Unconnected Marketeers. |
 | 作品入口 | [ports/th19/README.md](../ports/th19/README.md) | 东方兽王园 TH19 |
 | 作品入口 | [ports/th20/README.md](../ports/th20/README.md) | TH20 · 东方锦上京 |
 | 作品适配表 | [ports/th01/ADAPTATION.md](../ports/th01/ADAPTATION.md) | th01 适配检查 |
@@ -88,6 +89,7 @@
 | 作品适配表 | [ports/th15/ADAPTATION.md](../ports/th15/ADAPTATION.md) | th15 适配检查 |
 | 作品适配表 | [ports/th17-mp/ADAPTATION.md](../ports/th17-mp/ADAPTATION.md) | th17 MP 适配检查 |
 | 作品适配表 | [ports/th17/ADAPTATION.md](../ports/th17/ADAPTATION.md) | th17 适配检查 |
+| 作品适配表 | [ports/th18/ADAPTATION.md](../ports/th18/ADAPTATION.md) | th18 适配检查 |
 | 作品适配表 | [ports/th19/ADAPTATION.md](../ports/th19/ADAPTATION.md) | th19 适配检查 |
 | 作品适配表 | [ports/th20/ADAPTATION.md](../ports/th20/ADAPTATION.md) | th20 适配检查 |
 | 作品源码文档 | [ports/th01/README-NETPLAY.md](../ports/th01/README-NETPLAY.md) | 原生移植版 UDP 联机 |
@@ -247,6 +249,10 @@
 | 作品源码文档 | [ports/th15/web/docs/mobile-gpu-diagnostics.md](../ports/th15/web/docs/mobile-gpu-diagnostics.md) | TH15 移动端 GPU 诊断 |
 | 作品源码文档 | [ports/th17-mp/docs/DEVELOPMENT.md](../ports/th17-mp/docs/DEVELOPMENT.md) | TH17 MP 开发指南 |
 | 作品源码文档 | [ports/th17/docs/DEVELOPMENT.md](../ports/th17/docs/DEVELOPMENT.md) | TH17 开发指南 |
+| 作品源码文档 | [ports/th18/docs/DEVELOPMENT.md](../ports/th18/docs/DEVELOPMENT.md) | TH18 开发与验收 |
+| 作品源码文档 | [ports/th18/src/numeric/bochs/README.md](../ports/th18/src/numeric/bochs/README.md) | TH18 x87 arithmetic |
+| 作品源码文档 | [ports/th18/src/platform/stb/README.md](../ports/th18/src/platform/stb/README.md) | stbimage |
+| 作品源码文档 | [ports/th18/tools/replay-verifier/README.md](../ports/th18/tools/replay-verifier/README.md) | TH18 Replay Verifier |
 | 作品源码文档 | [ports/th19/docs/DEVELOPMENT.md](../ports/th19/docs/DEVELOPMENT.md) | TH19 开发与构建 |
 | 作品源码文档 | [ports/th19/docs/REPLAY.md](../ports/th19/docs/REPLAY.md) | 旁观与扩展录像 |
 | 作品源码文档 | [ports/th20/docs/DEVELOPMENT.md](../ports/th20/docs/DEVELOPMENT.md) | TH20 开发指南 |
@@ -488,6 +494,7 @@
 | 历史记录 | [archive/th17-touch-repair-20261107/README.md](../archive/th17-touch-repair-20261107/README.md) | TH17 三人滑动补算 · 2026-11-07 |
 | 历史记录 | [archive/th17-touch-rollback-20261107/README.md](../archive/th17-touch-rollback-20261107/README.md) | TH17 滑动联机与魂魄复活 · 2026-11-07 |
 | 历史记录 | [archive/th17mp-main-beta-20261106/README.md](../archive/th17mp-main-beta-20261106/README.md) | TH17 多人主站测试版 · 2026-11-06 |
+| 历史记录 | [archive/th18-normal-20261129/README.md](../archive/th18-normal-20261129/README.md) | TH18 普通版验收记录 |
 | 历史记录 | [archive/th19-all-shots-20261106/README.md](../archive/th19-all-shots-20261106/README.md) | 19 名角色普通射击检查 |
 | 历史记录 | [archive/th19-audio-20261105/README.md](../archive/th19-audio-20261105/README.md) | TH19 重复音效验收 |
 | 历史记录 | [archive/th19-character-grid-20261106/README.md](../archive/th19-character-grid-20261106/README.md) | Character-grid entrance |
@@ -663,6 +670,14 @@
 | 许可证与声明 | [ports/th17/LICENSE-launcher.txt](../ports/th17/LICENSE-launcher.txt) | GNU GENERAL PUBLIC LICENSE |
 | 许可证与声明 | [ports/th17/THIRD-PARTY-NOTICES.txt](../ports/th17/THIRD-PARTY-NOTICES.txt) | Original game and assets: Team Shanghai Alice / ZUN. |
 | 许可证与声明 | [ports/th17/portable/sdl/third_party/miniaudio.LICENSE](../ports/th17/portable/sdl/third_party/miniaudio.LICENSE) | miniaudio |
+| 许可证与声明 | [ports/th18/portable/licenses/Bochs-FSIN.txt](../ports/th18/portable/licenses/Bochs-FSIN.txt) | // TH18 derivative of Bochs ce43ee8: FSIN/FCOS/FSINCOS; FPTAN is omitted. |
+| 许可证与声明 | [ports/th18/portable/licenses/FreeType.txt](../ports/th18/portable/licenses/FreeType.txt) | The FreeType Project LICENSE |
+| 许可证与声明 | [ports/th18/portable/licenses/UpstreamInput.txt](../ports/th18/portable/licenses/UpstreamInput.txt) | MIT License |
+| 许可证与声明 | [ports/th18/portable/licenses/libogg.txt](../ports/th18/portable/licenses/libogg.txt) | libogg |
+| 许可证与声明 | [ports/th18/portable/licenses/libvorbis.txt](../ports/th18/portable/licenses/libvorbis.txt) | libvorbis |
+| 许可证与声明 | [ports/th18/portable/licenses/stb_image.txt](../ports/th18/portable/licenses/stb_image.txt) | ------------------------------------------------------------------------------ |
+| 许可证与声明 | [ports/th18/portable/licenses/thprac.txt](../ports/th18/portable/licenses/thprac.txt) | MIT License |
+| 许可证与声明 | [ports/th18/src/numeric/bochs/softfloat3e/COPYING.txt](../ports/th18/src/numeric/bochs/softfloat3e/COPYING.txt) | License for Berkeley SoftFloat Release 3e |
 | 许可证与声明 | [ports/th19/portable/sdl/third_party/miniaudio.LICENSE](../ports/th19/portable/sdl/third_party/miniaudio.LICENSE) | miniaudio |
 | 许可证与声明 | [ports/th20/portable/sdl/third_party/miniaudio.LICENSE](../ports/th20/portable/sdl/third_party/miniaudio.LICENSE) | miniaudio |
 | 许可证与声明 | [services/relay/LICENSE](../services/relay/LICENSE) | LICENSE |
