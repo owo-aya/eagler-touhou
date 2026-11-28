@@ -1,5 +1,7 @@
 # TH18 · 東方虹龍洞 ～ Unconnected Marketeers.
 
+[适配检查](ADAPTATION.md) · [开发入口](docs/DEVELOPMENT.md)
+
 本目录是日文 Windows v1.00a 的单人移植。Win32、SDL3 桌面和 Web 共用 `src/` 中的模拟、关卡脚本、录像和存档代码。源码与移植维护历史见[独立仓库](https://github.com/owo-aya/th18)。
 
 ## 在 Eagler Touhou 中构建
