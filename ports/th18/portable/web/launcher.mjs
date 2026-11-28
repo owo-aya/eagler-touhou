@@ -102,8 +102,14 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         keyboard.clear();
         return true;
       case 'touch-controls': {
+        const sensitivity = m.touchSensitivity;
+        if (sensitivity != null) {
+          if (!(Number.isFinite(sensitivity) && sensitivity >= 100 && sensitivity <= 300))
+            throw new Error('TH18 touch sensitivity must be between 100 and 300');
+          options.touchSensitivity = sensitivity;
+        }
         runtime._th18_touch_controls(m.fireEnabled, m.focusEnabled, m.bombSerial, m.escapeSerial,
-          m.joystickX, m.joystickY, m.touchSensitivity ?? options.touchSensitivity ?? 100);
+          m.joystickX, m.joystickY, options.touchSensitivity);
         return true;
       }
       case 'direct-touch':
@@ -141,11 +147,11 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         await install(m.sharedResources);
         await install(m.runtimeResources);
         await install(m.resources);
-        options = m.options ?? {};
+        options = {...m.options, touchSensitivity: Math.max(100, Math.min(300, Number(m.options?.touchSensitivity) || 100))};
         runtime.eaglerOptions = options;
         runtime._th18_touch_config(!!options.touchEnabled,
           Math.max(0, ['touch', 'touch-unlimited', 'joystick', 'joystick-free'].indexOf(options.touchMovementMode)),
-          options.touchSensitivity ?? 100, options.touchFocusMode === 'two-finger',
+          options.touchSensitivity, options.touchFocusMode === 'two-finger',
           !!options.doubleTapBombEnabled, !!options.alwaysHitbox);
         document.documentElement.style.touchAction = options.touchEnabled ? 'none' : '';
         music = m.music;
