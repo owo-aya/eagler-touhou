@@ -71,7 +71,8 @@ set(TH18_SOURCES
 )
 
 if(TH18_PLATFORM STREQUAL "web")
-    list(APPEND TH18_SOURCES src/dev/compare_web.cpp src/platform/web_state.cpp)
+    list(APPEND TH18_SOURCES src/dev/compare_web.cpp src/platform/web_state.cpp src/platform/web_bgm.cpp)
+    set_source_files_properties(src/platform/web_bgm.cpp PROPERTIES COMPILE_OPTIONS "--use-port=vorbis")
 else()
     list(APPEND TH18_SOURCES src/dev/compare.cpp)
 endif()
@@ -114,6 +115,7 @@ if(TH18_PLATFORM STREQUAL "web")
     target_compile_definitions(th18 PRIVATE TH18_SDL)
     target_link_libraries(th18 PRIVATE SDL3::SDL3 freetype)
     target_link_options(th18 PRIVATE
+        --use-port=vorbis
         -pthread
         -sPTHREAD_POOL_SIZE=6
         -sINITIAL_MEMORY=268435456

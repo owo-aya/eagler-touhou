@@ -28,6 +28,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\ports\th18\portable\prepar
 
 已在静音的无窗口 Chromium 用页面键盘从标题进入一面，核对了移动、射击、低速、符卡、暂停和同局恢复。`game.mjs` 的 `gameState()` 可读取菜单、自机、关卡帧和混音状态。
 
+### 本地 OGG 音乐
+
+`python ports/th18/portable/prepare-music.py toolchains/game18` 使用 PATH 中的 `thdat`（Touhou Toolkit）与 `ffmpeg`，按原版 `th18.dat` 内的曲表从 `thbgm.dat` 切出 18 首音乐，输出到本地 `toolchains/game18/bgm-ogg/`。这些曲目只在部署者的素材目录中生成。
+
+本地服务的 `/?music=ogg` 将压缩曲目挂到 `/bgm-ogg/`。游戏按原曲表的样本位置定位和循环，逐块解码到原有的半秒 PCM 缓冲。`/?music=none` 保留音效并跳过音乐下载。直接打开 `/` 则使用原版 `thbgm.dat`。
+
 ## SDL 构建与开发操作
 
 官方 SDL3 3.4.2 VC 开发包放在主项目 `toolchains/sdl/SDL3-3.4.2/`，FreeType 2.15.0 源码放在 `toolchains/freetype/freetype-2.15.0/`。`ports/th18/portable/build-sdl.cmd` 从 Git common-dir 定位依赖，构建到本工作树 `ports/th18/build/sdl/`；`run-sdl.cmd` 使用主项目的原版素材和本工作树独立用户目录，并通过 `prepare-fonts.ps1` 导入本机字体及字体平滑设置。使用控制器直接启动前也执行一次此脚本。字体放在忽略的 `toolchains/game18/fonts/`，不随源码分发。原生入口继续使用 `build.cmd`／`run.cmd`。

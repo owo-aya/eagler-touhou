@@ -11,6 +11,9 @@
 #include <cstring>
 
 #include "platform/audio.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/web_bgm.h"
+#endif
 #include "gameplay/score_data.h"
 #include "presentation/sound.h"
 #include "resources/bgm_file.h"
@@ -49,6 +52,9 @@ struct BgmPlayer {
     std::atomic<int32_t> paused{0};          // 原kind6保存播放态，kind7只恢复此前播放中的缓冲。
 };
 
+enum class MusicSource { Archive, Vorbis, None };
+MusicSource music_source = MusicSource::Archive;
+bool g_slot_ready[kMaxTracks];
 bool g_audio_ready;
 BgmPlayer g_bgm = {};
 std::recursive_mutex g_bgm_lock;
@@ -312,7 +318,29 @@ void load_tracks() {
 }
 
 // sub_48aba0: 打开 thbgm.dat（工作目录已由 platform 切到游戏目录）。
-void open_dat() {g_bgm.file=file_open("thbgm.dat","rb");}
+void seek_source(uint32_t position) {
+    const auto& entry = g_bgm.tracks[g_bgm.track];
+#ifdef __EMSCRIPTEN__
+    if (music_source == MusicSource::Vorbis) {
+        web_bgm_seek(entry, position);
+        return;
+    }
+#endif
+    if (!g_bgm.memory_source) {
+        if (!g_bgm.file) g_bgm.file = file_open("thbgm.dat", "rb");
+        std::fseek(g_bgm.file, entry.track_offset + position, SEEK_SET);
+    }
+}
+
+void close_source() {
+#ifdef __EMSCRIPTEN__
+    if (music_source == MusicSource::Vorbis) web_bgm_close();
+#endif
+    if (g_bgm.file) {
+        std::fclose(g_bgm.file);
+        g_bgm.file = nullptr;
+    }
+}
 
 // sub_48a5a0：配置百分比与过程衰减分别参与计算；正常播放传 0。
 // 原版逐步使用单精度，乘积向零截断之后才减 5000；只有配置恰为 0 特判。
@@ -331,11 +359,15 @@ void fill_pcm(void* destination, uint32_t size) {
     while (size != 0) {
         if (g_bgm.read_position == static_cast<uint32_t>(entry.track_size)) {
             g_bgm.read_position = entry.intro_size;
-            if (!g_bgm.memory_source)
-                std::fseek(g_bgm.file,entry.track_offset + entry.intro_size,SEEK_SET);
+            seek_source(g_bgm.read_position);
         }
         uint32_t count = entry.track_size - g_bgm.read_position;
         if (count > size) count = size;
+#ifdef __EMSCRIPTEN__
+        if (music_source == MusicSource::Vorbis) {
+            web_bgm_read(out, count);
+        } else
+#endif
         if (g_bgm.memory_source) {
             std::memcpy(out, g_bgm.preloaded[g_bgm.memory_slot] + g_bgm.read_position, count);
         } else {
@@ -405,8 +437,7 @@ void fill_bgm_buffer() {
 
 void reset_bgm_source() {
     g_bgm.read_position=g_bgm.refill_offset=0;
-    if(!g_bgm.memory_source)
-        std::fseek(g_bgm.file,g_bgm.tracks[g_bgm.track].track_offset,SEEK_SET);
+    seek_source(0);
 }
 
 // 48a620: kind3 stops without destroying the CStreamingSound/worker.
@@ -418,9 +449,7 @@ void stop_bgm_buffer(bool close_file) {
     audio_stop(g_bgm.buffer);audio_set_position(g_bgm.buffer,0);
     // Repeated stop/shutdown after pause used CloseHandle(INVALID_HANDLE_VALUE),
     // which leaves the already closed stream alone.
-    if(close_file && !g_bgm.memory_source && g_bgm.file!=nullptr) {
-        std::fclose(g_bgm.file);g_bgm.file=nullptr;
-    }
+    if (close_file) close_source();
     g_bgm_lock.unlock();
 }
 
@@ -441,9 +470,12 @@ void release_bgm() {
 
 // 476970: cached data does not itself select a memory-backed active source.
 void register_bgm_slot(int slot,int track) {
-    if(g_bgm.registered_track[slot]==track && g_bgm.preloaded[slot]!=nullptr)return;
+    if(g_bgm.registered_track[slot]==track && g_slot_ready[slot])return;
     g_bgm.registered_track[slot]=track;
     if((storage_config().data[0x50]&0x10)==0 || !g_audio_ready)return;
+    g_slot_ready[slot] = true;
+    // The launcher already mounted the compressed track. Decode only the active ring blocks.
+    if (music_source != MusicSource::Archive) return;
     std::free(g_bgm.preloaded[slot]);g_bgm.preloaded[slot]=nullptr;
     const BgmFmtEntry& entry=g_bgm.tracks[track];
     std::FILE* file=file_open("thbgm.dat","rb");
@@ -465,7 +497,7 @@ void create_bgm_owner(int track,bool memory_source,int slot) {
     g_bgm.initial_seconds=g_bgm.paused_seconds=0;
     g_bgm.started=g_bgm.paused_at=0;
     g_bgm.paused.exchange(0);
-    if(!memory_source){open_dat();std::fseek(g_bgm.file,entry.track_offset,SEEK_SET);}
+    seek_source(0);
     audio_create_music_notifications();
     create_bgm_buffer(track);
     g_bgm.thread=std::async(std::launch::async,bgm_thread);
@@ -509,8 +541,7 @@ void pause_bgm_now() {
             audio_stop(g_bgm.buffer);
             g_bgm.paused_at=audio_counter();
             if (!g_bgm.memory_source) {
-                std::fclose(g_bgm.file);
-                g_bgm.file = nullptr;
+                close_source();
             }
         }
         g_bgm_lock.unlock();
@@ -523,8 +554,7 @@ void resume_bgm_now() {
         g_bgm.paused.exchange(0) != 0) {
         g_bgm_lock.lock();
         if (!g_bgm.memory_source) {
-            open_dat();
-            std::fseek(g_bgm.file,g_bgm.tracks[g_bgm.track].track_offset + g_bgm.read_position,SEEK_SET);
+            seek_source(g_bgm.read_position);
         }
         int64_t now;
         now=audio_counter();
@@ -545,6 +575,10 @@ void process_bgm_requests_unlocked() {
             register_bgm_slot(q.param,q.track);
             pop_bgm_request();continue; // Only kind1 continues within this call.
         case 2:
+            if (music_source == MusicSource::None) {
+                g_bgm.current_track = q.param < 0 ? q.track : g_bgm.registered_track[q.param];
+                break;
+            }
             // 476e42 re-reads the rewritten param on every invocation.
             if((storage_config().data[0x50]&0x10)==0 || q.param<0) {
                 if(g_bgm.buffer==nullptr)break;
@@ -559,7 +593,6 @@ void process_bgm_requests_unlocked() {
                     // 48adc0 leaves a memory-backed source unchanged.
                     if(!g_bgm.memory_source) {
                         g_bgm.track=q.param;
-                        if(g_bgm.file==nullptr)open_dat();
                         reset_bgm_source();
                     }
                 } else if(q.phase==3) {
@@ -572,7 +605,7 @@ void process_bgm_requests_unlocked() {
             } else {
                 if(q.phase==0) {
                     const int slot=q.param;
-                    if(!g_audio_ready || storage_config().data[0x45]==0 || g_bgm.preloaded[slot]==nullptr)break;
+                    if(!g_audio_ready || storage_config().data[0x45]==0 || !g_slot_ready[slot])break;
                     create_bgm_owner(g_bgm.registered_track[slot],true,slot);
                 } else if(q.phase==2) {
                     reset_bgm_source();
@@ -650,6 +683,13 @@ void consume_se_requests() {
 
 }  // namespace
 
+#ifdef __EMSCRIPTEN__
+void sound_set_music_source(const char* mode) {
+    if (std::strcmp(mode, "ogg") == 0) music_source = MusicSource::Vorbis;
+    else if (std::strcmp(mode, "none") == 0) music_source = MusicSource::None;
+}
+#endif
+
 // sub_476410: CSound::Init。
 void sound_init() {
     g_audio_ready=audio_init();
@@ -660,6 +700,7 @@ void sound_init() {
     g_bgm.file = nullptr;
     g_bgm.track=g_bgm.current_track=0;
     std::memset(g_bgm.registered_track,0,sizeof(g_bgm.registered_track));
+    std::memset(g_slot_ready,0,sizeof(g_slot_ready));
     g_bgm_request_count=0;
     g_bgm.volume = storage_config().data[0x4a]; // 453db0 initializes the field without a kind8 request.
 }
@@ -668,7 +709,7 @@ void sound_load() {
     load_se();
     load_tracks();
     // 453db0 creates the stream owner at startup when preloading is off.
-    if((storage_config().data[0x50]&0x10)==0)create_bgm_owner(0,false,0);
+    if(music_source != MusicSource::None && (storage_config().data[0x50]&0x10)==0)create_bgm_owner(0,false,0);
 }
 
 // sub_476320: CSound::Shutdown。
@@ -684,10 +725,7 @@ void sound_shutdown() {
         se = {};
     }
     g_se_request_count = 0;
-    if (g_bgm.file != nullptr) {
-        std::fclose(g_bgm.file);
-        g_bgm.file = nullptr;
-    }
+    close_source();
     audio_shutdown();g_audio_ready=false;
 }
 
@@ -839,11 +877,11 @@ void bgm_seek(double seconds) {
     if (!g_bgm.memory_source) {
         // 48acc0 adjusts a stream position by one loop segment only.
         if (position >= entry.track_size) position += entry.intro_size - entry.track_size;
-        std::fseek(g_bgm.file,entry.track_offset + position,SEEK_SET);
     } else {
         // The original preloaded branch resets its PCM pointer, ignoring offset.
         position = 0;
     }
+    seek_source(position);
     g_bgm.read_position = position;
     g_bgm.refill_offset = 0;
     create_bgm_buffer(g_bgm.track);fill_bgm_buffer();
