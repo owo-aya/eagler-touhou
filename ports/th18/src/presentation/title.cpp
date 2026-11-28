@@ -1460,8 +1460,6 @@ ThreadStatus title_menu_logic_step(void* ctx)
         menu->music_room = nullptr;
         menu->state=1;set_substate(menu,0); // 46bba4: Main initialization follows next A8.
     }
-    if (menu->cards != nullptr)
-        card_select_update(menu->cards);
     ++menu->timer;
     // 00464ed0 decrements after the state callback and before B-queue drawing:
     // an arrow change resets to 8, so its first displayed table index is 7.
@@ -1480,8 +1478,6 @@ ThreadStatus title_menu_render_step(void* ctx)
     if(menu->state==11)render_data_records(menu);
     if (menu->state == 8) render_stage_practice(menu);
     if (menu->spell_practice != nullptr) spell_practice_render(menu->spell_practice);
-    if (menu->cards != nullptr)
-        card_select_render(menu->cards);
     if (menu->state == 15)
         render_clear_result(menu);
     if (menu->replay != nullptr)
