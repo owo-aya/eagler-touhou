@@ -1,5 +1,5 @@
 #include "dev/compare.h"
-#include "../../../../toolchains/re/compare_fields.h"
+#include "dev/compare_fields.h"
 #include <windows.h>
 #include <shellapi.h>
 #include <cstring>
