@@ -1,4 +1,5 @@
 #include "platform/text_raster.h"
+#include "platform/text_styles.h"
 #include <windows.h>
 #include <cwchar>
 #include <vector>
@@ -26,14 +27,12 @@ void text_raster_init() {
     LOGFONTW query{};std::wcscpy(query.lfFaceName,meiryo_name);query.lfCharSet=DEFAULT_CHARSET;
     HDC dc=GetDC(nullptr);meiryo=false;
     EnumFontFamiliesExW(dc,&query,found_font,0,0);ReleaseDC(nullptr,dc);
-    const int heights[]={32,32,15,15,40,40,15,15,28,24,64,64};
-    const int meiryo_heights[]={48,32,16,15,60,40,16,15,42,36,96,64};
     for(int i=0;i<12;++i) {
-        const bool serif=i==1||i==3||i==5||i==7||i==11;
-        const bool small=i==2||i==3||i==6||i==7;
+        const auto& style = kTextFontStyles[i];
+        const bool serif = style.mincho;
         const bool use_meiryo=meiryo&&!serif;
-        fonts[i]=CreateFontW(use_meiryo?meiryo_heights[i]:heights[i],0,0,0,
-            serif?(small?700:600):(small&&!meiryo?700:400),0,0,0,SHIFTJIS_CHARSET,0,0,2,
+        fonts[i]=CreateFontW(meiryo ? style.meiryo_height : style.height,0,0,0,
+            meiryo ? style.meiryo_weight : style.weight,0,0,0,SHIFTJIS_CHARSET,0,0,2,
             use_meiryo?1:0x11,use_meiryo?meiryo_name:serif?mincho:gothic);
     }
 }

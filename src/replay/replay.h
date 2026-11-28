@@ -6,6 +6,9 @@
 
 #include "core/frame_input.h"
 #include "storage/storage.h"
+#if TH18_THPRAC
+#include "replay/practice_param.h"
+#endif
 
 // FUN_004615e0 / 00462680 / 00461e90. All offsets are file offsets.
 #pragma pack(push, 1)
@@ -72,6 +75,9 @@ struct ReplayEntry {
     int32_t slot;                   // 0..24 official; >=25 enumerated user files
     std::string filename;
     ReplayInfo info;
+#if TH18_THPRAC
+    ReplayPractice practice;
+#endif
     bool stage_present[8]{};
     ReplayStageHeader stage_headers[8]{}; // Mode-2 owners retain the preview used by selection.
     uint32_t stage_scores[8]{};
@@ -81,7 +87,7 @@ struct ReplayEntry {
 enum class ReplayMode { None, Record, Playback };
 
 std::vector<ReplayEntry> replay_list(bool include_user);
-void replay_decode_entry(ReplayEntry& entry, void* file);
+void replay_decode_entry(ReplayEntry& entry, void* file, size_t size);
 void replay_reload_slot(std::vector<ReplayEntry>& entries, int32_t slot);
 // Menu mode-2 preview/selection. The loading worker rereads the selected file
 // to construct its actual Playback owner. from_dat selects the demo resources.

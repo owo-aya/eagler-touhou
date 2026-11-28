@@ -53,10 +53,10 @@ struct AnmResource {
     uint8_t  pad_004[8];         // +0x004 未用填充（原版 name 在 +0x00c）
     uint8_t  name[0xfc];         // +0x00c 名字缓冲区（FUN_0041b310 sprintf）
     uint8_t* file_data;          // +0x108 整份 ANM 文件数据
-    uint8_t* vms;                // +0x10c 按脚本 ID 索引的初始 VM 模板
+    uint8_t* vms;                // +0x10c 按资源内脚本顺序索引的初始 VM 模板
     uint32_t segment_count;      // +0x110
-    uint32_t sprite_count;       // +0x114
-    uint32_t script_count;       // +0x118
+    uint32_t script_count;       // +0x114
+    uint32_t sprite_count;       // +0x118
     AnmSpriteEntry* sprites;     // +0x11c 原版 0x44 字节/项，共享直接索引表
     void** segment_textures;     // +0x120 每段一个平台纹理句柄
     AnmSegment* segments;        // +0x124 段信息（原版 0x18 字节/段；本层用 AnmSegment）

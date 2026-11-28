@@ -22,7 +22,7 @@ EMSCRIPTEN_KEEPALIVE const char* eagler_replay_inspect(void* data, unsigned size
     const auto& header = *static_cast<ReplayFileHeader*>(data);
     if (header.compressed_size > size - sizeof(ReplayFileHeader) || header.decoded_size < sizeof(ReplayInfo)) return nullptr;
     ReplayEntry entry;
-    replay_decode_entry(entry, data);
+    replay_decode_entry(entry, data, size);
     const ReplayInfo& info = entry.info;
     static std::string description;
     description = "{\"nameBytes\":[";

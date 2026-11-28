@@ -517,9 +517,10 @@ void build_scripts(AnmResource* res)
         const AnmHeader* header = segment.header;
         for (uint32_t s = 0; s < header->scripts; ++s)
         {
-            AnmScriptEntry& script = res->scripts[entry++];
+            AnmScriptEntry& script = res->scripts[entry];
             const AnmScriptOffset& offset = segment.script_offsets[s];
-            script.id = offset.id;
+            // 486bc0 appends stream offsets in file order, skipping the on-disk ID word.
+            script.id = static_cast<int32_t>(entry++);
             script.stream = segment.base + offset.offset;
             script.segment_index = seg_index;
         }
@@ -547,11 +548,11 @@ void initialize_templates(AnmResource* res) {
     // 486920: each script has a template advanced through frame -1 once.
     // 407420 copies that state, including its interpolation blocks, on every bind.
     for (uint32_t i = 0; i < res->script_count; ++i) {
-        AnmVm* vm = anm_vm_at(res, res->scripts[i].id);
+        AnmVm* vm = anm_vm_at(res, static_cast<int>(i));
         anm_vm_reset(vm);
         vm->anm_index = vm->anm_table_index = static_cast<int32_t>(res->index);
         vm->script = &res->scripts[i];
-        vm->script_index = vm->sprite_index = res->scripts[i].id;
+        vm->script_index = vm->sprite_index = static_cast<int>(i);
         vm->script_cursor = 0;
         vm->flags2 = 6;
         vm->flags3 = 0x20000;
@@ -656,12 +657,7 @@ int32_t anm_load_file(AnmResource* res, const char* name)
     res->scripts = static_cast<AnmScriptEntry*>(calloc(scripts, sizeof(AnmScriptEntry)));
     build_scripts(res);
 
-    // Template indices are script IDs, independent of sprite IDs.
-    uint32_t vm_count = 0;
-    for (uint32_t i = 0; i < scripts; ++i)
-        if (vm_count <= static_cast<uint32_t>(res->scripts[i].id))
-            vm_count = static_cast<uint32_t>(res->scripts[i].id) + 1;
-    res->vms = static_cast<uint8_t*>(calloc(vm_count, sizeof(AnmVm)));
+    res->vms = static_cast<uint8_t*>(calloc(scripts, sizeof(AnmVm)));
     return 0;
 }
 
@@ -2300,10 +2296,8 @@ void anm_vm_bind_script(AnmVm* vm, AnmResource* res, int script_id)
 void anm_vm_set_script(AnmVm* vm, AnmResource* res, int script_id)
 {
     // 477d60 is the raw embedded-VM entry, not a 407420 template copy.
-    const AnmScriptEntry* script=nullptr;
-    for (uint32_t i = 0; i < res->script_count; ++i)
-        if (res->scripts[i].id == script_id)
-            script = &res->scripts[i];
+    const AnmScriptEntry* script = static_cast<uint32_t>(script_id) < res->script_count
+        ? &res->scripts[script_id] : nullptr;
     if(script==nullptr || script->stream==nullptr || res->upload_state!=0) {
         std::memset(vm,0,sizeof(*vm));
         return;

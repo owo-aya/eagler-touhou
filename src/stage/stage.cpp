@@ -1,6 +1,7 @@
 #include "stage/stage.h"
 
 #include <cstdlib>
+#include "practice/practice.h"
 #include <cstring>
 #include <algorithm>
 #ifdef TH18_SDL
@@ -176,6 +177,7 @@ void* ecl_resource_create(const char* name) {
     res->files = nullptr;
     res->subs = nullptr;
     load_ecl_file(res, name);
+    practice_apply_ecl(*res);
     return res;
 }
 
@@ -1030,6 +1032,7 @@ int32_t stage_session_load(StageSession* s) {
     // than constructing new options before the 462d20 card boundary.
     player_refresh_power_options();
     s->ending_wait=0x3c; // 4431a8, after Player's final loading refresh.
+    practice_apply_resources(); // thprac's TH18 stage-setup boundary at 4432a7.
     g_stage_loaded=true;s->flags&=~4u;g_stage_load_flags&=~0xbu;
     ending_set_fade_stop(false); // 44322c
     app_finish_worker();
@@ -1087,7 +1090,7 @@ void stage_session_start(StageSession* s) {
     s->event_timer=0;*reinterpret_cast<float*>(s->pad014)=0;
     if(g_status.spell_id<0 && !app_context()->demo_playback) {
         if(music_transition)bgm_stop(); // 4445b9, unlike the first-entry 444398 path.
-        bgm_play_registered(0);
+        bgm_play_registered(practice_boss_music() ? 1 : 0);
     }
     text_loading_stop();
     if (!music_transition) app_finish_stage_loading(); // 4443ae; 4443c0 only closes ascii17.

@@ -1,5 +1,7 @@
 #include "platform/text_raster.h"
+#include "platform/text_styles.h"
 #include "platform/cp932_table.h"
+#include "platform/stb/stb_image.h"
 #include "resources/dat.h"
 #include "storage/storage.h"
 #include <ft2build.h>
@@ -29,6 +31,7 @@ struct Glyph {
 struct Font {
     FT_Face face;
     int x_ppem,y_ppem,ascent;
+    uint8_t packed_face;
     bool bold;
     FT_Render_Mode mode;
     std::unordered_map<uint16_t,Glyph> glyphs;
@@ -37,6 +40,51 @@ Font fonts[12];
 bool meiryo;
 uint32_t settings[4]; // FontSmoothing, Type, Contrast, Orientation from the source machine.
 double linear_color[256];
+
+// Th18GdiFonts.cs records cell-relative ink bounds and an independent DEFLATE stream per glyph.
+struct PackedGlyph {
+    uint32_t offset;
+    uint16_t bytes;
+    int16_t advance, left, top;
+    uint16_t width, height;
+};
+std::FILE* gdi_file;
+std::vector<uint16_t> gdi_codes;
+std::vector<PackedGlyph> gdi_entries;
+std::vector<uint8_t> gdi_blend;
+
+void load_gdi_index() {
+    uint32_t index;
+    std::fread(&index, sizeof(index), 1, gdi_file);
+    std::fseek(gdi_file, index, SEEK_SET);
+    meiryo = std::fgetc(gdi_file) != 0;
+    const int face_count = std::fgetc(gdi_file);
+    for (auto& font : fonts) font.packed_face = uint8_t(std::fgetc(gdi_file));
+    uint16_t codes, classes;
+    std::fread(&codes, sizeof(codes), 1, gdi_file);
+    std::fread(&classes, sizeof(classes), 1, gdi_file);
+    gdi_codes.resize(codes);
+    gdi_entries.resize(size_t(face_count) * codes);
+    gdi_blend.resize(size_t(classes) * 16 * 256);
+    std::fread(gdi_codes.data(), sizeof(uint16_t), codes, gdi_file);
+    std::fread(gdi_entries.data(), sizeof(PackedGlyph), gdi_entries.size(), gdi_file);
+    std::fread(gdi_blend.data(), 1, gdi_blend.size(), gdi_file);
+}
+
+Glyph load_gdi_glyph(const Font& font, uint16_t code) {
+    const auto pos = std::lower_bound(gdi_codes.begin(), gdi_codes.end(), code) - gdi_codes.begin();
+    const auto& e = gdi_entries[font.packed_face * gdi_codes.size() + pos];
+    Glyph result{e.left, e.top, e.width, e.height, e.advance};
+    if (e.bytes) {
+        std::vector<char> compressed(e.bytes);
+        std::fseek(gdi_file, e.offset, SEEK_SET);
+        std::fread(compressed.data(), 1, compressed.size(), gdi_file);
+        result.rgb.resize(size_t(e.width) * e.height * 3);
+        stbi_zlib_decode_noheader_buffer(reinterpret_cast<char*>(result.rgb.data()), int(result.rgb.size()),
+                                         compressed.data(), int(compressed.size()));
+    }
+    return result;
+}
 
 void load_font(FT_Face& face,const char* path) {
     FT_New_Face(library, path, 0, &face);
@@ -54,6 +102,7 @@ uint16_t next_character(const uint8_t*& text,const uint8_t* end) {
 const Glyph& glyph(Font& font,uint16_t code) {
     const auto existing=font.glyphs.find(code);
     if(existing!=font.glyphs.end())return existing->second;
+    if(gdi_file)return font.glyphs.emplace(code,load_gdi_glyph(font,code)).first->second;
     FT_Set_Pixel_Sizes(font.face,font.x_ppem,font.y_ppem);
     const FT_Int32 flags=font.mode==FT_RENDER_MODE_MONO?FT_LOAD_TARGET_MONO:
         FT_LOAD_NO_BITMAP|(font.mode==FT_RENDER_MODE_LCD?FT_LOAD_TARGET_LCD:FT_LOAD_TARGET_NORMAL);
@@ -81,7 +130,7 @@ const Glyph& glyph(Font& font,uint16_t code) {
     FT_Render_Glyph(slot,font.mode);
     const auto& bitmap=slot->bitmap;
     const bool lcd=bitmap.pixel_mode==FT_PIXEL_MODE_LCD;
-    Glyph result{slot->bitmap_left,slot->bitmap_top,int(bitmap.width)/(lcd?3:1),int(bitmap.rows),advance};
+    Glyph result{slot->bitmap_left,font.ascent-slot->bitmap_top,int(bitmap.width)/(lcd?3:1),int(bitmap.rows),advance};
     result.rgb.resize(size_t(result.width)*result.height*3);
     for(int y=0;y<result.height;++y) {
         const uint8_t* row=bitmap.buffer+y*bitmap.pitch;
@@ -100,6 +149,11 @@ const Glyph& glyph(Font& font,uint16_t code) {
 struct TextRaster {Font* font;int width,height;std::vector<uint16_t> pixels;};
 
 void text_raster_init() {
+    gdi_file = file_open("fonts/th18-gdi.bin", "rb");
+    if (gdi_file) {
+        load_gdi_index();
+        return;
+    }
     FT_Init_FreeType(&library);
     load_font(faces[0], "fonts/msgothic.ttc");
     if (file_exists("fonts/msmincho.ttc")) load_font(faces[1], "fonts/msmincho.ttc");
@@ -112,21 +166,19 @@ void text_raster_init() {
     FT_Property_Set(library, "truetype", "interpreter-version", &interpreter);
     FT_Library_SetLcdFilter(library, FT_LCD_FILTER_DEFAULT);
     for(int i=0;i<256;++i)linear_color[i]=std::pow(i/255.0,settings[2]/1000.0);
-    const int heights[]={32,32,15,15,40,40,15,15,28,24,64,64};
-    const int meiryo_heights[]={48,32,16,15,60,40,16,15,42,36,96,64};
     for(int i=0;i<12;++i) {
-        const bool serif=i==1||i==3||i==5||i==7||i==11;
-        const bool small=i==2||i==3||i==6||i==7;
+        const auto& style = kTextFontStyles[i];
+        const bool serif = style.mincho;
         const bool use_meiryo=meiryo&&!serif;
         auto& font=fonts[i];font.glyphs.clear();
         font.face=use_meiryo?faces[2]:serif&&faces[1]?faces[1]:faces[0];
         const auto* os2=static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(font.face,ft_sfnt_os2));
-        const int height=use_meiryo?meiryo_heights[i]:heights[i];
+        const int height=meiryo ? style.meiryo_height : style.height;
         font.y_ppem=int(FT_MulDiv(height,font.face->units_per_EM,os2->usWinAscent+os2->usWinDescent));
         const int average=int(FT_MulDiv(os2->xAvgCharWidth,font.y_ppem,font.face->units_per_EM));
         font.x_ppem=int(FT_MulDiv(average,font.face->units_per_EM,os2->xAvgCharWidth));
         font.ascent=int(FT_MulDiv(os2->usWinAscent,font.y_ppem,font.face->units_per_EM));
-        font.bold=serif||(small&&!meiryo);
+        font.bold=(meiryo ? style.meiryo_weight : style.weight)>=600;
         const bool smooth=settings[0] && (FT_Get_Gasp(font.face,font.y_ppem)&FT_GASP_DO_GRAY);
         font.mode=!smooth?FT_RENDER_MODE_MONO:settings[1]==2?FT_RENDER_MODE_LCD:FT_RENDER_MODE_NORMAL;
         storage_log("font %d: %s %dx%d ascent=%d bold=%d mode=%d",i,font.face->family_name,
@@ -135,6 +187,12 @@ void text_raster_init() {
 }
 void text_raster_shutdown() {
     for(auto& font:fonts)font.glyphs.clear();
+    if (gdi_file) {
+        std::fclose(gdi_file);
+        gdi_file = nullptr;
+        gdi_codes.clear(); gdi_entries.clear(); gdi_blend.clear();
+        return;
+    }
     for (FT_Face& face : faces) if (face) {
         FT_Done_Face(face);
         face = nullptr;
@@ -152,7 +210,7 @@ void text_raster_draw(TextRaster* raster,int x,int y,uint32_t color,const char* 
     while(text<end) {
         const uint16_t code=next_character(text,end);
         const auto& character=glyph(*raster->font,code);
-        const int left=x+character.left,top=y+raster->font->ascent-character.top;
+        const int left=x+character.left,top=y+character.top;
         for(int yy=std::max(0,top);yy<std::min(raster->height,top+character.height);++yy)
         for(int xx=std::max(0,left);xx<std::min(raster->width,left+character.width);++xx) {
             const uint8_t* alpha=character.rgb.data()+((yy-top)*character.width+xx-left)*3;
@@ -161,7 +219,12 @@ void text_raster_draw(TextRaster* raster,int x,int y,uint32_t color,const char* 
             uint16_t pixel=0;
             for(int component=0;component<3;++component) {
                 const int shift=(2-component)*4;
-                const int background=((target>>shift)&15)*17;
+                const int bg = (target>>shift)&15;
+                if (gdi_file) {
+                    pixel |= uint16_t(gdi_blend[(size_t(alpha[component])*16+bg)*256+foreground[component]]) << shift;
+                    continue;
+                }
+                const int background=bg*17;
                 const double opacity=alpha[component]/255.0;
                 const double value=linear_color[foreground[component]]*opacity+linear_color[background]*(1-opacity);
                 const int mixed=int(std::pow(value,1000.0/settings[2])*255.0+0.5);

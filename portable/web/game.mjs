@@ -1,3 +1,5 @@
+import {createPracticePanel} from './practice.mjs';
+
 const canvas = document.querySelector('#canvas');
 const launchPanel = document.querySelector('#launch');
 const start = document.querySelector('#start');
@@ -7,6 +9,8 @@ const hosted = window.parent !== window && query.has('runtimeEpoch');
 export const saveRoot = '/savesth18';
 let runtime, started = false;
 let pendingSync = Promise.resolve();
+let resetPracticeInput = () => runtime._th18_touch_cancel();
+const practice = createPracticePanel({canvas, state: gameState, clearInput: () => resetPracticeInput()});
 
 export function gameState() {
   return started ? JSON.parse(runtime.UTF8ToString(runtime._th18_host_state())) : null;
@@ -35,8 +39,13 @@ async function initialize(callbacks = {}) {
     locateFile: name => new URL(`./runtime/${name}`, import.meta.url).href,
     onAbort: showFailure,
     ...callbacks,
+    th18Presented() {
+      practice.presented();
+      callbacks.th18Presented?.();
+    },
     th18Stopped(code) {
       started = false;
+      practice.stopped();
       callbacks.th18Stopped?.(code);
     },
   });
@@ -69,13 +78,25 @@ if (hosted) {
   document.documentElement.classList.add('hosted');
   start.hidden = true;
   import('./launcher.mjs').then(({attachLauncher}) =>
-    attachLauncher({query, canvas, initialize, run, showFailure})).catch(showFailure);
+    attachLauncher({query, canvas, initialize, run, showFailure, practice,
+      onClearInput: handler => { resetPracticeInput = handler; }})).catch(showFailure);
 } else {
+  for (const type of ['keydown', 'keyup']) {
+    window.addEventListener(type, event => {
+      if (practice.handleKey(event.code, type === 'keydown', event.repeat)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, {capture: true});
+  }
   start.addEventListener('click', async () => {
     start.hidden = true;
     status.textContent = '正在加载游戏…';
     try {
       const game = await initialize();
+      const match = /^(zh|ja)\b/i.exec(navigator.language);
+      await practice.configure(game, {thpracEnabled: true,
+        thpracLocale: query.get('thpracLocale') || (match?.[1] === 'zh' ? 'zh-CN' : match?.[1] === 'ja' ? 'ja-JP' : 'en-US')});
       status.textContent = '正在读取本地游戏资源…';
       const music = query.get('music');
       const selectedMusic = music === 'ogg' || music === 'none';

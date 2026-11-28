@@ -487,7 +487,17 @@ ThreadStatus catalog_logic(void* context)
     ++selector->timer;return THREAD_CONTINUE;
 }
 
-ThreadStatus catalog_render(void*) {return THREAD_CONTINUE;}
+ThreadStatus selector_logic(void* context) {
+    auto* selector = static_cast<CardSelect*>(context);
+    if (selector->catalog) return catalog_logic(context);
+    card_select_update(selector);
+    return THREAD_CONTINUE;
+}
+
+ThreadStatus selector_render(void* context) {
+    card_select_render(static_cast<CardSelect*>(context));
+    return THREAD_CONTINUE;
+}
 
 } // namespace
 
@@ -499,17 +509,25 @@ CardSelect* card_select_create(int bank)
     selector->cards = anm_get(0x1f, "abcard.anm");
     selector->menu = anm_get(0x20, "abmenu.anm");
     selector->text = anm_get(0, "text.anm");
+    // 413650 registers both selector modes at A7/B50, before Title's A8.
+    selector->logic_thread = thread_create(selector_logic);
+    selector->logic_thread->flags |= 2;
+    thread_set_ctx(selector->logic_thread, selector);
+    thread_set_priority(selector->logic_thread, 7);
+    thread_enqueue_logic(selector->logic_thread);
+    selector->render_thread = thread_create(selector_render);
+    selector->render_thread->flags |= 2;
+    thread_set_ctx(selector->render_thread, selector);
+    thread_set_priority(selector->render_thread, 0x50);
+    thread_enqueue_render(selector->render_thread);
     return selector;
 }
 
 CardSelect* card_select_create_catalog()
 {
-    CardSelect* selector=new CardSelect{};selector->catalog=true;
-    selector->cards=anm_get(0x1f,"abcard.anm");selector->menu=anm_get(0x20,"abmenu.anm");selector->text=anm_get(0,"text.anm");
-    selector->logic_thread=thread_create(catalog_logic);selector->logic_thread->flags|=2;
-    thread_set_ctx(selector->logic_thread,selector);thread_set_priority(selector->logic_thread,7);thread_enqueue_logic(selector->logic_thread);
-    selector->render_thread=thread_create(catalog_render);selector->render_thread->flags|=2;
-    thread_set_ctx(selector->render_thread,selector);thread_set_priority(selector->render_thread,80);thread_enqueue_render(selector->render_thread);
+    auto* selector = card_select_create(0);
+    selector->catalog = true;
+    selector->state = 0;
     return selector;
 }
 
@@ -517,7 +535,8 @@ bool card_select_catalog_finished(const CardSelect* selector){return selector->f
 
 void card_select_destroy(CardSelect* selector)
 {
-    if(selector->catalog){thread_remove(selector->logic_thread);thread_remove(selector->render_thread);}
+    thread_remove(selector->logic_thread);
+    thread_remove(selector->render_thread);
     clear_cards(selector);
     card_description_clear();
     free_vm(selector->heading);

@@ -1,5 +1,6 @@
 // 声音与 BGM 播放实现（原版 sub_476410 / sub_452cb0 / sub_4546a0 / sub_48aba0 / sub_4895a0）。
 // 原版 0x4895a0 / 0x48a730：八块通知缓冲，PCM 曲尾与 intro_size 连续拼接。
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -13,6 +14,7 @@
 #include "platform/audio.h"
 #ifdef __EMSCRIPTEN__
 #include "platform/web_bgm.h"
+#include <emscripten.h>
 #endif
 #include "gameplay/score_data.h"
 #include "presentation/sound.h"
@@ -32,6 +34,10 @@ struct BgmPlayer {
     uint32_t buffer_size;
     uint32_t refill_offset;          // 原版 CStreamingSound+0x90
     uint32_t read_position;          // 曲内下次读取位置，独立于环形播放游标
+#ifdef __EMSCRIPTEN__
+    uint32_t vorbis_block_positions[8];
+    bool missing_vorbis_pcm;
+#endif
     bool playing;
     int64_t started;
     int64_t paused_at;
@@ -60,6 +66,9 @@ BgmPlayer g_bgm = {};
 std::recursive_mutex g_bgm_lock;
 std::recursive_mutex g_request_lock;
 int64_t g_clock_frequency;
+#ifdef __EMSCRIPTEN__
+std::atomic<bool> music_mounted{false};
+#endif
 
 // 原版 0x4b47a0 资源表和 0x4c9b80 编号表；编号表按逻辑 ID 重排。
 constexpr const char* kSeResources[72] = {
@@ -354,7 +363,7 @@ int32_t volume_db(int attenuation) {
 
 // 48acc0 / 48a1a0 / 48a730：读至曲尾，再从 intro_size 继续填满同一块。
 // 播放游标始终在 DirectSound 环形缓冲内行进，不在音乐循环点跳转。
-void fill_pcm(void* destination, uint32_t size) {
+void fill_pcm(void* destination, uint32_t size, uint32_t ring_offset = 0) {
     const BgmFmtEntry& entry = g_bgm.tracks[g_bgm.track];
     auto* out = static_cast<uint8_t*>(destination);
     while (size != 0) {
@@ -366,7 +375,12 @@ void fill_pcm(void* destination, uint32_t size) {
         if (count > size) count = size;
 #ifdef __EMSCRIPTEN__
         if (music_source == MusicSource::Vorbis) {
-            web_bgm_read(out, count);
+            const auto in_block = ring_offset % g_bgm.block_size;
+            if (!in_block)
+                g_bgm.vorbis_block_positions[ring_offset / g_bgm.block_size] = g_bgm.read_position;
+            count = std::min(count, g_bgm.block_size - in_block);
+            ring_offset += count;
+            if (!web_bgm_read(out, count)) g_bgm.missing_vorbis_pcm = true;
         } else if (music_source == MusicSource::LocalArchive && !g_bgm.memory_source) {
             web_bgm_read_archive(entry.track_offset + g_bgm.read_position, out, count);
         } else
@@ -413,7 +427,7 @@ void bgm_thread() {
                     void* pcm;
                     uint32_t bytes;
                     audio_lock_buffer(g_bgm.buffer,g_bgm.refill_offset, g_bgm.block_size, &pcm, &bytes);
-                    fill_pcm(pcm, bytes);
+                    fill_pcm(pcm, bytes, g_bgm.refill_offset);
                     audio_unlock_buffer(g_bgm.buffer,pcm, bytes);
                     g_bgm.refill_offset = (g_bgm.refill_offset + bytes) % g_bgm.buffer_size;
                 }
@@ -428,6 +442,9 @@ void bgm_thread() {
 // The owner creates the events/thread once; seek retains them and the source.
 void create_bgm_buffer(int format_track) {
     g_bgm.buffer=audio_create_music(g_bgm.tracks[format_track].wave_format,g_bgm.buffer_size,g_bgm.block_size);
+#ifdef __EMSCRIPTEN__
+    g_bgm.missing_vorbis_pcm = false;
+#endif
 }
 
 // 48a1a0 is a separate request phase from 489e90 buffer construction.
@@ -448,6 +465,9 @@ void stop_bgm_buffer(bool close_file) {
     if(g_bgm.buffer==nullptr)return;
     g_bgm_lock.lock();
     g_bgm.playing=false;g_bgm.fading=false;
+#ifdef __EMSCRIPTEN__
+    g_bgm.missing_vorbis_pcm = false;
+#endif
     g_bgm.paused.exchange(0);
     audio_stop(g_bgm.buffer);audio_set_position(g_bgm.buffer,0);
     // Repeated stop/shutdown after pause used CloseHandle(INVALID_HANDLE_VALUE),
@@ -477,7 +497,7 @@ void register_bgm_slot(int slot,int track) {
     g_bgm.registered_track[slot]=track;
     if((storage_config().data[0x50]&0x10)==0 || !g_audio_ready)return;
     g_slot_ready[slot] = true;
-    // The launcher already mounted the compressed track. Decode only the active ring blocks.
+    // Vorbis uses the active ring even when TH18 selects preloaded playback.
     if (music_source == MusicSource::Vorbis || music_source == MusicSource::None) return;
     std::free(g_bgm.preloaded[slot]);g_bgm.preloaded[slot]=nullptr;
     const BgmFmtEntry& entry=g_bgm.tracks[track];
@@ -693,6 +713,30 @@ void consume_se_requests() {
 }  // namespace
 
 #ifdef __EMSCRIPTEN__
+extern "C" EMSCRIPTEN_KEEPALIVE void th18_music_mounted() {
+    music_mounted.store(true);
+}
+
+static void restore_mounted_music() {
+    if (!music_mounted.load()) return;
+    std::unique_lock lock(g_bgm_lock, std::try_to_lock);
+    if (!lock || !music_mounted.exchange(false) || !g_bgm.buffer || !g_bgm.missing_vorbis_pcm) return;
+
+    // refill_offset is the oldest half-second block, even after loops and pauses.
+    const auto start = g_bgm.refill_offset;
+    const auto position = g_bgm.vorbis_block_positions[start / g_bgm.block_size];
+    if (!web_bgm_seek(g_bgm.tracks[g_bgm.track], position)) return;
+    g_bgm.read_position = position;
+    g_bgm.missing_vorbis_pcm = false;
+    void* pcm;
+    uint32_t bytes;
+    audio_lock_buffer(g_bgm.buffer, 0, g_bgm.buffer_size, &pcm, &bytes);
+    fill_pcm(static_cast<uint8_t*>(pcm) + start, bytes - start, start);
+    fill_pcm(pcm, start);
+    audio_unlock_buffer(g_bgm.buffer, pcm, bytes);
+    if (g_bgm.paused.load() && !g_bgm.memory_source) web_bgm_close();
+}
+
 void sound_set_music_archive_url(const char* url) {
     web_bgm_set_archive_url(url);
     music_source = MusicSource::LocalArchive;
@@ -769,6 +813,9 @@ void sound_stop_se(int id) {
 void sound_update() {
     if(!g_audio_ready)return; // 476d4a: the consumer requires an initialized audio device.
     process_bgm_requests();
+#ifdef __EMSCRIPTEN__
+    restore_mounted_music();
+#endif
     // sub_453460：先消费 kind 5，再在同一逻辑帧递减，SE 开关不影响 BGM。
     if (g_bgm.fading) {
         --g_bgm.fade_remaining;
