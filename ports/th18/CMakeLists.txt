@@ -133,6 +133,18 @@ if(TH18_PLATFORM STREQUAL "web")
     set_target_properties(th18 PROPERTIES SUFFIX ".mjs")
     target_compile_definitions(th18 PRIVATE TH18_SDL)
     target_link_libraries(th18 PRIVATE SDL3::SDL3 freetype)
+    if(EAGLER_COMMON_ROOT)
+        include("${EAGLER_COMMON_ROOT}/cmake/EaglerCommon.cmake")
+        target_include_directories(th18 PRIVATE "${EAGLER_COMMON_ROOT}/include")
+    else()
+        set(web_sfx_include "${CMAKE_CURRENT_BINARY_DIR}/_deps/web-sfx/include")
+        FetchContent_Declare(th18_web_sfx
+            URL https://raw.githubusercontent.com/Ritosa2333/eagler-touhou/b4c4546bf0917a09c5f54e2f19ac48ea1ad7dc7b/common/include/eagler/audio/WebSfx.hpp
+            DOWNLOAD_DIR "${web_sfx_include}/eagler/audio"
+            DOWNLOAD_NO_EXTRACT TRUE)
+        FetchContent_MakeAvailable(th18_web_sfx)
+        target_include_directories(th18 PRIVATE "${web_sfx_include}")
+    endif()
     target_link_options(th18 PRIVATE
         --use-port=vorbis
         -pthread
@@ -158,7 +170,7 @@ if(TH18_PLATFORM STREQUAL "web")
     foreach(asset IN ITEMS manifest.json game.css game.mjs launcher.mjs directory-keyboard.mjs direct-input-bridge.mjs)
         configure_file("portable/web/${asset}" "${web_dist}/${asset}" COPYONLY)
     endforeach()
-    foreach(license IN ITEMS FreeType.txt libogg.txt libvorbis.txt stb_image.txt Bochs-FSIN.txt)
+    foreach(license IN ITEMS FreeType.txt libogg.txt libvorbis.txt stb_image.txt Bochs-FSIN.txt UpstreamInput.txt)
         configure_file("portable/licenses/${license}" "${web_dist}/licenses/${license}" COPYONLY)
     endforeach()
     configure_file("${SDL3_SOURCE_DIR}/LICENSE.txt" "${web_dist}/licenses/SDL3.txt" COPYONLY)
