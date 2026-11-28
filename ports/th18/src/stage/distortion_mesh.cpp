@@ -109,6 +109,14 @@ ThreadStatus draw_composite(void* ctx) {
     return THREAD_CONTINUE;
 }
 
+// 455d40 ends B5c by flushing outstanding sprites and clearing both gameplay cameras.
+ThreadStatus finish_frame(void*) {
+    anm_flush_batch();
+    gfx_set_camera_shake(3, 0, 0);
+    gfx_set_camera_shake(1, 0, 0);
+    return THREAD_CONTINUE;
+}
+
 void render_pass(int priority, ThreadStatus (*callback)(void*), intptr_t arg) {
     Thread* task = thread_create(callback);
     task->flags |= 2;
@@ -140,6 +148,7 @@ void distortion_register_draw_tasks() {
     render_pass(0x2d, draw_composite, 2);
     render_pass(0x3a, switch_target, -1);
     render_pass(0x3b, draw_composite, 3);
+    render_pass(0x5c, finish_frame, 0);
 }
 
 void distortion_update_composites() {
