@@ -24,7 +24,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\ports\th18\portable\prepar
 
 `portable/web/serve.py` 为 Wasm 线程设置跨源隔离响应头，并从主项目 `toolchains/game18/` 提供本机的 `th18.dat`、`thbgm.dat` 和字体。设置、成绩与录像写入 IndexedDB 挂载的 `/savesth18`，下次启动时恢复。
 
-托管页面与启动器同源，顶层文档和 iframe 均需支持跨源隔离。启动器在 URL 中提供 `managedData=1`、`gameGeneration`、`runtimeEpoch`。页面向启动器的 `__eaglerPrepareManagedRuntimeDataV1` 领取日文版数据并挂到 `/game/th18.dat`，随后上报 `ready`。`configure` 接收共用字体 `/msgothic.ttc`、`/game/fonts/gdi-settings.dat` 和所选音乐资源。收到 `launch` 后开始游戏，SDL 交换首帧时上报 `first-frame`。构建产品登记和正式发布使用上游的目录型 Runtime 入口。
+托管页面与启动器同源，顶层文档和 iframe 均需支持跨源隔离。启动器在 URL 中提供 `managedData=1`、`gameGeneration`、`runtimeEpoch`。页面向启动器的 `__eaglerPrepareManagedRuntimeDataV1` 领取日文版数据并挂到 `/game/th18.dat`，随后上报 `ready`。`configure` 接收共用字体 `/msgothic.ttc` 和所选音乐资源。Web 版字体使用 RGB ClearType 和 1200 对比度，宿主可用 `/game/fonts/gdi-settings.dat` 覆盖。收到 `launch` 后开始游戏，SDL 交换首帧时上报 `first-frame`。构建产品登记和正式发布使用上游的目录型 Runtime 入口。
 
 已在静音的无窗口 Chromium 用页面键盘从标题进入一面，核对了移动、射击、低速、符卡、暂停和同局恢复。`game.mjs` 的 `gameState()` 可读取菜单、自机、关卡帧和混音状态。
 

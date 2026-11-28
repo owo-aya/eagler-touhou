@@ -1,4 +1,4 @@
-import {download, saveRoot, syncSaves} from './game.mjs';
+import {download, gameState, saveRoot, syncSaves} from './game.mjs';
 import {createBrowserKeyboard} from './directory-keyboard.mjs';
 import {createDirectInputBridge} from './direct-input-bridge.mjs';
 
@@ -140,6 +140,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         await install(m.runtimeResources);
         await install(m.resources);
         options = m.options ?? {};
+        runtime.eaglerOptions = options;
         music = m.music;
         return;
       case 'resources':
@@ -209,7 +210,10 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
       game, generation: query.get('gameGeneration'), epoch,
     });
     runtime.FS.createDataFile(null, '/game/th18.dat', new Uint8Array(data.buffer), true, false, true);
+    // The hosted renderer uses RGB ClearType with 1200 contrast until configured.
+    runtime.FS.writeFile('/game/fonts/gdi-settings.dat', new Uint8Array(new Uint32Array([1, 2, 1200, 1]).buffer));
     runtime.FS.mkdir('/bgm-ogg');
+    window.__th18Runtime = {Module: runtime, status: gameState};
     window.__eaglerDirectInputBridge = createDirectInputBridge({
       ...identity, origin: location.origin, ready: () => live && !document.hidden, dispatch: liveCommand,
     });

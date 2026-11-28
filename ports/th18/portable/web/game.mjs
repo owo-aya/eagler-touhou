@@ -35,6 +35,10 @@ async function initialize(callbacks = {}) {
     locateFile: name => new URL(`./runtime/${name}`, import.meta.url).href,
     onAbort: showFailure,
     ...callbacks,
+    th18Stopped(code) {
+      started = false;
+      callbacks.th18Stopped?.(code);
+    },
   });
   const fs = runtime.FS;
   fs.mkdirTree('/game/fonts');

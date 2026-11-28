@@ -364,7 +364,13 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
         gfx_select_camera(2);
         int32_t rc = thread_run_logic();
         compare_end_frame();
-        if(rc<=0)return rc==0?SDL_APP_SUCCESS:SDL_APP_FAILURE;
+        if(rc<=0) {
+#ifdef __EMSCRIPTEN__
+            // The title's Quit action returns 5 from 455040, stopping A with -1.
+            if(app_context()->state==0x11)return SDL_APP_SUCCESS;
+#endif
+            return rc==0?SDL_APP_SUCCESS:SDL_APP_FAILURE;
+        }
         ++draw_cycle;
         if(draw_cycle>skip && gfx_begin()) {
             gfx_clear();
