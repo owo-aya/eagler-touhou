@@ -54,7 +54,7 @@ export function updateKeyboardOwners(owners, event, bit, down) {
 }
 // The Launcher owns remapping. Runtime adapters synchronously consume the
 // resulting canonical key transitions before their next simulation sample.
-export function createKeyboardInputBridge({target=globalThis,protocol,game,epoch,origin,ready,dispatch,reset,onMappingChange=()=>{},profile=()=> 'standard'}) {
+export function createKeyboardInputBridge({target=globalThis,protocol,game,epoch,origin,ready,dispatch,reset,capture,onMappingChange=()=>{},profile=()=> 'standard'}) {
   const schema='eagler-touhou/keyboard-input/1',held=new Set();
   function gamepadMapper(){
     const value=target.__eaglerGamepadMapping;
@@ -90,6 +90,7 @@ export function createKeyboardInputBridge({target=globalThis,protocol,game,epoch
   function currentProfile(){const next=profile();if(lastProfile!==undefined&&lastProfile!==next){const owner=mapper();if(owner)apply(owner.clear());gamepadMapper()?.clear();}lastProfile=next;return next;}
   function event(raw,down,source='physical') {
     const owner=mapper();if(!owner||!ready())return false;
+    if(capture?.(raw,down))return true;
     const editing=!!raw.launcherOwnsFocus||!!raw.target?.closest?.('input,textarea,select,[contenteditable="true"]');
     // Direction keys can carry the IME composition flag with a hardware
     // keyboard. Keep them usable over the game, while editors own all input.

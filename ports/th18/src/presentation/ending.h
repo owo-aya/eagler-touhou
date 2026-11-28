@@ -4,6 +4,7 @@
 // Index is DAT_004ccde8. Normal endings chain to staff1..staff4 by difficulty.
 void ending_create(int ending_index, bool viewing = false);
 bool ending_active();
+bool ending_compare_loading();
 bool ending_finished(); // 42bb30 flags+1c bit8, consumed by the title menu.
 void ending_destroy(); // 42bb10/42b8b0
 enum class ScreenFadeKind { In = 0, Out = 5, HoldBlack = 9 };

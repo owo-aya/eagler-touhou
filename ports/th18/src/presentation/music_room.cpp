@@ -25,8 +25,6 @@ struct MusicRoom {
     AnmVm* heading = nullptr;
     AnmVm* ambient = nullptr;
     AnmVm* comments[8]{};
-    int state = 0;
-    int timer = 1;
     int selection = 0;
     int first_visible = 0;
     int comment_track = 0;
@@ -132,8 +130,8 @@ void create_row(MusicRoom* room, int index) {
     position_row(room, index, true);
 }
 
-void update_comment(MusicRoom* room) {
-    if ((room->timer & 1) != 0 || room->comment_line >= 8) return;
+void update_comment(MusicRoom* room, int timer) {
+    if ((timer & 1) != 0 || room->comment_line >= 8) return;
     const int line = room->comment_line++;
     const bool warning = !heard(room->comment_track) && room->unheard_warning;
     text_write_texture(room->comments[line], warning ? 0x8080ff : 0xffffff,
@@ -149,10 +147,10 @@ MusicRoom* music_room_create(AnmVm* title_ambient) {
     return room;
 }
 
-bool music_room_update(MusicRoom* room) {
-    switch (room->state) {
+bool music_room_update(MusicRoom* room, int& substate, int& timer) {
+    switch (substate) {
     case 0:
-        if (room->timer == 1) {
+        if (timer == 1) {
             if (room->ambient == nullptr)
                 create_vm(anm_get(2, "ascii.anm"), 19, &room->ambient);
             else
@@ -162,24 +160,24 @@ bool music_room_update(MusicRoom* room) {
             for (int line = 0; line < 8; ++line)
                 create_vm(anm_get(0, "text.anm"), 26 + line, &room->comments[line]);
         }
-        if (room->timer < 10) {
-            for (int index = room->timer * 2 - 2;
-                 index < room->timer * 2 && index < room->track_count; ++index)
+        if (timer < 10) {
+            for (int index = timer * 2 - 2;
+                 index < timer * 2 && index < room->track_count; ++index)
                 create_row(room, index);
         } else {
-            room->state = 1;
-            room->timer = 0;
+            substate = 1;
+            timer = 0;
         }
         break;
     case 1:
-        update_comment(room);
-        if (room->timer > 4) {
-            room->state = 2;
-            room->timer = 0;
+        update_comment(room, timer);
+        if (timer > 4) {
+            substate = 2;
+            timer = 0;
         }
         break;
     case 2: {
-        update_comment(room);
+        update_comment(room, timer);
         const FrameInput input = input_frame();
         const uint32_t movement = input.pressed | input.repeat;
         const int previous = room->selection;
@@ -201,7 +199,7 @@ bool music_room_update(MusicRoom* room) {
             for (AnmVm* comment : room->comments) anm_set_label(comment, 3);
             room->comment_line = 0;
             room->comment_track = room->selection;
-            room->timer = 0;
+            timer = 0;
             if (!heard(room->comment_track) && !room->unheard_warning) {
                 bgm_stop();
                 room->unheard_warning = true;
@@ -214,13 +212,13 @@ bool music_room_update(MusicRoom* room) {
                 anm_set_label(room->tracks[index].row, 1);
             for (AnmVm* comment : room->comments) anm_set_label(comment, 1);
             sound_play_se(9);
-            room->state = 3;
-            room->timer = 0;
+            substate = 3;
+            timer = 0;
         }
         break;
     }
     case 3:
-        if (room->timer > 9) {
+        if (timer > 9) {
             anm_set_label(room->heading, 1);
             anm_manage_vm(room->heading, nullptr);
             anm_set_label(room->ambient, 1);
@@ -230,7 +228,6 @@ bool music_room_update(MusicRoom* room) {
         }
         break;
     }
-    ++room->timer;
     return false;
 }
 

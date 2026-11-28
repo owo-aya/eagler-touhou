@@ -18,7 +18,9 @@ GAME = (COMMON_GIT.parent / "toolchains/game18").resolve()
 HOST = "127.0.0.1"
 PORT = 8180
 
-GAME_FILES = ("th18.dat", "fonts/msgothic.ttc", "fonts/gdi-settings.dat")
+GAME_FILES = ("th18.dat",)
+GDI_FONT = "fonts/th18-gdi.bin"
+FREETYPE_FILES = ("fonts/msgothic.ttc", "fonts/gdi-settings.dat")
 OGG_FILES = tuple(f"bgm-ogg/th18_{n:02}.ogg" for n in (1, *range(3, 19))) + ("bgm-ogg/th128_08.ogg",)
 MUSIC_FILES = {"ogg": OGG_FILES, "none": (), "dat": ("thbgm.dat",)}
 OPTIONAL_FONTS = ("fonts/msmincho.ttc", "fonts/meiryo.ttc")
@@ -26,18 +28,21 @@ ROUTES = {
     "/": (WEB, "index.html"),
     "/game.css": (WEB, "game.css"),
     "/game.mjs": (WEB, "game.mjs"),
+    "/practice.mjs": (WEB, "practice.mjs"),
+    "/practice-catalog.json": (WEB, "practice-catalog.json"),
     "/launcher.mjs": (WEB, "launcher.mjs"),
     "/local-replay.mjs": (WEB, "local-replay.mjs"),
     "/directory-keyboard.mjs": (WEB, "directory-keyboard.mjs"),
     "/direct-input-bridge.mjs": (WEB, "direct-input-bridge.mjs"),
     "/runtime/th18.mjs": (BUILD, "th18.mjs"),
     "/runtime/th18.wasm": (BUILD, "th18.wasm"),
-    **{f"/game/{name}": (GAME, name) for name in GAME_FILES + OPTIONAL_FONTS + OGG_FILES + MUSIC_FILES["dat"]},
+    **{f"/game/{name}": (GAME, name) for name in GAME_FILES + (GDI_FONT,) + FREETYPE_FILES + OPTIONAL_FONTS + OGG_FILES + MUSIC_FILES["dat"]},
 }
 MIME = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".mjs": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
     ".wasm": "application/wasm",
     ".ogg": "audio/ogg",
     ".ttc": "font/collection",
@@ -75,7 +80,8 @@ class GameHandler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         route = url.path
         if route == "/game-files.json":
-            fonts = [name for name in OPTIONAL_FONTS if (GAME / name).is_file()]
+            fonts = ([GDI_FONT] if (GAME / GDI_FONT).is_file() else
+                     [*FREETYPE_FILES, *(name for name in OPTIONAL_FONTS if (GAME / name).is_file())])
             mode = parse_qs(url.query).get("music", ["dat"])[0]
             if mode not in MUSIC_FILES:
                 self.send_error(400, "Unknown music mode")

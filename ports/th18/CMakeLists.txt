@@ -5,6 +5,8 @@ if(MSVC)
     set(CMAKE_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
 endif()
 
+option(TH_ENABLE_THPRAC "Include the TH18 thprac module" ON)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TH18_PLATFORM "win32" CACHE STRING "Platform implementation: win32, sdl, or web")
@@ -33,6 +35,7 @@ if(TH18_PLATFORM STREQUAL "web")
 endif()
 
 set(TH18_SOURCES
+    src/practice/practice.cpp
     src/core/app.cpp
     src/core/frame.cpp
     src/core/input.cpp
@@ -60,6 +63,7 @@ set(TH18_SOURCES
     src/cards/card_options.cpp
     src/cards/card_active.cpp
     src/replay/replay.cpp
+    src/replay/practice_param.cpp
     src/presentation/msg.cpp
     src/presentation/ingame_menu.cpp
     src/presentation/practice_menu.cpp
@@ -91,28 +95,27 @@ endif()
 if(TH18_PLATFORM STREQUAL "sdl" OR TH18_PLATFORM STREQUAL "web")
     if(TH18_PLATFORM STREQUAL "sdl")
         find_package(SDL3 CONFIG REQUIRED)
-        enable_language(C)
-        set(CMAKE_C_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
-        set(CMAKE_CL_SHOWINCLUDES_PREFIX "注意: 包含文件:")
-    endif()
-    set(FREETYPE_SOURCE_DIR "" CACHE PATH "FreeType source used by the SDL text renderer")
-    set(FT_DISABLE_ZLIB ON)
-    set(FT_DISABLE_BZIP2 ON)
-    set(FT_DISABLE_PNG ON)
-    set(FT_DISABLE_HARFBUZZ ON)
-    set(FT_DISABLE_BROTLI ON)
-    set(FT_DISABLE_HVF ON)
-    if(TH18_PLATFORM STREQUAL "web" AND NOT FREETYPE_SOURCE_DIR)
-        # FreeType 2.15.0
-        FetchContent_Declare(th18_freetype URL
-            https://codeload.github.com/freetype/freetype/tar.gz/37515cf56ba3349656049edbed89ffc6f6466f2d)
-        FetchContent_MakeAvailable(th18_freetype)
+        list(APPEND TH18_SOURCES src/platform/text_native.cpp)
     else()
-        add_subdirectory("${FREETYPE_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/freetype" EXCLUDE_FROM_ALL)
+        list(APPEND TH18_SOURCES src/platform/text_freetype.cpp)
+        set(FREETYPE_SOURCE_DIR "" CACHE PATH "FreeType source used by the Web text renderer")
+        set(FT_DISABLE_ZLIB ON)
+        set(FT_DISABLE_BZIP2 ON)
+        set(FT_DISABLE_PNG ON)
+        set(FT_DISABLE_HARFBUZZ ON)
+        set(FT_DISABLE_BROTLI ON)
+        set(FT_DISABLE_HVF ON)
+        if(FREETYPE_SOURCE_DIR)
+            add_subdirectory("${FREETYPE_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/freetype" EXCLUDE_FROM_ALL)
+        else()
+            # FreeType 2.15.0
+            FetchContent_Declare(th18_freetype URL
+                https://codeload.github.com/freetype/freetype/tar.gz/37515cf56ba3349656049edbed89ffc6f6466f2d)
+            FetchContent_MakeAvailable(th18_freetype)
+        endif()
     endif()
-    target_compile_options(freetype PRIVATE "$<$<C_COMPILER_ID:MSVC>:/utf-8>")
     list(APPEND TH18_SOURCES src/platform/sdl_main.cpp src/platform/sdl_app.cpp
-        src/platform/sdl_input.cpp src/platform/gfx_sdl.cpp src/platform/audio_sdl.cpp src/platform/text_freetype.cpp)
+        src/platform/sdl_input.cpp src/platform/gfx_sdl.cpp src/platform/audio_sdl.cpp)
 else()
     enable_language(RC)
     list(APPEND TH18_SOURCES src/main.cpp src/platform/resolution.cpp src/platform/resolution.rc src/platform/win32_app.cpp src/platform/d3dx_native.cpp
@@ -120,6 +123,7 @@ else()
 endif()
 
 add_executable(th18 WIN32 ${TH18_SOURCES})
+target_compile_definitions(th18 PRIVATE TH18_THPRAC=$<BOOL:${TH_ENABLE_THPRAC}>)
 add_subdirectory(src/numeric)
 target_link_libraries(th18 PRIVATE th18_x87)
 target_include_directories(th18 PRIVATE src)
@@ -167,10 +171,16 @@ if(TH18_PLATFORM STREQUAL "web")
 
     set(web_dist "${CMAKE_CURRENT_BINARY_DIR}/dist")
     configure_file(portable/web/index.html "${web_dist}/th18.html" COPYONLY)
-    foreach(asset IN ITEMS manifest.json game.css game.mjs launcher.mjs directory-keyboard.mjs direct-input-bridge.mjs local-replay.mjs)
+    if(TH_ENABLE_THPRAC)
+        set(manifest_thprac true)
+    else()
+        set(manifest_thprac false)
+    endif()
+    configure_file(portable/web/manifest.json.in "${web_dist}/manifest.json" @ONLY)
+    foreach(asset IN ITEMS game.css game.mjs launcher.mjs directory-keyboard.mjs direct-input-bridge.mjs local-replay.mjs practice.mjs practice-catalog.json)
         configure_file("portable/web/${asset}" "${web_dist}/${asset}" COPYONLY)
     endforeach()
-    foreach(license IN ITEMS FreeType.txt libogg.txt libvorbis.txt stb_image.txt Bochs-FSIN.txt UpstreamInput.txt)
+    foreach(license IN ITEMS FreeType.txt libogg.txt libvorbis.txt stb_image.txt Bochs-FSIN.txt UpstreamInput.txt thprac.txt)
         configure_file("portable/licenses/${license}" "${web_dist}/licenses/${license}" COPYONLY)
     endforeach()
     configure_file("${SDL3_SOURCE_DIR}/LICENSE.txt" "${web_dist}/licenses/SDL3.txt" COPYONLY)
@@ -184,7 +194,7 @@ if(TH18_PLATFORM STREQUAL "web")
         VERBATIM)
 elseif(TH18_PLATFORM STREQUAL "sdl")
     target_compile_definitions(th18 PRIVATE TH18_SDL)
-    target_link_libraries(th18 PRIVATE SDL3::SDL3 opengl32 freetype)
+    target_link_libraries(th18 PRIVATE SDL3::SDL3 opengl32 gdi32)
     add_custom_command(TARGET th18 POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:th18>"

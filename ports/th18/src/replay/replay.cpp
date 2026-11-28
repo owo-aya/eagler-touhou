@@ -22,6 +22,9 @@
 #include "dev/compare_fields.h"
 #include "core/rng.h"
 #include "stage/session.h"
+#if TH18_THPRAC
+#include "stage/enemy.h"
+#endif
 #include "player/player.h"
 #include "presentation/sound.h"
 #include "presentation/text.h"
@@ -257,6 +260,32 @@ bool load_motion(const uint8_t* file, size_t size) {
     return remaining == 0;
 }
 
+#if TH18_THPRAC
+ReplayPractice current_practice;
+
+ReplayPractice read_practice_block(const void* file, size_t size, const ReplayInfo& info) {
+    const auto* bytes = static_cast<const uint8_t*>(file);
+    size_t offset = static_cast<const ReplayFileHeader*>(file)->user_offset;
+    while (offset <= size && size - offset >= 12 && std::memcmp(bytes + offset, "USER", 4) == 0) {
+        uint32_t length;
+        std::memcpy(&length, bytes + offset + 4, sizeof(length));
+        if (length < 12 || length > size - offset) break;
+        if (std::memcmp(bytes + offset + 8, "PRAC", 4) == 0) {
+            std::string_view json(reinterpret_cast<const char*>(bytes + offset + 12), length - 12);
+            return read_prac_param(json.substr(0, json.find(char(0))), info.player, info.difficulty);
+        }
+        offset += length;
+    }
+    return {};
+}
+
+void select_practice(const ReplayPractice& practice) {
+    current_practice = practice;
+    if (practice.run) practice_restore(*practice.run);
+    else practice_clear();
+}
+#endif
+
 void append_motion(std::vector<uint8_t>& file) {
     uint32_t counts[20]{};
     size_t total = 0;
@@ -286,9 +315,12 @@ void append_user(std::vector<uint8_t>& file, uint32_t kind, const char* text) {
 
 } // namespace
 
-void replay_decode_entry(ReplayEntry& entry, void* file) {
+void replay_decode_entry(ReplayEntry& entry, void* file, size_t size) {
     const auto data = decode(file);
     std::memcpy(&entry.info, data.get(), sizeof(entry.info));
+#if TH18_THPRAC
+    entry.practice = read_practice_block(file, size, entry.info);
+#endif
     const uint8_t* cursor = data.get() + 0xc8;
     for (uint32_t i = 0; i < entry.info.stage_count; ++i) {
         ReplayStageHeader header;
@@ -320,7 +352,7 @@ void add_entry(std::vector<ReplayEntry>& entries, int32_t slot, const char* file
     ReplayEntry entry;
     entry.slot = slot;
     entry.filename = filename;
-    replay_decode_entry(entry, file);
+    replay_decode_entry(entry, file, size);
     std::free(file);
     entries.push_back(std::move(entry));
 }
@@ -422,10 +454,13 @@ bool replay_load(const char* name, bool from_dat) {
                          : file_read(replay_path(path, sizeof(path), name), &size, true);
     if (!from_dat && file == nullptr) return false;
     const auto data = decode(file);
-    std::free(file);
     replay_close();
     g_selected_file=name;g_selected_from_dat=from_dat;
     std::memcpy(&g_preview_info, data.get(), sizeof(g_preview_info));
+#if TH18_THPRAC
+    select_practice(read_practice_block(file, size, g_preview_info));
+#endif
+    std::free(file);
     const uint8_t* cursor = data.get() + 0xc8;
     int32_t first_stage=0;
     for (uint32_t i = 0; i < g_preview_info.stage_count; ++i) {
@@ -453,6 +488,9 @@ void replay_select(const ReplayEntry& entry,int32_t stage) {
     // loading worker rereads the selected file for the live Playback owner.
     replay_close();g_mode=ReplayMode::Playback;
     g_selected_file=entry.filename;g_selected_from_dat=false;g_preview_info=entry.info;
+#if TH18_THPRAC
+    select_practice(entry.practice);
+#endif
     for(int i=0;i<8;++i) {
         g_preview_headers[i]=entry.stage_headers[i];
         g_preview_present[i]=entry.stage_present[i];
@@ -482,6 +520,10 @@ void replay_enter_selected_stage(int stage) {
 
 void replay_begin_record(const ConfigBlob& config) {
     replay_close();
+#if TH18_THPRAC
+    current_practice = {};
+    if (const auto* settings = practice_settings()) current_practice.run = *settings;
+#endif
     g_mode = ReplayMode::Record;
     // 4615e0(Record) initializes +20c to -1; 462d20 resets it only after
     // the stage-card observation/capture, before the first recorded frame.
@@ -631,6 +673,15 @@ void replay_start_stage() {
         apply_status(header.initial_status); // 46302f refreshes before 463040 restores status.
         g_end_menu_opened=false; // 463045: Playback start clears bit 2 after restoring status.
     }
+#if TH18_THPRAC
+    if (g_stage == 1 || g_stage == 7) {
+        if (g_mode == ReplayMode::Record) {
+            current_practice.hidden_koishi = stage::g_enemy_manager->contact_disabled && !card_manager_owned(Koishi);
+        } else if (g_mode == ReplayMode::Playback && current_practice.hidden_koishi) {
+            stage::g_enemy_manager->contact_disabled = 1;
+        }
+    }
+#endif
     auto& motion_stage = g_stages[g_stage];
     motion_stage.motion_cursor = motion_stage.motion_tick = 0;
     if (g_mode == ReplayMode::Record) motion_stage.motion.clear();
@@ -838,6 +889,12 @@ void replay_save(int32_t slot, const char* name, bool partial) {
         static_cast<int32_t>(g_info.score), g_info.slow_rate);
     append_user(file, 0, text);
     append_user(file, 1, "\x83\x52\x83\x81\x83\x93\x83\x67\x82\xf0\x8f\x91\x82\xaf\x82\xdc\x82\xb7");
+#if TH18_THPRAC
+    if (current_practice.run || current_practice.hidden_koishi) {
+        const auto json = write_prac_param(current_practice);
+        append_user(file, 0x43415250, json.c_str());
+    }
+#endif
     append_motion(file);
     char filename[32];
     char path[600];

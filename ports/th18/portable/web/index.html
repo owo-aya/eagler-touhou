@@ -14,11 +14,30 @@
     </header>
     <div class="screen">
       <canvas id="canvas" width="640" height="480" tabindex="0" aria-label="游戏画面" hidden></canvas>
+      <div id="practice-tools" data-practice-ui hidden>
+        <button id="practice-toggle" type="button" aria-haspopup="dialog" aria-keyshortcuts="F12">练习设置</button>
+        <output id="practice-current" role="status"></output>
+      </div>
       <div id="launch">
         <button id="start" type="button">开始游戏</button>
         <p id="status" role="status"></p>
       </div>
     </div>
+    <dialog id="practice-dialog" data-practice-ui aria-labelledby="practice-heading">
+      <form id="practice-form">
+        <h2 id="practice-heading"></h2>
+        <div id="practice-selection" class="practice-fields"></div>
+        <fieldset>
+          <legend id="practice-resources"></legend>
+          <div id="practice-resource-fields" class="practice-fields"></div>
+        </fieldset>
+        <p id="practice-status" role="status" hidden></p>
+        <div class="practice-actions">
+          <button id="practice-cancel" type="button"></button>
+          <button id="practice-start" type="submit"></button>
+        </div>
+      </form>
+    </dialog>
     <ul class="controls" aria-label="默认按键">
       <li><kbd>方向键</kbd> 移动</li>
       <li><kbd>Z</kbd> 射击／确认</li>

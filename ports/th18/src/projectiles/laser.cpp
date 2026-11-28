@@ -1015,7 +1015,12 @@ void spawn_extra_border_enemies(int effect,bool from_ecl637) {
         // 43a2b0 uses x87 FSINCOS here, separately from 404080's double trig.
         polar(object->angle,1.0f,direction);
         const float xy=(far_point[1]-object->y)*direction[1]+(far_point[0]-object->x)*direction[0];
-        const float dot=xy+(words.far_z-object->z)*words.direction_z;
+        // thprac THMainHook omits the Z term in both Momoyo spell 6 callbacks.
+#if TH18_THPRAC
+        const float dot = xy;
+#else
+        const float dot = xy + (words.far_z - object->z) * words.direction_z;
+#endif
         const float* selected=near_point;
         if(dot>=1.0f) {
             selected=far_point;

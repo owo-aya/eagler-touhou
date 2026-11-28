@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <map>
 #include "core/app.h"
+#include "presentation/ending.h"
 #include "core/input.h"
 #include "core/rng.h"
 #include "player/player.h"
@@ -390,7 +391,7 @@ bool compare_service_loading() {
     if (!enabled || !started) return true;
     if (quitting) return false;
     if ((stage_session() == nullptr || (stage_session_flags() & 4) == 0) &&
-        !title_compare_loading()) return true;
+        !title_compare_loading() && !ending_compare_loading()) return true;
 
     // The creation frame has already published FrameEnd. The worker is held
     // before its loading body, including when its OS entry has not run yet.

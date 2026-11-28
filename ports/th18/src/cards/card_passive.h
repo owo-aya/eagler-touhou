@@ -22,6 +22,7 @@ void card_passive_destroy(AbilityCard* card); // Scalar path: forget port visual
 // Original 0042ed40 increments this once for each nonzero enemy damage event.
 void card_passive_damage_event();
 void card_passive_clear_damage_events(); // DAT_004cf2d4, confirmed death / Bomb
+void card_passive_set_damage_events(int32_t value);
 int32_t card_passive_damage_events(); // 4110a0 reads the live counter for the HUD.
 // MUKADE's 411350/411360 slots 14/15 store only the instance's +54 cache.
 void card_passive_set_value(AbilityCard* card, int32_t value);
