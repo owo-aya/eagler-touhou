@@ -25,6 +25,8 @@
 #include "stage/stage.h"
 #include "stage/session.h"
 
+bool platform_choose_resolution(HINSTANCE instance);
+
 static float g_frame_fps=0.0f;
 // Title's worker publishes +20d0 while Present/Sleep can block the main thread.
 static std::atomic<int> g_frame_wait_slot{0};
@@ -233,6 +235,10 @@ int platform_run(void* instance) {
     storage_set_game_dir(game_dir);
     storage_set_user_dir(user_dir);
     storage_config_init();
+    if (!platform_choose_resolution(hinst)) {
+        timeEndPeriod(1);
+        return 0;
+    }
     score_init();
     SetCurrentDirectoryA(game_dir);
 
