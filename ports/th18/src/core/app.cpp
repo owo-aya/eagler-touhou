@@ -4,6 +4,7 @@
 #include <mutex>
 
 #include "core/app.h"
+#include "practice/practice.h"
 #include "core/x87.h"
 #include "core/game_session.h"
 #include "gameplay/score_data.h"
@@ -331,6 +332,7 @@ static uint32_t app_state_machine(AppContext* app) {
         return 4;
 
     case 4:
+        practice_clear();
         // 455040 case 4 restores the title deck before destroying the old owner.
         card_manager_restore_deck(0);
         app->run_cleared = false;

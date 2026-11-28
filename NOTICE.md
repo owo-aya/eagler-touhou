@@ -13,3 +13,5 @@ SDL 图形目标使用 stb_image 解码图片，来源及许可见 [图片解码
 Web 字体目标使用 [FreeType](https://freetype.org/)，适用 [FreeType License](ports/th18/portable/licenses/FreeType.txt)。本软件的部分实现基于 FreeType 团队的工作；本地 Windows 字体由使用者提供，不包含在仓库中。
 
 Web 版使用 Xiph.Org Foundation 的 libogg 与 libvorbis 解码本地音乐。两者的分发声明分别见 [libogg](ports/th18/portable/licenses/libogg.txt) 和 [libvorbis](ports/th18/portable/licenses/libvorbis.txt)。
+
+TH18 练习模式的关段、符卡名称和 ECL 跳转配方来自 [touhouworldcup/thprac](https://github.com/touhouworldcup/thprac)。移植版在本局已读取的 ECL 数据中应用这些改动。原项目许可证随包提供，见 [thprac MIT 许可](ports/th18/portable/licenses/thprac.txt)。

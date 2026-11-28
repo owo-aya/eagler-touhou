@@ -1,0 +1,1841 @@
+{
+  "chapters": [
+    5,
+    5,
+    6,
+    8,
+    9,
+    5,
+    11
+  ],
+  "sections": [
+    {
+      "id": 1,
+      "stage": 1,
+      "group": 1,
+      "order": 1,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 2,
+      "stage": 1,
+      "group": 2,
+      "order": 1,
+      "spell": false,
+      "dialogue": true,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 3,
+      "stage": 1,
+      "group": 2,
+      "order": 2,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "招符「弹幕万来」",
+          "Beckon Sign \"Many Danmaku Guests\"",
+          "招符「弾幕万来」"
+        ],
+        [
+          "招符「弹幕万来」",
+          "Beckon Sign \"Many Danmaku Guests\"",
+          "招符「弾幕万来」"
+        ],
+        [
+          "招符「弹幕万来」",
+          "Beckon Sign \"Many Danmaku Guests\"",
+          "招符「弾幕万来」"
+        ],
+        [
+          "招符「弹幕万来」",
+          "Beckon Sign \"Many Danmaku Guests\"",
+          "招符「弾幕万来」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 4,
+      "stage": 1,
+      "group": 2,
+      "order": 3,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 5,
+      "stage": 1,
+      "group": 2,
+      "order": 4,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "招符「弹灾招福」",
+          "Beckon Sign \"Shoot Away Disaster, Beckon in Fortune\"",
+          "招符「弾災招福」"
+        ],
+        [
+          "招符「弹灾招福」",
+          "Beckon Sign \"Shoot Away Disaster, Beckon in Fortune\"",
+          "招符「弾災招福」"
+        ],
+        [
+          "招符「弹灾招福」",
+          "Beckon Sign \"Shoot Away Disaster, Beckon in Fortune\"",
+          "招符「弾災招福」"
+        ],
+        [
+          "招符「弹灾招福」",
+          "Beckon Sign \"Shoot Away Disaster, Beckon in Fortune\"",
+          "招符「弾災招福」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 6,
+      "stage": 2,
+      "group": 1,
+      "order": 1,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 7,
+      "stage": 2,
+      "group": 2,
+      "order": 1,
+      "spell": false,
+      "dialogue": true,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 8,
+      "stage": 2,
+      "group": 2,
+      "order": 2,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "森符「木隐的技术」",
+          "Forest Sign \"Tree-Veiling Technology\"",
+          "森符「木隠れの技術」"
+        ],
+        [
+          "森符「木隐的技术」",
+          "Forest Sign \"Tree-Veiling Technology\"",
+          "森符「木隠れの技術」"
+        ],
+        [
+          "森符「极·木隐的技术」",
+          "Forest Sign \"Extreme Tree-Veiling Technology\"",
+          "森符「極・木隠れの技術」"
+        ],
+        [
+          "森符「真·木隐的技术」",
+          "Forest Sign \"True Tree-Veiling Technology\"",
+          "森符「真・木隠れの技術」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 9,
+      "stage": 2,
+      "group": 2,
+      "order": 3,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 10,
+      "stage": 2,
+      "group": 2,
+      "order": 4,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "森符「最深的森域」",
+          "Forest Sign \"Innermost Forest Region\"",
+          "森符「最奧の森域」"
+        ],
+        [
+          "森符「最深的森域」",
+          "Forest Sign \"Innermost Forest Region\"",
+          "森符「最奧の森域」"
+        ],
+        [
+          "森符「极·最深的森域」",
+          "Forest Sign \"Extreme Innermost Forest Region\"",
+          "森符「極・最奧の森域」"
+        ],
+        [
+          "森符「真·最深的森域」",
+          "Forest Sign \"True Innermost Forest Region\"",
+          "森符「真・最奧の森域」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 11,
+      "stage": 2,
+      "group": 2,
+      "order": 5,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "叶技「绿色螺旋」",
+          "Leaf Skill \"Green Spiral\"",
+          "葉技「グリーンスパイラル」"
+        ],
+        [
+          "叶技「绿色螺旋」",
+          "Leaf Skill \"Green Spiral\"",
+          "葉技「グリーンスパイラル」"
+        ],
+        [
+          "叶技「绿色旋风」",
+          "Leaf Skill \"Green Cyclone\"",
+          "葉技「グリーンサイクロン」"
+        ],
+        [
+          "叶技「绿色龙卷」",
+          "Leaf Skill \"Green Tornado\"",
+          "葉技「グリーントルネード」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 12,
+      "stage": 3,
+      "group": 1,
+      "order": 1,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 13,
+      "stage": 3,
+      "group": 2,
+      "order": 1,
+      "spell": false,
+      "dialogue": true,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 14,
+      "stage": 3,
+      "group": 2,
+      "order": 2,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "山符「惊天的云间草」",
+          "Mountain Sign \"Heaven-Shaking Kumomagusa\"",
+          "山符「動天の雲間草」"
+        ],
+        [
+          "山符「惊天的云间草」",
+          "Mountain Sign \"Heaven-Shaking Kumomagusa\"",
+          "山符「動天の雲間草」"
+        ],
+        [
+          "山怪「惊愕的云间草」",
+          "Mountain Apparition \"Astonishing Kumomagusa\"",
+          "山怪「驚愕の雲間草」"
+        ],
+        [
+          "山怪「惊愕的云间草」",
+          "Mountain Apparition \"Astonishing Kumomagusa\"",
+          "山怪「驚愕の雲間草」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 15,
+      "stage": 3,
+      "group": 2,
+      "order": 3,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 16,
+      "stage": 3,
+      "group": 2,
+      "order": 4,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "山符「妖光闪闪的薄雪草」",
+          "Mountain Sign \"Usuyukisou Shining with Bewitching Light\"",
+          "山符「妖光輝く薄雪草」"
+        ],
+        [
+          "山符「妖光闪闪的薄雪草」",
+          "Mountain Sign \"Usuyukisou Shining with Bewitching Light\"",
+          "山符「妖光輝く薄雪草」"
+        ],
+        [
+          "山怪「妖魔喧嚣的薄雪草」",
+          "Mountain Apparition \"Usuyukisou of Thronging Crowds of Youma\"",
+          "山怪「妖魔犇めく薄雪草」"
+        ],
+        [
+          "山怪「妖魔喧嚣的薄雪草」",
+          "Mountain Apparition \"Usuyukisou of Thronging Crowds of Youma\"",
+          "山怪「妖魔犇めく薄雪草」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 17,
+      "stage": 3,
+      "group": 2,
+      "order": 5,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 18,
+      "stage": 3,
+      "group": 2,
+      "order": 6,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "山花「杀戮的驹草」",
+          "Mountain Flower \"Komakusa of Massacre\"",
+          "山花「殺戮の駒草」"
+        ],
+        [
+          "山花「杀戮的驹草」",
+          "Mountain Flower \"Komakusa of Massacre\"",
+          "山花「殺戮の駒草」"
+        ],
+        [
+          "山花「杀戮的山之女王」",
+          "Mountain Flower \"Mountain Queen of Massacre\"",
+          "山花「殺戮の山の女王」"
+        ],
+        [
+          "山花「杀戮的山之女王」",
+          "Mountain Flower \"Mountain Queen of Massacre\"",
+          "山花「殺戮の山の女王」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 19,
+      "stage": 4,
+      "group": 1,
+      "order": 1,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 20,
+      "stage": 4,
+      "group": 2,
+      "order": 1,
+      "spell": false,
+      "dialogue": true,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 21,
+      "stage": 4,
+      "group": 2,
+      "order": 2,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "玉符「虹龙阴阳玉」",
+          "Orb Sign \"Rainbow Dragon Yin-Yang Orbs\"",
+          "玉符「虹龍陰陽玉」"
+        ],
+        [
+          "玉符「虹龙阴阳玉」",
+          "Orb Sign \"Rainbow Dragon Yin-Yang Orbs\"",
+          "玉符「虹龍陰陽玉」"
+        ],
+        [
+          "玉符「虹龙阴阳玉」",
+          "Orb Sign \"Rainbow Dragon Yin-Yang Orbs\"",
+          "玉符「虹龍陰陽玉」"
+        ],
+        [
+          "玉符「阴阳神玉」",
+          "Orb Sign \"Yin-Yang Divine Orbs\"",
+          "玉符「陰陽神玉」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 22,
+      "stage": 4,
+      "group": 2,
+      "order": 3,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 23,
+      "stage": 4,
+      "group": 2,
+      "order": 4,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "玉将「阴阳玉女王」",
+          "Jeweled General \"Queen of Yin-Yang Sphere\"",
+          "玉将「クイーンオブインヤンスフィア」"
+        ],
+        [
+          "玉将「阴阳玉女王」",
+          "Jeweled General \"Queen of Yin-Yang Sphere\"",
+          "玉将「クイーンオブインヤンスフィア」"
+        ],
+        [
+          "女王珠「彩虹门的另一侧」",
+          "Queenly Gem \"Beyond the Rainbow Door\"",
+          "女王珠「虹の扉の向こうに」"
+        ],
+        [
+          "女王珠「彩虹门的另一侧」",
+          "Queenly Gem \"Beyond the Rainbow Door\"",
+          "女王珠「虹の扉の向こうに」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 24,
+      "stage": 4,
+      "group": 2,
+      "order": 5,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 25,
+      "stage": 4,
+      "group": 2,
+      "order": 6,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "「阴阳窒息」",
+          "\"Yin-Yang Suffocation\"",
+          "「陰陽サフォケイション」"
+        ],
+        [
+          "「阴阳窒息」",
+          "\"Yin-Yang Suffocation\"",
+          "「陰陽サフォケイション」"
+        ],
+        [
+          "「阴阳窒息」",
+          "\"Yin-Yang Suffocation\"",
+          "「陰陽サフォケイション」"
+        ],
+        [
+          "「阴阳窒息」",
+          "\"Yin-Yang Suffocation\"",
+          "「陰陽サフォケイション」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 26,
+      "stage": 5,
+      "group": 1,
+      "order": 1,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 27,
+      "stage": 5,
+      "group": 2,
+      "order": 1,
+      "spell": false,
+      "dialogue": true,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 28,
+      "stage": 5,
+      "group": 2,
+      "order": 2,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "祸星「星火燎原之舞」",
+          "Calamitous Star \"Dance of the Wildfire Started by a Star's Spark\"",
+          "禍星「星火燎原の舞」"
+        ],
+        [
+          "祸星「星火燎原之舞」",
+          "Calamitous Star \"Dance of the Wildfire Started by a Star's Spark\"",
+          "禍星「星火燎原の舞」"
+        ],
+        [
+          "祸星「星火燎原乱舞」",
+          "Calamitous Star \"Wild Dance of the Wildfire Started by a Star's Spark\"",
+          "禍星「星火燎原乱舞」"
+        ],
+        [
+          "祸星「星火燎原乱舞」",
+          "Calamitous Star \"Wild Dance of the Wildfire Started by a Star's Spark\"",
+          "禍星「星火燎原乱舞」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 29,
+      "stage": 5,
+      "group": 2,
+      "order": 3,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 30,
+      "stage": 5,
+      "group": 2,
+      "order": 4,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "星风「虹彩陆离之舞」",
+          "Stellar Wind \"Dance of Dazzling Iridescence\"",
+          "星風「虹彩陸離の舞」"
+        ],
+        [
+          "星风「虹彩陆离之舞」",
+          "Stellar Wind \"Dance of Dazzling Iridescence\"",
+          "星風「虹彩陸離の舞」"
+        ],
+        [
+          "星风「虹彩陆离乱舞」",
+          "Stellar Wind \"Wild Dance of Dazzling Iridescence\"",
+          "星風「虹彩陸離乱舞」"
+        ],
+        [
+          "星风「虹彩陆离乱舞」",
+          "Stellar Wind \"Wild Dance of Dazzling Iridescence\"",
+          "星風「虹彩陸離乱舞」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 31,
+      "stage": 5,
+      "group": 2,
+      "order": 5,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 32,
+      "stage": 5,
+      "group": 2,
+      "order": 6,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "光马「天马行空之舞」",
+          "Luminous Horse \"Dance of Sky-Racing Heavenly Steeds\"",
+          "光馬「天馬行空の舞」"
+        ],
+        [
+          "光马「天马行空之舞」",
+          "Luminous Horse \"Dance of Sky-Racing Heavenly Steeds\"",
+          "光馬「天馬行空の舞」"
+        ],
+        [
+          "光马「天马行空乱舞」",
+          "Luminous Horse \"Wild Dance of Sky-Racing Heavenly Steeds\"",
+          "光馬「天馬行空乱舞」"
+        ],
+        [
+          "光马「天马行空乱舞」",
+          "Luminous Horse \"Wild Dance of Sky-Racing Heavenly Steeds\"",
+          "光馬「天馬行空乱舞」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 33,
+      "stage": 5,
+      "group": 2,
+      "order": 7,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "虹光「光风霁月」",
+          "Rainbow Illumination \"Clear and Tranquil Wind and Moon\"",
+          "虹光「光風霽月」"
+        ],
+        [
+          "虹光「光风霁月」",
+          "Rainbow Illumination \"Clear and Tranquil Wind and Moon\"",
+          "虹光「光風霽月」"
+        ],
+        [
+          "虹光「光风霁月」",
+          "Rainbow Illumination \"Clear and Tranquil Wind and Moon\"",
+          "虹光「光風霽月」"
+        ],
+        [
+          "虹光「光风霁月」",
+          "Rainbow Illumination \"Clear and Tranquil Wind and Moon\"",
+          "虹光「光風霽月」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 34,
+      "stage": 6,
+      "group": 1,
+      "order": 1,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        [
+          "道中一非",
+          "Mid Nonspell 1",
+          "道中 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 35,
+      "stage": 6,
+      "group": 2,
+      "order": 1,
+      "spell": false,
+      "dialogue": true,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 36,
+      "stage": 6,
+      "group": 2,
+      "order": 2,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "「向无主的贡品」",
+          "\"An Offering to the Ownerless\"",
+          "「無主への供物」"
+        ],
+        [
+          "「向无主的贡品」",
+          "\"An Offering to the Ownerless\"",
+          "「無主への供物」"
+        ],
+        [
+          "「向无主的贡品」",
+          "\"An Offering to the Ownerless\"",
+          "「無主への供物」"
+        ],
+        [
+          "「向无主的贡品」",
+          "\"An Offering to the Ownerless\"",
+          "「無主への供物」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 37,
+      "stage": 6,
+      "group": 2,
+      "order": 3,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 38,
+      "stage": 6,
+      "group": 2,
+      "order": 4,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "「弹幕收集狂的妄执」",
+          "\"Danmaku Hoarder's Obsession\"",
+          "「弾幕狂蒐家の妄執」"
+        ],
+        [
+          "「弹幕收集狂的妄执」",
+          "\"Danmaku Hoarder's Obsession\"",
+          "「弾幕狂蒐家の妄執」"
+        ],
+        [
+          "「弹幕收集狂的妄执」",
+          "\"Danmaku Hoarder's Obsession\"",
+          "「弾幕狂蒐家の妄執」"
+        ],
+        [
+          "「弹幕收集狂的妄执」",
+          "\"Danmaku Hoarder's Obsession\"",
+          "「弾幕狂蒐家の妄執」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 39,
+      "stage": 6,
+      "group": 2,
+      "order": 5,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 40,
+      "stage": 6,
+      "group": 2,
+      "order": 6,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "「弹幕市场」",
+          "\"Bullet Market\"",
+          "「バレットマーケット」"
+        ],
+        [
+          "「弹幕市场」",
+          "\"Bullet Market\"",
+          "「バレットマーケット」"
+        ],
+        [
+          "「弹幕市场」",
+          "\"Bullet Market\"",
+          "「バレットマーケット」"
+        ],
+        [
+          "「弹幕市场」",
+          "\"Bullet Market\"",
+          "「バレットマーケット」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 41,
+      "stage": 6,
+      "group": 2,
+      "order": 7,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "关底四非",
+          "Boss Nonspell 4",
+          "ボス 通常4"
+        ],
+        [
+          "关底四非",
+          "Boss Nonspell 4",
+          "ボス 通常4"
+        ],
+        [
+          "关底四非",
+          "Boss Nonspell 4",
+          "ボス 通常4"
+        ],
+        [
+          "关底四非",
+          "Boss Nonspell 4",
+          "ボス 通常4"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 42,
+      "stage": 6,
+      "group": 2,
+      "order": 8,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "「虹人环」",
+          "\"Rainbow Ring of People\"",
+          "「虹人環」"
+        ],
+        [
+          "「虹人环」",
+          "\"Rainbow Ring of People\"",
+          "「虹人環」"
+        ],
+        [
+          "「虹人环」",
+          "\"Rainbow Ring of People\"",
+          "「虹人環」"
+        ],
+        [
+          "「虹人环」",
+          "\"Rainbow Ring of People\"",
+          "「虹人環」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 43,
+      "stage": 6,
+      "group": 2,
+      "order": 9,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        [
+          "「弹幕领土」",
+          "\"Bullet Dominion\"",
+          "「バレットドミニオン」"
+        ],
+        [
+          "「弹幕领土」",
+          "\"Bullet Dominion\"",
+          "「バレットドミニオン」"
+        ],
+        [
+          "「弹幕领土」",
+          "\"Bullet Dominion\"",
+          "「バレットドミニオン」"
+        ],
+        [
+          "「弹幕领土」",
+          "\"Bullet Dominion\"",
+          "「バレットドミニオン」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 44,
+      "stage": 6,
+      "group": 2,
+      "order": 10,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 3,
+      "names": [
+        [
+          "「弹幕的庇护所」",
+          "\"Asylum of Danmaku\"",
+          "「弾幕のアジール」"
+        ],
+        [
+          "「弹幕的庇护所」",
+          "\"Asylum of Danmaku\"",
+          "「弾幕のアジール」"
+        ],
+        [
+          "「弹幕的庇护所」",
+          "\"Asylum of Danmaku\"",
+          "「弾幕のアジール」"
+        ],
+        [
+          "「弹幕的庇护所」",
+          "\"Asylum of Danmaku\"",
+          "「弾幕のアジール」"
+        ],
+        null
+      ]
+    },
+    {
+      "id": 45,
+      "stage": 7,
+      "group": 1,
+      "order": 1,
+      "spell": true,
+      "dialogue": true,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "狐符「狐之络纱机」",
+          "Fox Sign \"Fox Winder\"",
+          "狐符「フォックスワインダー」"
+        ]
+      ]
+    },
+    {
+      "id": 46,
+      "stage": 7,
+      "group": 1,
+      "order": 2,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "管狐「圆管之狐」",
+          "Kuda-gitsune \"Cylinder Fox\"",
+          "管狐「シリンダーフォックス」"
+        ]
+      ]
+    },
+    {
+      "id": 47,
+      "stage": 7,
+      "group": 1,
+      "order": 3,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "星狐「天狐龙星之舞」",
+          "Stellar Fox \"Dance of Heavenly Foxes and Dragon Stars\"",
+          "星狐「天狐龍星の舞」"
+        ]
+      ]
+    },
+    {
+      "id": 48,
+      "stage": 7,
+      "group": 2,
+      "order": 1,
+      "spell": false,
+      "dialogue": true,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "关底一非",
+          "Boss Nonspell 1",
+          "ボス 通常1"
+        ]
+      ]
+    },
+    {
+      "id": 49,
+      "stage": 7,
+      "group": 2,
+      "order": 2,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "蛊毒「食人昆虫」",
+          "Kodoku \"Cannibalistic Insect\"",
+          "蠱毒「カニバリスティックインセクト」"
+        ]
+      ]
+    },
+    {
+      "id": 50,
+      "stage": 7,
+      "group": 2,
+      "order": 3,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "关底二非",
+          "Boss Nonspell 2",
+          "ボス 通常2"
+        ]
+      ]
+    },
+    {
+      "id": 51,
+      "stage": 7,
+      "group": 2,
+      "order": 4,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "蛊毒「洞穴加温者」",
+          "Kodoku \"Cave Swarmer\"",
+          "蠱毒「ケイブスウォーマー」"
+        ]
+      ]
+    },
+    {
+      "id": 52,
+      "stage": 7,
+      "group": 2,
+      "order": 5,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "关底三非",
+          "Boss Nonspell 3",
+          "ボス 通常3"
+        ]
+      ]
+    },
+    {
+      "id": 53,
+      "stage": 7,
+      "group": 2,
+      "order": 6,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "蛊毒「空中之笔式电改锥」",
+          "Kodoku \"Sky Pendra\"",
+          "蠱毒「スカイペンドラ」"
+        ]
+      ]
+    },
+    {
+      "id": 54,
+      "stage": 7,
+      "group": 2,
+      "order": 7,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "关底四非",
+          "Boss Nonspell 4",
+          "ボス 通常4"
+        ]
+      ]
+    },
+    {
+      "id": 55,
+      "stage": 7,
+      "group": 2,
+      "order": 8,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "采掘「不断累积的矿山废石」",
+          "Mining \"Ever-Accumulating Mine Dump\"",
+          "採掘「積もり続けるマインダンプ」"
+        ]
+      ]
+    },
+    {
+      "id": 56,
+      "stage": 7,
+      "group": 2,
+      "order": 9,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "关底五非",
+          "Boss Nonspell 5",
+          "ボス 通常5"
+        ]
+      ]
+    },
+    {
+      "id": 57,
+      "stage": 7,
+      "group": 2,
+      "order": 10,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "采掘「矿山爆破」",
+          "Mining \"Mine Blast\"",
+          "採掘「マインブラスト」"
+        ]
+      ]
+    },
+    {
+      "id": 58,
+      "stage": 7,
+      "group": 2,
+      "order": 11,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "关底六非",
+          "Boss Nonspell 6",
+          "ボス 通常6"
+        ]
+      ]
+    },
+    {
+      "id": 59,
+      "stage": 7,
+      "group": 2,
+      "order": 12,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 1,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "采掘「妖怪们的盾构法」",
+          "Mining \"Shield Method of the Youkai\"",
+          "採掘「妖怪達のシールドメソッド」"
+        ]
+      ]
+    },
+    {
+      "id": 60,
+      "stage": 7,
+      "group": 2,
+      "order": 13,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "关底七非",
+          "Boss Nonspell 7",
+          "ボス 通常7"
+        ]
+      ]
+    },
+    {
+      "id": 61,
+      "stage": 7,
+      "group": 2,
+      "order": 14,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "大蜈蚣「噬蛇者」",
+          "Oomukade \"Snake Eater\"",
+          "大蜈蚣「スネークイーター」"
+        ]
+      ]
+    },
+    {
+      "id": 62,
+      "stage": 7,
+      "group": 2,
+      "order": 15,
+      "spell": false,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "关底八非",
+          "Boss Nonspell 8",
+          "ボス 通常8"
+        ]
+      ]
+    },
+    {
+      "id": 63,
+      "stage": 7,
+      "group": 2,
+      "order": 16,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "大蜈蚣「噬龙者」",
+          "Oomukade \"Dragon Eater\"",
+          "大蜈蚣「ドラゴンイーター」"
+        ]
+      ]
+    },
+    {
+      "id": 64,
+      "stage": 7,
+      "group": 2,
+      "order": 17,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 0,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "「蛊毒的美食家」",
+          "\"Kodoku Gourmet\"",
+          "「蠱毒のグルメ」"
+        ]
+      ]
+    },
+    {
+      "id": 65,
+      "stage": 7,
+      "group": 2,
+      "order": 18,
+      "spell": true,
+      "dialogue": false,
+      "maxPhase": 4,
+      "names": [
+        null,
+        null,
+        null,
+        null,
+        [
+          "「虫姬殿下的闪耀忙乱的日常」",
+          "\"Mushihime-sama's Resplendent and Restless Daily Life\"",
+          "「蟲姫さまの輝かしく落ち着かない毎日」"
+        ]
+      ]
+    }
+  ]
+}
