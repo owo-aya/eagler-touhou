@@ -1,6 +1,7 @@
 #include "platform/gfx.h"
 #include "presentation/anm.h"
 #include "stage/stage.h"
+#include "stage/distortion_mesh.h"
 #include "stage/background.h"
 #include <cmath>
 
@@ -13,6 +14,24 @@ static void update_anm_camera(int index);
 // 004cd918/004cd91c start at zero and survive device Reset.
 static uint32_t g_fog_enabled;
 static uint32_t g_depth_write;
+
+static uint32_t g_clear_color = 0xff000000u;
+void gfx_set_clear_color(uint32_t color) { g_clear_color = color; }
+
+// 4553b0 clears the prior screen, then starts the frame inside the first @R.
+void gfx_clear() {
+    gfx_set_layer_target(-1);
+    gfx_set_render_state(GfxScissor, false);
+    if (gfx_game_surfaces_prepared()) {
+        gfx_clear_surface(GfxClearColor | GfxClearDepth, 0xffffffffu, 1);
+        gfx_set_layer_target(0);
+        const auto& vp = gfx_screen_anm_camera(3).main_viewport;
+        gfx_clear_area({int(vp.X),int(vp.Y),int(vp.X+vp.Width),int(vp.Y+vp.Height)}, GfxClearColor | GfxClearDepth, g_clear_color);
+    } else {
+        gfx_clear_surface(GfxClearColor | GfxClearDepth, g_clear_color, 1);
+    }
+    gfx_select_camera(2); // 4553b0 B01 -> 455512, separately from the pre-A selection.
+}
 
 void gfx_set_fog(bool enabled) {
     const uint32_t value = enabled;
@@ -75,7 +94,10 @@ void gfx_select_camera(int camera, bool clipped) {
     gfx_set_transform(GfxView, &view);
     gfx_set_transform(GfxProjection, &projection);
     const bool game_clip = clipped || (stage::g_stage != nullptr && camera != 2);
-    const GfxRect clip = game_clip ?
+    const auto vp = g_anm_cameras[camera].viewport;
+    const GfxRect clip = game_clip && camera != 2 ?
+        GfxRect{int32_t(vp.X), int32_t(vp.Y), int32_t(vp.X + vp.Width), int32_t(vp.Y + vp.Height)} :
+        game_clip ?
         GfxRect{int32_t(32 * gfx_render_scale()), int32_t(16 * gfx_render_scale()),
              int32_t(416 * gfx_render_scale()), int32_t(464 * gfx_render_scale())} :
         GfxRect{0, 0, int32_t(640 * gfx_render_scale()), int32_t(480 * gfx_render_scale())};
@@ -97,16 +119,6 @@ static void update_anm_camera(int index) {
         camera.viewport = {uint32_t((index == 1 ? 128 : 32)*scale),uint32_t(16*scale),
                            uint32_t(384*scale),uint32_t(448*scale),0,1};
     camera.main_viewport = camera.viewport;
-    camera.scene_scale=1;
-    camera.scene_x=index==1?-96*scale:0;
-    if(index==3) {
-        camera.offscreen=true;
-        // text.anm 69..71 scale the centred 408x472 crop; 93..95 select
-        // the final 384x448 playfield, shifted from X=320 to Scene X=224.
-        camera.scene_scale=scale;
-        camera.scene_x=224*scale-320*scale*scale;
-        camera.scene_y=16*scale-(480*scale-448)*0.5f*scale;
-    }
     const float cotangent = 1.0f/std::tan(0.5235987901687622f*0.5f);
     camera.view._11 = camera.view._44 = 1;
     camera.view._22 = camera.view._33 = -1;
@@ -142,8 +154,10 @@ void gfx_prepare_game_surfaces() {
         g_anm_cameras[3]=g_anm_cameras[0];
         g_camera_shake[3][0]=g_camera_shake[0][0];
         g_camera_shake[3][1]=g_camera_shake[0][1];
+        return;
     }
     g_game_surfaces_prepared=true;
+    distortion_prepare_surfaces();
 }
 
 void gfx_set_camera_shake(int camera, float x, float y) {

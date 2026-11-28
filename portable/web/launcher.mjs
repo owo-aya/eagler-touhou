@@ -29,7 +29,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
     throw new Error('Invalid TH18 Launcher session');
   }
   const identity = {protocol, game, epoch};
-  const send = fields => parent.postMessage({...identity, ...fields}, location.origin);
+  const send = fields => parent.postMessage({...fields, protocol, game, epoch}, location.origin);
   const emit = (event, fields) => send({event, ...fields});
   const fail = error => {
     showFailure(error);
@@ -37,6 +37,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   };
   let runtime, live = false, music = null, launchSerial, options = {};
   let firstFrame = true, frames = 0, maxGap = 0, lastFrame = 0, periodStart = 0;
+  let scriptOutput, scheduledUntil, minQueuedMs = Infinity;
 
   function presented() {
     if (!live) return;
@@ -44,17 +45,33 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
     if (firstFrame) {
       firstFrame = false;
       periodStart = now;
+      const gl = canvas.getContext('webgl2');
+      const info = gl.getExtension('WEBGL_debug_renderer_info');
+      emit('runtime-info', {
+        renderer: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+        architecture: 'wasm32', version: '1.00a',
+      });
+      scriptOutput = runtime.SDL3?.audio_playback?.scriptProcessorNode;
+      scriptOutput?.addEventListener('audioprocess', event => {
+        scheduledUntil = event.playbackTime + event.outputBuffer.duration;
+      });
       emit('first-frame', {launchSerial});
     } else {
       maxGap = Math.max(maxGap, now - lastFrame);
       frames++;
     }
     lastFrame = now;
+    const queuedMs = scheduledUntil !== undefined && scriptOutput.context.state === 'running'
+      ? Math.max(0, (scheduledUntil - scriptOutput.context.currentTime) * 1000) : undefined;
+    if (queuedMs !== undefined) minQueuedMs = Math.min(minQueuedMs, queuedMs);
     const elapsed = now - periodStart;
     if (elapsed >= 1000) {
       emit('frame-health', {fps: frames * 1000 / elapsed, maxGapMs: maxGap});
-      const queuedMs = runtime._th18_audio_queued_ms();
-      emit('audio-health', {backend: 'SDL3', ...(queuedMs >= 0 ? {queuedMs} : {})});
+      emit('audio-health', {
+        ...(scriptOutput ? {backend: 'script'} : {}),
+        ...(queuedMs !== undefined ? {queuedMs, minQueuedMs} : {}),
+      });
+      minQueuedMs = Infinity;
       periodStart = now;
       frames = maxGap = 0;
     }
@@ -164,7 +181,6 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         if (live) throw new Error('TH18 already started');
         launchSerial = m.launchSerial;
         live = true;
-        emit('runtime-info', {renderer: 'SDL3 / WebGL2', architecture: 'wasm32', version: '1.00a'});
         run(['--music', music]);
         return;
       case 'list': {
@@ -259,6 +275,8 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
       if (document.hidden) void syncSaves().catch(fail);
       lastFrame = periodStart = performance.now();
       maxGap = frames = 0;
+      scheduledUntil = undefined;
+      minQueuedMs = Infinity;
     });
     emit('ready', {saveRoot});
   } catch (error) {

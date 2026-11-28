@@ -45,7 +45,9 @@ float gfx_render_scale();
 // 487580/458480：把上一完整场景的游戏区复制到暂停底图精灵的texture区域。
 void gfx_copy_scene_texture(void* texture, const GfxRect& rectangle, const GfxRect& source, bool opaque);
 // Boss distortion samples the current full scene (@R), including edge texels.
-const void* gfx_sample_scene(); // GPU texture, owned/reset by gfx; caller restores draw state
+void gfx_set_layer_target(int index);
+void gfx_clear_area(const GfxRect& area, uint32_t flags, uint32_t color);
+void* gfx_anm_target(int index); // GPU texture, owned/reset by gfx; caller restores draw state
 int32_t gfx_read_scene(uint32_t* pixels, uint32_t& width, uint32_t& height);
 // Dynamic card/shop text uses 4-bit ARGB; upload into the VM's atlas rectangle.
 void* gfx_create_text_texture(int width, int height);
@@ -72,8 +74,7 @@ struct GfxAnmCamera {
     float fog_start, fog_end, fog_rgb[3];
     uint32_t fog_color;
     bool background;
-    bool offscreen;
-    float shake_x, shake_y, scene_scale, scene_x, scene_y;
+    float shake_x, shake_y;
 };
 const GfxAnmCamera& gfx_anm_camera();
 const GfxAnmCamera& gfx_screen_anm_camera(int camera);

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from shutil import copyfileobj
@@ -56,8 +57,11 @@ class GameHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 
-    def send_content(self, content_type, length):
-        self.send_response(200)
+    def send_content(self, content_type, length, content_range=None):
+        self.send_response(206 if content_range else 200)
+        if content_range:
+            self.send_header("Content-Range", content_range)
+            self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
         self.end_headers()
@@ -90,7 +94,27 @@ class GameHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         with path.open("rb") as source:
-            self.send_content(MIME.get(path.suffix, "application/octet-stream"), os.fstat(source.fileno()).st_size)
+            total = os.fstat(source.fileno()).st_size
+            if name == "thbgm.dat" and "Range" in self.headers:
+                match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers["Range"])
+                if match:
+                    start = int(match[1])
+                    end = min(int(match[2]) if match[2] else total - 1, total - 1)
+                    if start > end:
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{total}")
+                        self.end_headers()
+                        return
+                    remaining = end - start + 1
+                    self.send_content("application/octet-stream", remaining, f"bytes {start}-{end}/{total}")
+                    if self.command == "GET":
+                        source.seek(start)
+                        while remaining:
+                            chunk = source.read(min(1024 * 1024, remaining))
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                    return
+            self.send_content(MIME.get(path.suffix, "application/octet-stream"), total)
             if self.command == "GET":
                 try:
                     copyfileobj(source, self.wfile, length=1024 * 1024)

@@ -82,12 +82,17 @@ if (hosted) {
       const list = await fetch('./game-files.json' + (selectedMusic ? '?music=' + music : ''));
       if (!list.ok) throw new Error(`game-files.json（HTTP ${list.status}）`);
       if (music === 'ogg') game.FS.mkdir('/bgm-ogg');
+      const args = selectedMusic ? ['--music', music] : [];
       for (const name of await list.json()) {
+        if (name === 'thbgm.dat') {
+          args.push('--bgm-archive-url', new URL('./game/thbgm.dat', location.href).href);
+          continue;
+        }
         const data = await download(`./game/${name}`);
         const path = name.startsWith('bgm-ogg/') ? '/' + name : '/game/' + name;
         game.FS.createDataFile(null, path, data, true, false, true);
       }
-      run(selectedMusic ? ['--music', music] : []);
+      run(args);
     } catch (error) {
       showFailure(error);
     }

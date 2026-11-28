@@ -30,6 +30,7 @@
 void sound_init();
 #ifdef __EMSCRIPTEN__
 void sound_set_music_source(const char* mode);
+void sound_set_music_archive_url(const char* url);
 #endif
 // CSound cleanup after draining kind4; retains original request/worker lifetime.
 void sound_shutdown();

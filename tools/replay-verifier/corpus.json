@@ -1,0 +1,129 @@
+{
+  "schema": "eagler/replay-corpus/v1",
+  "game": "th18",
+  "version": "1.00a",
+  "policy": {
+    "gameplayMutation": "forbidden",
+    "candidate": "current-win32-reconstruction",
+    "demoScope": "complete-stored-demo-replay",
+    "dailyScope": "actual-replay-end-menu"
+  },
+  "suites": {
+    "quick": [
+      "demo1",
+      "demo2",
+      "demo3",
+      "demo4"
+    ],
+    "daily": [
+      "marisa-lunatic",
+      "marisa-extra",
+      "marisa-extra-13721"
+    ]
+  },
+  "cases": [
+    {
+      "id": "demo1",
+      "kind": "demo",
+      "demo": 1,
+      "source": "demo1.rpy",
+      "sourceArchive": "th18.dat",
+      "replaySha256": "620d00cf285b29e6ae104ec40111a60f66954265c0de03f59f5a33703bfaca41",
+      "status": "ready",
+      "stages": [
+        3
+      ]
+    },
+    {
+      "id": "demo2",
+      "kind": "demo",
+      "demo": 2,
+      "source": "demo2.rpy",
+      "sourceArchive": "th18.dat",
+      "replaySha256": "25f0d6db0c63a7e0de83e359e51dfaa982baeb5d0e48cc2153f1ec9be43d3d1f",
+      "status": "ready",
+      "stages": [
+        2
+      ]
+    },
+    {
+      "id": "demo3",
+      "kind": "demo",
+      "demo": 3,
+      "source": "demo3.rpy",
+      "sourceArchive": "th18.dat",
+      "replaySha256": "1c5861ff0786eacf0bc1b841b6fc86c2c65d552be8579db0708d583d479048b3",
+      "status": "ready",
+      "stages": [
+        4
+      ]
+    },
+    {
+      "id": "demo4",
+      "kind": "demo",
+      "demo": 4,
+      "source": "demo4.rpy",
+      "sourceArchive": "th18.dat",
+      "replaySha256": "7f3dc49a5fd783b2dcf4455f80b1732126effca02a9be828c2a6b6a3a67199d6",
+      "status": "ready",
+      "stages": [
+        1
+      ]
+    },
+    {
+      "id": "marisa-lunatic",
+      "kind": "lunatic",
+      "source": "MarisaLunatic-15113.rpy",
+      "character": 1,
+      "difficulty": 3,
+      "stages": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "sourceUrl": "https://www.isndes.com/jc/rpy/th18_ud03vl.rpy",
+      "replaySha256": "7ddbf3ebce1be4ecb91e82789bc1c58b269fabb3eee8c355582480bffded7a3e",
+      "status": "ready",
+      "recordedClearScoreDiv10": 68735705
+    },
+    {
+      "id": "marisa-extra",
+      "kind": "extra",
+      "source": "MarisaExtra-13578.rpy",
+      "character": 1,
+      "difficulty": 4,
+      "stages": [
+        7
+      ],
+      "sourceUrl": "https://www.isndes.com/jc/rpy/th18_ud03X0.rpy",
+      "replaySha256": "007508936d32624c6385ac6ffadbc131ee5e3641439212dc73420ff130f77e58",
+      "status": "ready",
+      "completion": "retail-replay-end-after-mukade-shop-desync"
+    },
+    {
+      "id": "marisa-extra-13721",
+      "kind": "extra",
+      "source": "MarisaExtra-13721.rpy",
+      "character": 1,
+      "difficulty": 4,
+      "stages": [
+        7
+      ],
+      "sourceUrl": "https://www.isndes.com/jc/rpy/th18_ud03ZJ.rpy",
+      "replaySha256": "766409d22a60459e82c75bcba9b8aac5453cb8be2d7207edaf837e2b28b49f1a",
+      "status": "ready",
+      "recordedClearScoreDiv10": 87133207
+    }
+  ],
+  "demo": {
+    "rotationOrder": [
+      "demo1.rpy",
+      "demo2.rpy",
+      "demo3.rpy",
+      "demo4.rpy"
+    ]
+  }
+}

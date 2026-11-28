@@ -11,6 +11,9 @@
 #include "core/rng.h"
 #include "core/x87.h"
 #include "platform/gfx.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/web_presentation.h"
+#endif
 #include "player/player.h"
 #include "presentation/anm.h"
 #include "presentation/msg.h"
@@ -739,11 +742,15 @@ bool update_curve(Laser& l) {
     curve_collision(l,false);anm_vm_update(l.body);anm_vm_update(l.tip);l.age+=timer_step;return false;
 }
 void draw_curve(Laser& l) {
+#ifdef __EMSCRIPTEN__
+    web_presentation::DrawOwner draw_owner(l.body);
+#endif
     auto& vertices=l.vertices;vertices.resize(l.nodes.size()*2);
     const float half_width=l.curve.width*0.5f;
     float u=0;const float u_step=1.0f/float(l.nodes.size()-1);
-    float shake_x,shake_y;gfx_get_camera_shake(gfx_current_camera(),shake_x,shake_y);
-    const float raster_scale = gfx_render_scale();
+    // 4505af/4507e5: these XYZRHW vertices already use the first @R's pixel space.
+    const float origin_x = float(int(640 * gfx_render_scale()) / 2);
+    const float origin_y = float((int(480 * gfx_render_scale()) - 448) / 2);
     for(size_t i=0;i<l.nodes.size();++i) {
         const auto& n=l.nodes[i];
         for(int side=0;side<2;++side) {
@@ -751,7 +758,7 @@ void draw_curve(Laser& l) {
             float normal=wrap(n.angle+turn);
             if(i)normal=wrap(normal+wrap(wrap(l.nodes[i-1].angle+turn)-normal)*0.5f);
             const float x=std::cos(normal)*half_width,y=std::sin(normal)*half_width;
-            vertices[i*2+side]={(n.x+x+224+shake_x)*raster_scale,(n.y+y+16+shake_y)*raster_scale,
+            vertices[i*2+side]={n.x+x+origin_x,n.y+y+origin_y,
                 0,1,0xffffffff,u,l.body->uv[side==0?0:2][1]};
         }
         u+=u_step;

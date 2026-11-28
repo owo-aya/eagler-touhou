@@ -9,6 +9,9 @@
 #include "dev/compare.h"
 #include <algorithm>
 #include "stage/ecl_vm.h"
+#ifdef __EMSCRIPTEN__
+#include "platform/web_presentation.h"
+#endif
 
 #include <cstring>
 #include <list>
@@ -2392,6 +2395,10 @@ static int32_t enemy_exec(void* host) {
     case 400:case 402: {
         auto& m=op==400?e.absolute_motion:e.relative_motion;
         const float x=arg_float(e,0),y=arg_float(e,1);
+#ifdef __EMSCRIPTEN__
+        if((x>-999999 && x!=m.x) || (y>-999999 && y!=m.y))
+            for(auto* vm:e.visual)web_presentation::discontinuous_move(vm);
+#endif
         if(x>-999999)m.x=x;if(y>-999999)m.y=y;m.type_flags&=~15u;motion_combine(e);break;
     }
     case 401:case 403: {

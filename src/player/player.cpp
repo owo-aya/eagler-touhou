@@ -18,6 +18,7 @@
 #include "platform/gfx.h"
 #ifdef __EMSCRIPTEN__
 #include "platform/web_input.h"
+#include "platform/web_presentation.h"
 #endif
 #include "resources/dat.h"
 #include "cards/card_manager.h"
@@ -694,6 +695,11 @@ void player_shot_update(Player* p) {
         if(p->script_timer==1)sound_play_se(left?81:80);
         int32_t vx = left ? -0x100 : 0x100;
         if (p->script_timer == 8) {
+#ifdef __EMSCRIPTEN__
+            web_presentation::discontinuous_move(reinterpret_cast<const AnmVm*>(p->vm_player));
+            for(auto* vm:g_option_vm)web_presentation::discontinuous_move(vm);
+            for(auto* vm:g_option_max_vm)web_presentation::discontinuous_move(vm);
+#endif
             vx = left ? 0xc000 : -0xc000;
             // 45a600/45a660 reset the options' follow flags. The movement
             // history advances once below, including the teleport frame.
