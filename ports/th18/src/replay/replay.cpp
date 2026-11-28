@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cmath>
 #include <memory>
 #include <utility>
 #ifdef TH18_SDL
@@ -27,7 +28,15 @@
 #include "resources/dat.h"
 
 namespace {
+struct ReplayMotion {
+    uint32_t tick;
+    float x, y; // Pixels per movement callback, before the stage time scale.
+};
+
 struct ReplayStage {
+    std::vector<ReplayMotion> motion;
+    size_t motion_cursor = 0;
+    uint32_t motion_tick = 0;
     ReplayStageHeader header{};
     std::vector<ReplayFrame> frames;
     std::vector<uint8_t> fps;
@@ -207,6 +216,63 @@ const char* replay_path(char* path, size_t capacity, const char* name) {
 void append(std::vector<uint8_t>& data, const void* bytes, size_t size) {
     const auto* first = static_cast<const uint8_t*>(bytes);
     if (size != 0) data.insert(data.end(), first, first + size);
+}
+
+// Launcher THMOTION v2: 20 counts, packed movement entries, then a 24-byte footer.
+uint32_t motion_checksum(const uint8_t* bytes, size_t size) {
+    uint32_t result = 2166136261u;
+    for (size_t i = 0; i < size; ++i) result = (result ^ bytes[i]) * 16777619u;
+    return result;
+}
+
+bool load_motion(const uint8_t* file, size_t size) {
+    if (size < 24 || std::memcmp(file + size - 24, "THMOTION", 8) != 0) return true;
+    uint32_t footer[4];
+    std::memcpy(footer, file + size - sizeof(footer), sizeof(footer));
+    const uint32_t length = footer[2];
+    uint32_t counts[20];
+    if (footer[0] != 18 || footer[1] != 2 || length < sizeof(counts) ||
+        length > size - 24 || length > sizeof(counts) + 600000 * sizeof(ReplayMotion)) return false;
+    const uint8_t* cursor = file + size - 24 - length;
+    if (motion_checksum(cursor, length) != footer[3]) return false;
+    std::memcpy(counts, cursor, sizeof(counts));
+    cursor += sizeof(counts);
+    size_t remaining = length - sizeof(counts);
+    for (size_t stage = 0; stage < 20; ++stage) {
+        const auto count = counts[stage];
+        if (!count) continue;
+        if (stage == 0 || stage >= 8 || count > remaining / sizeof(ReplayMotion)) return false;
+        auto& entries = g_stages[stage].motion;
+        entries.resize(count);
+        const size_t bytes = count * sizeof(ReplayMotion);
+        std::memcpy(entries.data(), cursor, bytes);
+        for (size_t i = 0; i < count; ++i) {
+            const auto& entry = entries[i];
+            if ((i && entry.tick <= entries[i-1].tick) ||
+                !(std::abs(entry.x) <= 10000000 && std::abs(entry.y) <= 10000000)) return false;
+        }
+        cursor += bytes;
+        remaining -= bytes;
+    }
+    return remaining == 0;
+}
+
+void append_motion(std::vector<uint8_t>& file) {
+    uint32_t counts[20]{};
+    size_t total = 0;
+    for (int i = 1; i <= 7; ++i) {
+        counts[i] = static_cast<uint32_t>(g_stages[i].motion.size());
+        total += counts[i];
+    }
+    if (!total) return;
+    const size_t start = file.size();
+    append(file, counts, sizeof(counts));
+    for (const auto& stage : g_stages)
+        append(file, stage.motion.data(), stage.motion.size() * sizeof(ReplayMotion));
+    const auto length = static_cast<uint32_t>(file.size() - start);
+    const uint32_t footer[] = {18, 2, length, motion_checksum(file.data() + start, length)};
+    append(file, "THMOTION", 8);
+    append(file, footer, sizeof(footer));
 }
 
 void append_user(std::vector<uint8_t>& file, uint32_t kind, const char* text) {
@@ -431,6 +497,11 @@ bool replay_begin_stage(int32_t stage_index,bool new_run) {
                 replay_release_tasks();
                 return false;
             }
+            if (!load_motion(static_cast<const uint8_t*>(file), size)) {
+                std::free(file);
+                replay_release_tasks();
+                return false;
+            }
             g_decoded=decode(file);std::free(file);
             std::memcpy(&g_info,g_decoded.get(),sizeof(g_info));
             const uint8_t* cursor=g_decoded.get()+0xc8;
@@ -536,8 +607,27 @@ void replay_start_stage() {
         apply_status(header.initial_status); // 46302f refreshes before 463040 restores status.
         g_end_menu_opened=false; // 463045: Playback start clears bit 2 after restoring status.
     }
+    auto& motion_stage = g_stages[g_stage];
+    motion_stage.motion_cursor = motion_stage.motion_tick = 0;
+    if (g_mode == ReplayMode::Record) motion_stage.motion.clear();
     g_frame = g_input_cursor = g_fps_cursor = 0;
     g_ready = true;
+}
+
+void replay_player_motion(int32_t& dx, int32_t& dy, bool touched) {
+    if (!g_stage || !g_ready) return;
+    auto& stage = g_stages[g_stage];
+    const uint32_t tick = stage.motion_tick++;
+    if (g_mode == ReplayMode::Record && touched) {
+        stage.motion.push_back({tick, dx / 128.0f, dy / 128.0f});
+    } else if (g_mode == ReplayMode::Playback && stage.motion_cursor < stage.motion.size()) {
+        const auto& entry = stage.motion[stage.motion_cursor];
+        if (entry.tick == tick) {
+            dx = static_cast<int32_t>(entry.x * 128.0f);
+            dy = static_cast<int32_t>(entry.y * 128.0f);
+            ++stage.motion_cursor;
+        }
+    }
 }
 
 bool replay_next_input(uint32_t& held) {
@@ -724,6 +814,7 @@ void replay_save(int32_t slot, const char* name, bool partial) {
         static_cast<int32_t>(g_info.score), g_info.slow_rate);
     append_user(file, 0, text);
     append_user(file, 1, "\x83\x52\x83\x81\x83\x93\x83\x67\x82\xf0\x8f\x91\x82\xaf\x82\xdc\x82\xb7");
+    append_motion(file);
     char filename[32];
     char path[600];
     storage_replay_name(filename, sizeof(filename), slot);
