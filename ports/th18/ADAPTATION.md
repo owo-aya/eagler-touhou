@@ -115,14 +115,14 @@
 
 | 编号 | 检查项 | normal | 记录 |
 | --- | --- | --- | --- |
-| PRACTICE-01 | [发布包中的练习能力](../../docs/adaptation/localization.md#practice-01) | 不适用 | normal：该构建未提供 thprac |
-| PRACTICE-02 | [开局前启用与语言](../../docs/adaptation/localization.md#practice-02) | 不适用 | normal：该构建未提供 thprac |
-| PRACTICE-03 | [游戏内练习状态](../../docs/adaptation/localization.md#practice-03) | 不适用 | normal：该构建未提供 thprac |
-| PRACTICE-04 | [关卡与资源参数](../../docs/adaptation/localization.md#practice-04) | 不适用 | normal：该构建未提供 thprac |
-| PRACTICE-05 | [练习 Replay 元数据](../../docs/adaptation/localization.md#practice-05) | 不适用 | normal：该构建未提供 thprac |
-| PRACTICE-06 | [触控功能键与指针](../../docs/adaptation/localization.md#practice-06) | 不适用 | normal：该构建未提供 thprac |
-| PRACTICE-07 | [练习语言跟随设置](../../docs/adaptation/localization.md#practice-07) | 不适用 | normal：该构建未提供 thprac |
-| PRACTICE-08 | [练习界面的可用功能](../../docs/adaptation/localization.md#practice-08) | 不适用 | normal：该构建未提供 thprac |
+| PRACTICE-01 | [发布包中的练习能力](../../docs/adaptation/localization.md#practice-01) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
+| PRACTICE-02 | [开局前启用与语言](../../docs/adaptation/localization.md#practice-02) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
+| PRACTICE-03 | [游戏内练习状态](../../docs/adaptation/localization.md#practice-03) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
+| PRACTICE-04 | [关卡与资源参数](../../docs/adaptation/localization.md#practice-04) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
+| PRACTICE-05 | [练习 Replay 元数据](../../docs/adaptation/localization.md#practice-05) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
+| PRACTICE-06 | [触控功能键与指针](../../docs/adaptation/localization.md#practice-06) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
+| PRACTICE-07 | [练习语言跟随设置](../../docs/adaptation/localization.md#practice-07) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
+| PRACTICE-08 | [练习界面的可用功能](../../docs/adaptation/localization.md#practice-08) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | LANG-01 | [内置日语原文](../../docs/adaptation/localization.md#lang-01) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | LANG-02 | [语言包身份与发布清单](../../docs/adaptation/localization.md#lang-02) | 不适用 | normal：本作使用内置原文 |
 | LANG-03 | [开局前挂载翻译与字体](../../docs/adaptation/localization.md#lang-03) | 不适用 | normal：本作使用内置原文 |
@@ -173,3 +173,12 @@
 ## 运行验收记录
 
 按检查编号附[验证记录](../../docs/adaptation/record-template.md)，写明源码身份、模式、环境、操作与结果。自动更新保留本节内容。
+
+| 检查编号 | 模式 | 结果 |
+| --- | --- | --- |
+| BUILD-02、BUILD-03 | normal | Windows 上以 Emscripten 7.0.0、CMake 和 Ninja 完成 Release Runtime 构建，源码和 common 记录均对应 `e8d4e578`。[构建记录](../../archive/th18-normal-20261129/README.md#launcher-普通版构建) |
+| BUILD-04、PRACTICE-01 | normal | 构建与托管／导入站点清单的 Runtime 身份一致，两站点均通过上游文件校验。三份清单均声明已编入 thprac。[私有站点及离线 ZIP](../../archive/th18-normal-20261129/README.md#launcher-普通版构建) |
+| BUILD-05、RUNTIME-02、PRACTICE-02、PRACTICE-04 | normal | Chrome 打开单作站点，从作品卡进入高级设置并启用练习，到达首帧后从练习面板启动一面，进入可操作游戏状态。该次运行覆盖练习开关和关卡启动。[Launcher 实际运行](../../archive/th18-normal-20261129/README.md#launcher-实际运行) |
+| PACKAGE-05、SAVE-05 | normal | 在导入站点安装离线 ZIP 后关闭服务，Chrome 禁用 HTTP 缓存。刷新 Launcher 后从作品卡开局，136 字节的原生配置保持一致。[Launcher 实际运行](../../archive/th18-normal-20261129/README.md#launcher-实际运行) |
+| VERIFY-01 | Win32 normal，编入 thprac | 独立源码 `340e0ad` 以固定原版参考重跑，四份内置 Demo 比较到各自结束位置，逐帧相等。[Win32 验证范围](../../archive/th18-normal-20261129/README.md#独立-win32-原版参考) |
+| VERIFY-02、VERIFY-03、VERIFY-06、VERIFY-08 | Win32 固定 60 Hz，纯原版参考 | 四份内置 Demo 与三份长录像共七份，记录了原版与候选的结束位置及五类状态字段。另记录普通按键序列的双端通关，以及编入 thprac 的 Win32 构建在 60／150 Hz 的 13759 回放对照。[Win32 验证范围](../../archive/th18-normal-20261129/README.md#独立-win32-原版参考) |
