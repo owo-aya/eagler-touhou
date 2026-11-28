@@ -29,7 +29,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
     throw new Error('Invalid TH18 Launcher session');
   }
   const identity = {protocol, game, epoch};
-  const send = fields => parent.postMessage({...identity, ...fields}, location.origin);
+  const send = fields => parent.postMessage({...fields, protocol, game, epoch}, location.origin);
   const emit = (event, fields) => send({event, ...fields});
   const fail = error => {
     showFailure(error);
