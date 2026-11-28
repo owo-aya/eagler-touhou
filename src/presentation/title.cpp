@@ -599,7 +599,7 @@ void update_player_data(TitleMenu* menu)
         }
     } else if(menu->substate==3 && menu->timer>13) {
         close_data_vm(menu->data_heading);
-        if(menu->data_selection==3) {menu->achievements=achievement_menu_create();menu->state=23;}
+        if(menu->data_selection==3) {menu->state=23;set_substate(menu,0);}
         else if(menu->data_selection<2){menu->state=11;set_substate(menu,0);}
         else {menu->state=24;set_substate(menu,0);}
     } else if(menu->substate==4 && menu->timer>5) {
@@ -1375,7 +1375,7 @@ ThreadStatus title_menu_logic_step(void* ctx)
             anm_manage_vm(menu->title,&menu->title);
             anm_interrupt(menu->title,3);
             create_ambient(menu);
-            menu->achievements=achievement_menu_create();menu->state=23;
+            menu->achievements=achievement_menu_create();menu->state=23;set_substate(menu,1);
             menu->music_timer=0; // 464ed0 reason 6 arms the ordinary 30-tick music reset.
         } else if (app_context()->run_cleared)
             enter_clear_result(menu);
@@ -1446,7 +1446,9 @@ ThreadStatus title_menu_logic_step(void* ctx)
             card_select_destroy(menu->cards);menu->cards=nullptr;menu->state=10;set_substate(menu,0);
         }
     } else if(menu->state==23) {
-        if(achievement_menu_update(menu->achievements)) {
+        if(menu->substate==0) {
+            menu->achievements=achievement_menu_create();set_substate(menu,1);
+        } else if(achievement_menu_update(menu->achievements,menu->substate,menu->timer)) {
             achievement_menu_destroy(menu->achievements);menu->achievements=nullptr;
             menu->state=10;set_substate(menu,0);
         }
@@ -1475,7 +1477,7 @@ ThreadStatus title_menu_render_step(void* ctx)
 {
     TitleMenu* menu = static_cast<TitleMenu*>(ctx);
     if(ending_active())return THREAD_CONTINUE;
-    if(menu->achievements)achievement_menu_render(menu->achievements);
+    if(menu->achievements && menu->substate==1)achievement_menu_render(menu->achievements);
     if(menu->state==11)render_data_records(menu);
     if (menu->state == 8) render_stage_practice(menu);
     if (menu->spell_practice != nullptr) spell_practice_render(menu->spell_practice);
