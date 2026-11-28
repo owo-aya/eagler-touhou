@@ -1011,6 +1011,7 @@ export declare const PRODUCT_GAMES: Readonly<{
         }>;
     }>;
     th18: Readonly<{
+        practiceUI: "browser"; thpracRuntime: Readonly<{session: "native"}>;
         number: "18"; title: "東方虹龍洞"; subtitle: "Unconnected Marketeers"; cardArtwork: "th18-card.webp";
         storage: Readonly<{saveRoot: "/savesth18"; scoreFile: "scoreth18.dat"; configFiles: readonly string[]}>;
         runtime: "./runtime/th18/th18.html"; runtimeFileLayout: "directory"; runtimeFileTree: true; requiredShared: readonly string[];
@@ -1021,7 +1022,7 @@ export declare const PRODUCT_GAMES: Readonly<{
         musicCapabilities: Readonly<{midi: false}>; musicRuntime: Readonly<{localOggConfigureMode: "runtime-selection"}>;
         touchFire: Readonly<{readonly mode: "toggle"; readonly labelKey: "touch.tapToggle"}>;
         support: Readonly<{highRefreshRate: true; sourceRepository: "https://github.com/owo-aya/th18"}>;
-        replay: Readonly<{prefix: "th18"}>; features: Readonly<{thprac: false; languages: false; focusHitbox: false}>;
+        replay: Readonly<{prefix: "th18"}>; features: Readonly<{thprac: true; languages: false; focusHitbox: false}>;
     }>;
     th19: Readonly<{
         testOnly: true;

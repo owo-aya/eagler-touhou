@@ -521,7 +521,7 @@
       "workspaceRepository": "th18",
       "variants": {
         "normal": {
-          "features": {"thcrap": false, "thprac": false},
+          "features": {"thcrap": false, "thprac": true},
           "cache": {"TH18_PLATFORM": "web", "CMAKE_EXPORT_COMPILE_COMMANDS": true}
         }
       }

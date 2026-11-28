@@ -730,6 +730,13 @@ for (const game of gameIds.filter(id => PRODUCT_GAMES[id].runtimeFileLayout === 
     entry.gameData = { path: dataPath, ...identity, version: `sha256-${identity.sha256}`, layout: PRODUCT_CONTENT[game].dataLayout };
     packageFiles[dataFileId] = await descriptorFile(target, dataTarget);
     const baseFiles = [dataFileId];
+    if (game === "th18" && args["th18-gdi-font"]) {
+      const source = "games/th18/fonts/th18-gdi.bin";
+      await mkdir(dirname(resolve(staging, source)), {recursive: true});
+      await cp(resolve(args["th18-gdi-font"]), resolve(staging, source));
+      packageFiles["th18-gdi-font"] = await descriptorFile(source, "/game/fonts/th18-gdi.bin");
+      baseFiles.push("th18-gdi-font");
+    }
     for (const sharedTarget of product.requiredShared || []) {
       if (sharedTarget === "/msgothic.ttc") {
         packageFiles["shared-msgothic"] = await descriptorFile("shared/msgothic.ttc", sharedTarget);
