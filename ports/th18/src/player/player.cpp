@@ -1538,8 +1538,11 @@ int32_t player_attack_spawn(Player* p, const ShtInstruction* instr, int32_t comm
             a->motion.angle += kTwoPiF;
         }
     }
-    // 460da0：复用攻击槽时清除上一发蛇弹的锁敌/转向状态。
-    else if(instr->handler_a==4)a->flags&=~0x3cu;
+    else if (instr->handler_a == 4) {
+        // 460da0 clears both the turn flags and the previous shot's target.
+        a->flags &= ~0x3cu;
+        a->unk_090 = 0;
+    }
     else if(instr->handler_a==5)a->motion.angle=get_f32(p,0x479cc);
     else if(instr->handler_a==6) {
         // 461330: 402850 stores its random angle first; FMUL/FSUB share one
