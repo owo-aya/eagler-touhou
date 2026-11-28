@@ -1020,7 +1020,7 @@ export declare const PRODUCT_GAMES: Readonly<{
             musicSourceDirectories: Readonly<{ogg: "bgm-ogg"}>; musicMounts: Readonly<{ogg: "/bgm-ogg"}>}>;
         musicCapabilities: Readonly<{midi: false}>; musicRuntime: Readonly<{localOggConfigureMode: "runtime-selection"}>;
         touchFire: Readonly<{readonly mode: "toggle"; readonly labelKey: "touch.tapToggle"}>;
-        support: Readonly<{highRefreshRate: false; sourceRepository: "https://github.com/owo-aya/th18"}>;
+        support: Readonly<{highRefreshRate: true; sourceRepository: "https://github.com/owo-aya/th18"}>;
         replay: Readonly<{prefix: "th18"}>; features: Readonly<{thprac: false; languages: false; focusHitbox: false}>;
     }>;
     th19: Readonly<{

@@ -813,7 +813,7 @@ export const PRODUCT_GAMES = Object.freeze({
         musicCapabilities: Object.freeze({midi: false}),
         musicRuntime: Object.freeze({localOggConfigureMode: "runtime-selection"}),
         touchFire: TOGGLE_TOUCH_FIRE,
-        support: Object.freeze({highRefreshRate: false, sourceRepository: "https://github.com/owo-aya/th18"}),
+        support: Object.freeze({highRefreshRate: true, sourceRepository: "https://github.com/owo-aya/th18"}),
         replay: Object.freeze({prefix: "th18"}),
         features: Object.freeze({thprac: false, languages: false, focusHitbox: false}),
     }),
