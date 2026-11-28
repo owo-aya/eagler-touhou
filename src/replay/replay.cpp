@@ -18,7 +18,7 @@
 #include "core/game_session.h"
 #include "core/input.h"
 #include "dev/compare.h"
-#include "../../../../toolchains/re/compare_fields.h"
+#include "dev/compare_fields.h"
 #include "core/rng.h"
 #include "stage/session.h"
 #include "player/player.h"
