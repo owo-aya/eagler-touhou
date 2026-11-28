@@ -1,6 +1,7 @@
 import {download, gameState, saveRoot, syncSaves} from './game.mjs';
 import {createBrowserKeyboard} from './directory-keyboard.mjs';
 import {createDirectInputBridge} from './direct-input-bridge.mjs';
+import {createNativeLocalReplay} from './local-replay.mjs';
 
 const protocol = 'eagler-touhou/1';
 const game = 'th18';
@@ -36,6 +37,18 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
     emit('error', {message: String(error.message ?? error)});
   };
   let runtime, live = false, music = null, launchSerial, options = {};
+  const workbench = createNativeLocalReplay({
+    core: () => runtime, module: () => runtime,
+    physical(path) {
+      const physical = savePath(path);
+      if (!physical.startsWith(saveRoot + '/replay/')) throw new Error('Expected a TH18 replay');
+      return physical;
+    },
+    stopLoop() { clearInput(); runtime._th18_take_replay_clock(); },
+    pauseAudio: paused => runtime._th18_pause_replay_audio(Number(paused)),
+    onState: playback => emit('runtime-info', {playback}),
+    onError: fail,
+  });
   let firstFrame = true, frames = 0, maxGap = 0, lastFrame = 0, periodStart = 0;
   let scriptOutput, scheduledUntil, minQueuedMs = Infinity;
 
@@ -79,6 +92,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
 
   function stopped(code) {
     live = false;
+    workbench.close();
     clearInput();
     syncSaves().then(() => emit('exit', {code, status: code ? 'failure' : 'success'}), fail);
   }
@@ -183,6 +197,9 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         live = true;
         run(['--music', music]);
         return;
+      case 'playback':
+        if (!live || !options.replayViewer) throw new Error('Open the TH18 replay workspace first');
+        return workbench.command(m);
       case 'list': {
         const files = [];
         for (const prefix of ['', 'replay/']) {
