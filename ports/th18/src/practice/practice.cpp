@@ -22,8 +22,6 @@ bool active;
 #if TH18_THPRAC
 #ifdef __EMSCRIPTEN__
 bool enabled;
-#else
-constexpr bool enabled = true;
 #endif
 struct SectionInfo {
     int stage, difficulties, last_phase;
@@ -197,11 +195,9 @@ extern "C" EMSCRIPTEN_KEEPALIVE int th18_practice_start(int stage, int section, 
         return 0;
     replay_close();
     practice_restore(requested);
-    // THPrac converts each displayed remaining cooldown to completed recharge.
-    thPracParam.kozuchi = thPracParam.kaname = thPracParam.moon = thPracParam.mikoflash = 10000;
-    thPracParam.vampire = thPracParam.sun = thPracParam.lily_cd = thPracParam.bassdrum = 10000;
-    thPracParam.psyco = thPracParam.cylinder = thPracParam.riceball = 10000;
-    thPracParam.lily_cycle = 0;
+    // THGuiPrac initializes remaining cooldowns to 10000 (zero elapsed charge).
+    thPracParam.lily_cycle = 1;
+    thPracParam.mukade = 800 * 20;
     app->practice_lives = 0;
     app->selected_player = g_status.player = player;
     g_status.shot = 0;
