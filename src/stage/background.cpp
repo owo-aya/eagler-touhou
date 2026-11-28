@@ -978,11 +978,10 @@ void stage_background_render_anm(int layer) {
     depth=gfx_get_depth_surface();
     gfx_get_render_state(GfxDepthTest, &z);
     gfx_get_render_state(GfxDepthCompare, &zfunc);
-    const float scale = gfx_render_scale();
-    const GfxViewport background_viewport{uint32_t(32*scale),uint32_t(16*scale),uint32_t(384*scale),uint32_t(448*scale),0,1};
     setup_camera(bg);
     gfx_set_depth_surface(bg.depth);
-    gfx_set_viewport(&background_viewport);
+    // 487670 and 487690 draw directly in the viewport left by 41f950.
+    gfx_set_viewport(&bg.anm_camera.viewport);
     gfx_set_transform(GfxView, &bg.view);
     gfx_set_transform(GfxProjection, &bg.projection);
     gfx_set_render_state(GfxDepthCompare, GfxAlways);

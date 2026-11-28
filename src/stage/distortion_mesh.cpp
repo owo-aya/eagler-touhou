@@ -142,6 +142,16 @@ void distortion_register_draw_tasks() {
     render_pass(0x3b, draw_composite, 3);
 }
 
+void distortion_update_composites() {
+    for (auto& vm : composites)
+        anm_vm_update_self(&vm);
+}
+
+void distortion_set_playfield_tint(uint32_t color) {
+    // 45822e: B51 publishes the tint that 455b10 consumes and resets on its next draw.
+    composites[2].color = color | 0xff000000u;
+}
+
 DistortionMesh::DistortionMesh(int row_count) {
     // 42b202: the owner still exists while the render target is unavailable.
     if (!gfx_game_surfaces_prepared()) return;

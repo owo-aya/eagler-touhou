@@ -379,14 +379,16 @@ bool spell_practice_update(SpellPracticeMenu* menu, int& title_state, int& subst
 }
 
 void spell_practice_render(const SpellPracticeMenu* menu) {
-    if (menu->page == 0 || menu->state > 3 || (menu->page == 2 && menu->state == 3)) return;
+    if (menu->page == 0 || menu->state == 0 || menu->state > 3 ||
+        (menu->page == 2 && menu->state == 3)) return;
     text_set_group(0);
     text_set_life(0);
     text_set_size(1, 1);
     text_set_alignment(1, 1);
     text_set_style(2);
+    text_set_shadow(true);
     for (int row = 0; row < row_count(menu); ++row) {
-        const int id = spell_at(menu, row);
+        const int id = menu->spells[row];
         const uint8_t* stats = record(menu->player, id);
         const bool selected = menu->page == 2 && menu->selection == row;
         text_set_color(number(stats, 0xc4) != 0 ? (selected ? 0xff90d0ff : 0xff60a0c0) :
@@ -404,6 +406,7 @@ void spell_practice_render(const SpellPracticeMenu* menu) {
         }
     }
     text_set_style(0);
+    text_set_shadow(false);
     text_set_color(0xffffffff);
 }
 

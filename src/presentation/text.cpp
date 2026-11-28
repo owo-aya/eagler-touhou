@@ -155,7 +155,7 @@ TextManager* text_create() {
 
     // HUD/关卡每帧入队前会按原版写 +0x19228 颜色；这里给白字默认值。
     store<uint32_t>(base, kColorOffset, 0xffffffffu);
-    store<uint32_t>(base, kColor2Offset, 0xffffffffu);
+    store<uint32_t>(base, kColor2Offset, 0xff000000u);
     store<int32_t>(base, kLifeOffset, 1);
     // 字号缩放的默认值（原版文本对象创建时写这几个字段，全 1 表示按字体原始尺寸）。
     store<float>(base, kSizeXOffset, 1.0f);
@@ -362,7 +362,7 @@ void text_render(TextManager* text, uint32_t group) {
         // 41a2b0 keeps numeric atlas pixels at the caller's native scale,
         // just like style 0. Mode 2 halves this port's queue geometry, so
         // convert both the glyph size and advance to the doubled canvas here.
-        if (ascii || numeric) {
+        if (ascii || compact_ascii || numeric) {
             scale_x *= 2.0f;
             scale_y *= 2.0f;
         }
