@@ -3,7 +3,7 @@
 ## 平台与范围
 
 - `main` 包含 Win32、SDL3 桌面和 wasm32 三个目标，共用游戏机制。Web 入口支持独立页面和 Eagler Touhou 的同源 iframe。
-- Windows x86 的 SDL 目标已接通窗口、计时、键盘／手柄、OpenGL 3.3、SDL 音频和 FreeType 字形。相机和动画使用可移植数值库。原生目标使用 D3D9、D3DX、DirectSound 和 GDI。
+- Windows x86 的 SDL 目标已接通窗口、计时、键盘／手柄、OpenGL 3.3、SDL 音频和系统 GDI 字形。相机和动画使用可移植数值库。原生目标使用 D3D9、D3DX、DirectSound 和 GDI。
 - DAT 与外部文件的读写已使用 C 文件流及 64 位寻址；递归文件锁保留，解密／压缩与文件格式沿用原实现。已用实际设置菜单写入音量并重启读回、进入一面加载资源。
 
 [项目规则](../AGENTS.md)继续适用。用户已授权按“开发、自己测试、修复、下一项”推进；测试优先走源码和命令行接口，需要人工操作时交给用户，非必要不使用 computer use。
@@ -38,7 +38,7 @@ SDL 在浏览器动画帧回调中以 60 Hz 推进游戏逻辑。高刷呈现复
 
 ## SDL 构建与开发操作
 
-官方 SDL3 3.4.2 VC 开发包放在主项目 `toolchains/sdl/SDL3-3.4.2/`，FreeType 2.15.0 源码放在 `toolchains/freetype/freetype-2.15.0/`。`ports/th18/portable/build-sdl.cmd` 从 Git common-dir 定位依赖，构建到本工作树 `ports/th18/build/sdl/`；`run-sdl.cmd` 使用主项目的原版素材和本工作树独立用户目录，并通过 `prepare-fonts.ps1` 导入本机字体及字体平滑设置。使用控制器直接启动前也执行一次此脚本。字体放在忽略的 `toolchains/game18/fonts/`，不随源码分发。原生入口继续使用 `build.cmd`／`run.cmd`。
+官方 SDL3 3.4.2 VC 开发包放在主项目 `toolchains/sdl/SDL3-3.4.2/`。`ports/th18/portable/build-sdl.cmd` 从 Git common-dir 定位依赖，构建到本工作树 `ports/th18/build/sdl/`；`run-sdl.cmd` 使用主项目的原版素材和本工作树独立用户目录。Windows SDL 与原生版共用 `platform/text_native.cpp`，由 GDI 按系统字体和平滑设置绘制字形。原生入口继续使用 `build.cmd`／`run.cmd`。
 
 ```powershell
 .\ports\th18\portable\build-sdl.cmd
@@ -83,7 +83,7 @@ SDL 的启动、事件、逐帧更新和退出在 `platform/sdl_app.cpp`，命�
 
 `presentation/sound.cpp` 共用原声音队列、分阶段请求、音量曲线、暂停／恢复与循环点；设备操作分别由 `platform/audio_native.cpp` 和 `audio_sdl.cpp` 实现。72 个实际 WAV 涵盖 8／16 位、单／双声道、22050／44100 Hz，SDL 以 44100 Hz 双声道浮点混音，音乐保留八个半秒缓冲块。流式与预载两条路径均已实际输出非零 PCM，观察到通知续写、暂停时音乐游标冻结及恢复后继续推进；后续继续核对整局场景和听感。
 
-`platform/text_freetype.cpp` 按实际使用的字形缓存 FreeType 光栅结果，CP932 表由 `portable/gen_cp932.py` 生成；排版、描边、ARGB4444 后处理仍由 `presentation/text.cpp` 共用。字体高度按 Windows ascent/descent 换算，固定宽字体先舍入半角宽度，合成粗体横向增加一像素。MS Gothic 的小号点阵使用标称像素高度选取内嵌字形，字符推进仍按 GDI 的横向舍入。启用 ClearType 时采用 FreeType 的子像素 TrueType 解释器。本机未安装明朝／Meiryo，原 GDI 实际选中 MS Gothic。卡牌详情已显示且固定输入的 5000 帧状态对照通过；字缘抗锯齿仍与 GDI 不同，当前 gamma 混合不能视为 ClearType 的精确实现。
+Web 的 `platform/text_freetype.cpp` 按实际使用的字形缓存 FreeType 光栅结果，CP932 表由 `portable/gen_cp932.py` 生成；排版、描边、ARGB4444 后处理仍由 `presentation/text.cpp` 共用。字体高度按 Windows ascent/descent 换算，固定宽字体先舍入半角宽度，合成粗体横向增加一像素。MS Gothic 的小号点阵使用标称像素高度选取内嵌字形，字符推进仍按 GDI 的横向舍入。启用 ClearType 时采用 FreeType 的子像素 TrueType 解释器。本机未安装明朝／Meiryo，原 GDI 实际选中 MS Gothic。卡牌详情已显示且固定输入的 5000 帧状态对照通过；字缘抗锯齿仍与 GDI 不同，当前 gamma 混合不能视为 ClearType 的精确实现。
 
 ## 内容放在哪里
 

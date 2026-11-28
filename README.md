@@ -7,7 +7,7 @@
 | 目标 | 当前进度 | 构建与启动 |
 | --- | --- | --- |
 | Windows 原生（x86） | Win32、Direct3D 9、DirectSound。游戏机制仍在逐项核对原版。 | `build.cmd`、`run.cmd` |
-| SDL3 桌面（Windows x86） | 已跑通标题、选人和一面开局，接通键盘／手柄、OpenGL、音频和 FreeType。 | `build-sdl.cmd`、`run-sdl.cmd` |
+| SDL3 桌面（Windows x86） | 已跑通标题、选人和一面开局，接通键盘／手柄、OpenGL、音频和系统 GDI 字形。 | `build-sdl.cmd`、`run-sdl.cmd` |
 | Web（wasm32） | 独立页面已跑通标题、一面开局和暂停恢复。启动器协议已接到游戏首帧与键盘输入，设置、成绩和录像存入 IndexedDB。 | `build-web.cmd`、`serve-web.cmd` |
 
 脚本位于 `ports/th18/portable/`。SDL3 桌面和 Web 的依赖及启动方式见[移植说明](docs/porting.md)。
