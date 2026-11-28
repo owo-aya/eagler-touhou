@@ -166,6 +166,7 @@ void resolve_dirs(int argc,char** argv) {
         else if(std::strcmp(argv[i],"--user-dir")==0)user_dir=argv[++i];
 #ifdef __EMSCRIPTEN__
         else if(std::strcmp(argv[i],"--music")==0)sound_set_music_source(argv[++i]);
+        else if(std::strcmp(argv[i],"--bgm-archive-url")==0)sound_set_music_archive_url(argv[++i]);
 #endif
     }
     auto game_path=path_from_utf8(game_dir);

@@ -34,7 +34,7 @@ SDL 在浏览器动画帧回调中驱动游戏，键盘事件由画布进入 SDL
 
 `python ports/th18/portable/prepare-music.py toolchains/game18` 使用 PATH 中的 `thdat`（Touhou Toolkit）与 `ffmpeg`，按原版 `th18.dat` 内的曲表从 `thbgm.dat` 切出 18 首音乐，输出到本地 `toolchains/game18/bgm-ogg/`。这些曲目只在部署者的素材目录中生成。
 
-本地服务的 `/?music=ogg` 将压缩曲目挂到 `/bgm-ogg/`。游戏按原曲表的样本位置定位和循环，逐块解码到原有的半秒 PCM 缓冲。`/?music=none` 保留音效并跳过音乐下载。直接打开 `/` 则使用原版 `thbgm.dat`。
+本地服务的 `/?music=ogg` 将压缩曲目挂到 `/bgm-ogg/`。游戏按原曲表的样本位置定位和循环，逐块解码到原有的半秒 PCM 缓冲。`/?music=none` 保留音效并跳过音乐下载。直接打开 `/` 时，后台工作线程通过本地 HTTP Range 按需读取原版 `thbgm.dat` 中的 PCM。流式设置按四秒缓冲启动、每半秒补充，预载设置只读取原游戏注册的曲目。
 
 ## SDL 构建与开发操作
 

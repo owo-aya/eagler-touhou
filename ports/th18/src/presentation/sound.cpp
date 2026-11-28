@@ -52,7 +52,7 @@ struct BgmPlayer {
     std::atomic<int32_t> paused{0};          // 原kind6保存播放态，kind7只恢复此前播放中的缓冲。
 };
 
-enum class MusicSource { Archive, Vorbis, None };
+enum class MusicSource { Archive, LocalArchive, Vorbis, None };
 MusicSource music_source = MusicSource::Archive;
 bool g_slot_ready[kMaxTracks];
 bool g_audio_ready;
@@ -321,6 +321,7 @@ void load_tracks() {
 void seek_source(uint32_t position) {
     const auto& entry = g_bgm.tracks[g_bgm.track];
 #ifdef __EMSCRIPTEN__
+    if (music_source == MusicSource::LocalArchive) return;
     if (music_source == MusicSource::Vorbis) {
         web_bgm_seek(entry, position);
         return;
@@ -366,6 +367,8 @@ void fill_pcm(void* destination, uint32_t size) {
 #ifdef __EMSCRIPTEN__
         if (music_source == MusicSource::Vorbis) {
             web_bgm_read(out, count);
+        } else if (music_source == MusicSource::LocalArchive && !g_bgm.memory_source) {
+            web_bgm_read_archive(entry.track_offset + g_bgm.read_position, out, count);
         } else
 #endif
         if (g_bgm.memory_source) {
@@ -475,11 +478,17 @@ void register_bgm_slot(int slot,int track) {
     if((storage_config().data[0x50]&0x10)==0 || !g_audio_ready)return;
     g_slot_ready[slot] = true;
     // The launcher already mounted the compressed track. Decode only the active ring blocks.
-    if (music_source != MusicSource::Archive) return;
+    if (music_source == MusicSource::Vorbis || music_source == MusicSource::None) return;
     std::free(g_bgm.preloaded[slot]);g_bgm.preloaded[slot]=nullptr;
     const BgmFmtEntry& entry=g_bgm.tracks[track];
-    std::FILE* file=file_open("thbgm.dat","rb");
     g_bgm.preloaded[slot]=static_cast<uint8_t*>(std::malloc(entry.preload_size));
+#ifdef __EMSCRIPTEN__
+    if (music_source == MusicSource::LocalArchive) {
+        web_bgm_read_archive(entry.track_offset, g_bgm.preloaded[slot], entry.preload_size);
+        return;
+    }
+#endif
+    std::FILE* file=file_open("thbgm.dat","rb");
     std::fseek(file,entry.track_offset,SEEK_SET);
     std::fread(g_bgm.preloaded[slot],1,entry.preload_size,file);
     std::fclose(file);
@@ -684,6 +693,11 @@ void consume_se_requests() {
 }  // namespace
 
 #ifdef __EMSCRIPTEN__
+void sound_set_music_archive_url(const char* url) {
+    web_bgm_set_archive_url(url);
+    music_source = MusicSource::LocalArchive;
+}
+
 void sound_set_music_source(const char* mode) {
     if (std::strcmp(mode, "ogg") == 0) music_source = MusicSource::Vorbis;
     else if (std::strcmp(mode, "none") == 0) music_source = MusicSource::None;
