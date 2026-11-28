@@ -8,7 +8,15 @@
 
 ## 日常检查
 
-在 Windows x86 的重建可执行文件和 `compare18.exe` 构建完成后运行。TH18 源仓库的 `toolchains/re/compare18-build.cmd` 提供控制器。以下命令从作品目录 `ports/th18` 执行。PowerShell 变量指定本机绝对路径，`$capture`、`$reference` 是验收工作区内的两个独立目录，`$work` 是本机运行用户文件目录。
+在 Windows x86 的重建可执行文件和 `compare18.exe` 构建完成后运行。从 TH18 独立仓库可直接执行 `toolchains/re/compare18-build.cmd`。从 Eagler Touhou 检出时，下列 PowerShell 命令从主仓库根目录取出集成历史里配套的控制器源码并编译：
+
+```powershell
+git worktree add --detach ../th18-compare-src 340e0ad
+& ../th18-compare-src/toolchains/re/compare18-build.cmd
+$controller = (Resolve-Path ../th18-compare-src/ports/th18/build/native/compare18.exe).Path
+```
+
+以下命令从作品目录 `ports/th18` 执行。PowerShell 变量指定本机绝对路径，`$capture`、`$reference` 是验收工作区内的两个独立目录，`$work` 是本机运行用户文件目录。
 
 ```powershell
 $player = @('--compare', $controller, '--candidate', $candidate, '--profile', $profile,
@@ -17,7 +25,7 @@ node tools/replay-verifier/suite.mjs quick @player --game-dir $gameDir --golden 
 node tools/replay-verifier/suite.mjs daily @player --game-dir $gameDir --golden $reference --daily $isndes
 ```
 
-`--profile` 可选，提供保存了窗口设置、已处理初次启动说明的 TH18 用户目录。控制器按 `portable/compare18-reimul.input` 的菜单操作打开第一个录像槽，每次在 `--work` 下分配独立槽位。quick 和 daily 用当前构建的重建版对照已审查的原版参考轨迹，全部 compare 运行带 `--fast`。
+无人值守时，给 `--profile` 指定已完成首次启动的 TH18 用户目录，并在该配置的分辨率窗口取消「Ask each startup time」。控制器按 `portable/compare18-reimul.input` 的菜单操作打开第一个录像槽，每次在 `--work` 下分配独立槽位。quick 和 daily 用当前构建的重建版对照已审查的原版参考轨迹，全部 compare 运行带 `--fast`。
 
 ## 原版参考维护
 
