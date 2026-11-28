@@ -284,16 +284,10 @@ void append_user(std::vector<uint8_t>& file, uint32_t kind, const char* text) {
     std::memcpy(file.data() + start + 12, text, std::strlen(text) + 1);
 }
 
-void add_entry(std::vector<ReplayEntry>& entries, int32_t slot, const char* filename) {
-    char path[600];
-    size_t size;
-    void* file = file_read(replay_path(path, sizeof(path), filename), &size, true);
-    if(file==nullptr)return; // 461cf0: an external mode-2 owner can fail its actual read.
+} // namespace
+
+void replay_decode_entry(ReplayEntry& entry, void* file) {
     const auto data = decode(file);
-    std::free(file);
-    ReplayEntry entry;
-    entry.slot = slot;
-    entry.filename = filename;
     std::memcpy(&entry.info, data.get(), sizeof(entry.info));
     const uint8_t* cursor = data.get() + 0xc8;
     for (uint32_t i = 0; i < entry.info.stage_count; ++i) {
@@ -315,6 +309,19 @@ void add_entry(std::vector<ReplayEntry>& entries, int32_t slot, const char* file
             entry.stage_continues[stage] = entry.info.continues;
         }
     }
+}
+
+namespace {
+void add_entry(std::vector<ReplayEntry>& entries, int32_t slot, const char* filename) {
+    char path[600];
+    size_t size;
+    void* file = file_read(replay_path(path, sizeof(path), filename), &size, true);
+    if(file==nullptr)return; // 461cf0: an external mode-2 owner can fail its actual read.
+    ReplayEntry entry;
+    entry.slot = slot;
+    entry.filename = filename;
+    replay_decode_entry(entry, file);
+    std::free(file);
     entries.push_back(std::move(entry));
 }
 } // namespace
@@ -454,6 +461,23 @@ void replay_select(const ReplayEntry& entry,int32_t stage) {
     app->difficulty=entry.info.difficulty;app->start_stage=stage;
     session().mode=GameMode::Replay;session().player=entry.info.player;
     session().difficulty=static_cast<Difficulty>(entry.info.difficulty);session().stage=stage;
+}
+
+void replay_enter_selected_stage(int stage) {
+    // 467f94..468025 publishes the menu selection before the session loads.
+    auto* app = app_context();
+    const ReplayInfo& info = replay_info();
+    session().stage = stage;
+    app->start_stage = app->current_stage = stage;
+    g_status.current_stage = g_status.start_stage = stage;
+    g_status.player = info.player;
+    g_status.shot = info.shot;
+    g_status.difficulty = info.difficulty;
+    app->selected_spell = (info.mode_flags & 2) ? info.spell_id : -1;
+    g_status.spell_id = app->selected_spell;
+    // Case B retires an active stage before creating the same parameter-1
+    // replay session as title case D.
+    app->next_state = app->state == 7 ? 0xb : 0xd;
 }
 
 void replay_begin_record(const ConfigBlob& config) {

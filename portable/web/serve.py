@@ -27,6 +27,7 @@ ROUTES = {
     "/game.css": (WEB, "game.css"),
     "/game.mjs": (WEB, "game.mjs"),
     "/launcher.mjs": (WEB, "launcher.mjs"),
+    "/local-replay.mjs": (WEB, "local-replay.mjs"),
     "/directory-keyboard.mjs": (WEB, "directory-keyboard.mjs"),
     "/direct-input-bridge.mjs": (WEB, "direct-input-bridge.mjs"),
     "/runtime/th18.mjs": (BUILD, "th18.mjs"),
