@@ -52,6 +52,7 @@ const verification = Object.freeze({
   th13: {kind:'native-clock', source:'web/cpp/sdl/BrowserRuntime.cpp'},
   th15: {kind:'native-clock', source:'web/cpp/sdl/BrowserRuntime.cpp'},
   th17: {kind:'runtime', scripts:['portable/check-frame-cadence.mjs']},
+  th18: {kind:'native-clock', source:'src/platform/sdl_app.cpp'},
   th19: {kind:'runtime', scripts:['portable/check-frame-cadence.mjs']},
   th20: {kind:'native-clock', source:'web/cpp/sdl/ApplicationHost.cpp'},
 });
@@ -71,7 +72,7 @@ for (const [game, lane] of Object.entries(verification).filter(([game]) => selec
     if (game === 'th09') {
       await runNativeCpp(await readFile(workspacePath(game,'web/tests/multiplayer/frame-schedule.cpp'),'utf8'),
         {includes:[workspacePath(game,'web/tests/multiplayer')]});
-    } else if (game === 'th075' || game === 'th13') {
+    } else if (game === 'th075' || game === 'th13' || game === 'th18') {
       await runNativeCpp(`#include "FrameCadence.hpp"
 #include <cassert>
 #include <initializer_list>

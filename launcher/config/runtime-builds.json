@@ -511,6 +511,18 @@
         }
       }
     },
+    "th18": {
+      "builder": "cmake",
+      "sourceBuild": {"kind": "cmake"},
+      "assetRootVariable": "TH18_ASSET_ROOT",
+      "workspaceRepository": "th18",
+      "variants": {
+        "normal": {
+          "features": {"thcrap": false, "thprac": false},
+          "cache": {"TH18_PLATFORM": "web", "CMAKE_EXPORT_COMPILE_COMMANDS": true}
+        }
+      }
+    },
     "th19": {
       "builder": "prebuilt",
       "workspaceRepository": "th19",

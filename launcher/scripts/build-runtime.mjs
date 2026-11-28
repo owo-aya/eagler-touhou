@@ -1,8 +1,10 @@
+import { PRODUCT_GAMES } from "../lib/contracts/product-catalog.mjs";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { planRuntimeSourceBuild } from "../lib/runtime-source-plan.mjs";
 import { sourceIdentity } from "../lib/release-manifest.mjs";
 import { workspaceRoot } from "../lib/workspace-layout.mjs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
 const options = {};
@@ -38,6 +40,17 @@ else {
     child.once("exit", code => code === 0 ? accept() : reject(new Error(`${plan.game}/${plan.variant} build failed (${code})`)));
   });
   if (JSON.stringify(await identify()) !== JSON.stringify(plan.sources)) throw new Error("Source changed during compilation; discard this build and rebuild.");
+  if (plan.game === "th18") {
+    const build = options.buildDirectory ?? resolve(plan.source, "build/web", plan.variant);
+    const dist = resolve(build, "dist");
+    const files = {};
+    for (const name of PRODUCT_GAMES.th18.runtimeAssets) {
+      const bytes = await readFile(resolve(dist, name));
+      files[name] = {bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex")};
+    }
+    await writeFile(resolve(dist, "runtime-files.json"),
+      JSON.stringify({schema: "eagler-touhou/runtime-directory/1", files}, null, 2) + "\n");
+  }
   const receipt = resolve(workspaceRoot(), "artifacts/validation/source-builds", `${plan.game}-${plan.variant}.json`);
   await mkdir(dirname(receipt), { recursive: true });
   await writeFile(receipt, JSON.stringify({ schema: "eagler-touhou/source-build/1", ...plan }, null, 2) + "\n");

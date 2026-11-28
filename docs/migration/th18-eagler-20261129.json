@@ -1,0 +1,18 @@
+{
+  "schema": "eagler-touhou/source-import/1",
+  "repository": "https://github.com/owo-aya/th18",
+  "branch": "main",
+  "sourceCommit": "2d43156b8e761f85b844a6a300ddba5cc13517e7",
+  "sourceScope": "ports/th18",
+  "commit": "a5270698a258d4313395797d04580c0362d7c2a3",
+  "destination": "ports/th18",
+  "mode": "git-subtree",
+  "currentMode": "git-subtree",
+  "subtree": {
+    "upstreamCommit": "a5270698a258d4313395797d04580c0362d7c2a3",
+    "initialJoin": "ebb64c6bf0f31b64010b9b648f7eb0c746e00372",
+    "initialSplit": "a5270698a258d4313395797d04580c0362d7c2a3",
+    "latestJoin": "56aa47976f88e53e87d8a339ee62898771d567bb",
+    "currentSplit": "d2fafcc120ce14bc54f6f380d52aba1843cd708b"
+  }
+}

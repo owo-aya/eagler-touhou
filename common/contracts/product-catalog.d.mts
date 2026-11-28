@@ -1010,6 +1010,19 @@ export declare const PRODUCT_GAMES: Readonly<{
             focusHitbox: false;
         }>;
     }>;
+    th18: Readonly<{
+        number: "18"; title: "東方虹龍洞"; subtitle: "Unconnected Marketeers";
+        storage: Readonly<{saveRoot: "/savesth18"; scoreFile: "scoreth18.dat"; configFiles: readonly string[]}>;
+        runtime: "./runtime/th18/th18.html"; runtimeFileLayout: "directory"; runtimeFileTree: true; requiredShared: readonly string[];
+        runtimeAssets: readonly string[]; dataProvider: "retail-memory";
+        package: Readonly<{dataFileId: "game-data"; dataTarget: "/game/th18.dat";
+            rawDataImport: Readonly<{fileNames: readonly string[]}>;
+            musicSourceDirectories: Readonly<{ogg: "bgm-ogg"}>; musicMounts: Readonly<{ogg: "/bgm-ogg"}>}>;
+        musicCapabilities: Readonly<{midi: false}>; musicRuntime: Readonly<{localOggConfigureMode: "runtime-selection"}>;
+        touchFire: Readonly<{readonly mode: "toggle"; readonly labelKey: "touch.tapToggle"}>;
+        support: Readonly<{highRefreshRate: false; sourceRepository: "https://github.com/owo-aya/th18"}>;
+        replay: Readonly<{prefix: "th18"}>; features: Readonly<{thprac: false; languages: false; focusHitbox: false}>;
+    }>;
     th19: Readonly<{
         testOnly: true;
         number: "19"; title: "東方獣王園"; subtitle: "Unfinished Dream of All Living Ghost";

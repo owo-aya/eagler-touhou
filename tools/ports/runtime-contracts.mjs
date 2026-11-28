@@ -12,6 +12,7 @@ const {parse} = require('acorn');
 
 export function runtimeSourceFiles(game, product) {
   if (['th01', 'th02', 'th03', 'th04'].includes(game)) return ['web/managed-shell.mjs', 'web/managed-input.mjs'];
+  if (game === 'th18') return ['portable/web/game.mjs', 'portable/web/launcher.mjs', 'portable/web/directory-keyboard.mjs', 'portable/web/direct-input-bridge.mjs'];
   if (game === 'th05') return ['web/managed.mjs','web/shell.mjs','web/input.mjs'];
   if (game === 'th12') return ['src/managed-shell.mjs', 'src/managed-input.mjs', 'site/game-sdl.mjs'];
   if (product.runtimeFileLayout !== 'directory') return ['resources/shell.html'];
@@ -98,8 +99,9 @@ export function checkRuntimeSource({game, variant, product, directory, nativeFil
   }));
   records.push(result('touch-sensitivity', ['TOUCH-14'], protocolFiles, () => {
     if (product.runtimeFileLayout === 'directory') {
-      assert.ok(source.includes(`Math.max(${TOUCH_SENSITIVITY_MIN},Math.min(${TOUCH_SENSITIVITY_MAX},`));
-      assert.match(source, new RegExp(`(?:sensitivity|touchSensitivity)>=${TOUCH_SENSITIVITY_MIN}&&[\\w.]+<=${TOUCH_SENSITIVITY_MAX}`));
+      const compact = source.replace(/\s+/g, '');
+      assert.ok(compact.includes(`Math.max(${TOUCH_SENSITIVITY_MIN},Math.min(${TOUCH_SENSITIVITY_MAX},`));
+      assert.match(compact, new RegExp(`(?:sensitivity|touchSensitivity)>=${TOUCH_SENSITIVITY_MIN}&&[\\w.]+<=${TOUCH_SENSITIVITY_MAX}`));
     } else {
       assert.ok(source.includes(`touchSensitivity < ${TOUCH_SENSITIVITY_MIN}`));
       assert.ok(source.includes(`touchSensitivity > ${TOUCH_SENSITIVITY_MAX}`));
