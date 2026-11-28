@@ -81,11 +81,13 @@ struct ReplayEntry {
 enum class ReplayMode { None, Record, Playback };
 
 std::vector<ReplayEntry> replay_list(bool include_user);
+void replay_decode_entry(ReplayEntry& entry, void* file);
 void replay_reload_slot(std::vector<ReplayEntry>& entries, int32_t slot);
 // Menu mode-2 preview/selection. The loading worker rereads the selected file
 // to construct its actual Playback owner. from_dat selects the demo resources.
 bool replay_load(const char* name, bool from_dat);
 void replay_select(const ReplayEntry& entry,int32_t stage); // Select an already loaded mode-2 row without file I/O.
+void replay_enter_selected_stage(int stage);
 void replay_begin_record(const ConfigBlob& config);
 void replay_close();
 void replay_release_tasks(); // 461ad0 removes the old Replay owner's A11/A23/B4d.

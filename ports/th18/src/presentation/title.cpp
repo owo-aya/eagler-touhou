@@ -807,18 +807,7 @@ void update_replay_page(TitleMenu* menu)
             set_substate(menu, 0);
         }
     } else if (result.action == ReplayMenuAction::Start) {
-        auto* app = app_context();
-        app->start_stage = app->current_stage = result.stage;
-        // 467f94..468025 publishes the selection before requesting the session;
-        // 4615e0 restores the complete stage status later, during loading.
-        const ReplayInfo& info = replay_info();
-        g_status.current_stage = g_status.start_stage = result.stage;
-        g_status.player = info.player;
-        g_status.shot = info.shot;
-        g_status.difficulty = info.difficulty;
-        app->selected_spell = (info.mode_flags & 2) ? info.spell_id : -1;
-        g_status.spell_id = app->selected_spell;
-        app->next_state = 0xd;
+        replay_enter_selected_stage(result.stage);
         menu->state = 2;
         set_substate(menu, 0);
     } else {

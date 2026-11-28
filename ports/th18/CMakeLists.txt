@@ -82,7 +82,7 @@ set(TH18_SOURCES
 
 if(TH18_PLATFORM STREQUAL "web")
     list(APPEND TH18_SOURCES src/dev/compare_web.cpp src/platform/web_state.cpp
-        src/platform/web_bgm.cpp src/platform/web_input.cpp)
+        src/platform/web_bgm.cpp src/platform/web_input.cpp src/platform/web_replay.cpp)
     set_source_files_properties(src/platform/web_bgm.cpp PROPERTIES COMPILE_OPTIONS "--use-port=vorbis")
 else()
     list(APPEND TH18_SOURCES src/dev/compare.cpp)
@@ -162,12 +162,12 @@ if(TH18_PLATFORM STREQUAL "web")
         -sINVOKE_RUN=0
         -sFORCE_FILESYSTEM=1
         -lidbfs.js
-        -sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain,UTF8ToString
+        -sEXPORTED_RUNTIME_METHODS=FS,IDBFS,callMain,UTF8ToString,HEAPU8
         -sENVIRONMENT=web,worker)
 
     set(web_dist "${CMAKE_CURRENT_BINARY_DIR}/dist")
     configure_file(portable/web/index.html "${web_dist}/th18.html" COPYONLY)
-    foreach(asset IN ITEMS manifest.json game.css game.mjs launcher.mjs directory-keyboard.mjs direct-input-bridge.mjs)
+    foreach(asset IN ITEMS manifest.json game.css game.mjs launcher.mjs directory-keyboard.mjs direct-input-bridge.mjs local-replay.mjs)
         configure_file("portable/web/${asset}" "${web_dist}/${asset}" COPYONLY)
     endforeach()
     foreach(license IN ITEMS FreeType.txt libogg.txt libvorbis.txt stb_image.txt Bochs-FSIN.txt UpstreamInput.txt)

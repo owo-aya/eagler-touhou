@@ -122,6 +122,15 @@ AudioBuffer* create_buffer(const BgmWaveFormat& format,uint32_t bytes,uint32_t b
 }
 }
 
+#ifdef __EMSCRIPTEN__
+extern "C" EMSCRIPTEN_KEEPALIVE void th18_pause_replay_audio(int paused) {
+    web_sfx::suspend(paused!=0);
+    if (!output) return;
+    if (paused) SDL_PauseAudioStreamDevice(output);
+    else SDL_ResumeAudioStreamDevice(output);
+}
+#endif
+
 bool audio_init() {
     output_state={};
     if(!SDL_InitSubSystem(SDL_INIT_AUDIO)) {

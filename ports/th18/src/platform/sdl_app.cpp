@@ -39,9 +39,17 @@ void platform_set_frame_wait_slot(int slot) {g_frame_wait_slot.store(slot,std::m
 int platform_frame_wait_slot() {return g_frame_wait_slot.load(std::memory_order_relaxed);}
 float platform_frame_fps() {return g_frame_fps;}
 
+#ifdef __EMSCRIPTEN__
+static bool workbench_clock, workbench_step, workbench_present;
+#endif
+
 static ThreadStatus app_logic_step(void* ctx) {
     // 453460: A1 runs again on every replay A0x23 rescan, including input.
     sound_update();
+#ifdef __EMSCRIPTEN__
+    if(workbench_clock) input_update(0);
+    else
+#endif
     input_update(compare_enabled() && !compare_device_input() ? compare_input() : input_sample_device());
     frame_update(input_frame());
     if (!compare_service_loading()) return THREAD_STOP_ZERO;
@@ -333,6 +341,9 @@ extern "C" SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
 }
 
 extern "C" SDL_AppResult SDL_AppIterate(void*) {
+#ifdef __EMSCRIPTEN__
+    if(workbench_clock && !workbench_step) return SDL_APP_CONTINUE;
+#endif
     if (close_requested.exchange(false) && !(app_context()->runtime_flags & 0x180))
         app_context()->runtime_flags |= 0x80;
     if(g_requested_display_mode>=0) {
@@ -366,9 +377,9 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
     if(callback_interval>0 && callback_interval<0.05)
         display_interval+=(callback_interval-display_interval)*0.125;
     else display_interval=step;
-    const bool smooth=display_interval<step*0.90 && skip==0 &&
+    const bool smooth=!workbench_clock && display_interval<step*0.90 && skip==0 &&
         !EM_ASM_INT({ return !!Module['eaglerOptions']?.limitPresentationTo60; });
-    steps_due = cadence.advance(callback_interval);
+    steps_due = workbench_clock ? 1 : cadence.advance(callback_interval);
     last_clock = now;
     bool drew_frame = false;
 #else
@@ -451,10 +462,22 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
         app_context()->runtime_flags &= ~0x10u;
     }
 #ifdef __EMSCRIPTEN__
-    if ((smooth && web_presentation::interpolate(cadence.fraction())) || drew_frame) gfx_present();
+    if ((!workbench_clock || workbench_present) &&
+        ((smooth && web_presentation::interpolate(cadence.fraction())) || drew_frame)) gfx_present();
 #endif
     return SDL_APP_CONTINUE;
 }
+
+#ifdef __EMSCRIPTEN__
+extern "C" EMSCRIPTEN_KEEPALIVE void th18_take_replay_clock() { workbench_clock=true; }
+extern "C" EMSCRIPTEN_KEEPALIVE int eagler_replay_step(int present) {
+    workbench_step=true; workbench_present=present!=0;
+    const auto result=SDL_AppIterate(nullptr);
+    workbench_step=false;
+    return result==SDL_APP_CONTINUE;
+}
+extern "C" EMSCRIPTEN_KEEPALIVE void eagler_replay_present() { gfx_present(); }
+#endif
 
 extern "C" void SDL_AppQuit(void*,SDL_AppResult result) {
     if(initialized) {
