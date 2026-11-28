@@ -3,6 +3,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
+#include <cstring>
 #include <future>
 #include <emscripten.h>
 #include <emscripten/threading.h>
@@ -12,6 +14,7 @@
 namespace {
 OggVorbis_File decoder;
 const BgmFmtEntry* active;
+const BgmFmtEntry* requested;
 std::string archive_url;
 
 EM_JS(void, read_range, (const char* url, unsigned offset, void* pcm, unsigned bytes), {
@@ -31,21 +34,37 @@ void web_bgm_close() {
     active = nullptr;
 }
 
-void web_bgm_seek(const BgmFmtEntry& track, unsigned pcm_byte) {
+bool web_bgm_seek(const BgmFmtEntry& track, unsigned pcm_byte) {
     if (active != &track) {
         web_bgm_close();
         std::string path = std::string("/bgm-ogg/") + track.filename;
         path.replace(path.size() - 4, 4, ".ogg");
-        if (ov_fopen(path.c_str(), &decoder) != 0) {
+        auto* file = std::fopen(path.c_str(), "rb");
+        if (!file && errno == ENOENT) {
+            if (requested != &track) {
+                requested = &track;
+                MAIN_THREAD_ASYNC_EM_ASM({
+                    Module['th18RequestMusic']?.(UTF8ToString($0));
+                }, track.filename);
+            }
+            return false;
+        }
+        if (!file || ov_open(file, &decoder, nullptr, 0) != 0) {
             std::fprintf(stderr, "Cannot open Vorbis track %s\n", path.c_str());
             std::abort();
         }
         active = &track;
+        requested = nullptr;
     }
     ov_pcm_seek(&decoder, pcm_byte / track.wave_format.block_align);
+    return true;
 }
 
-void web_bgm_read(void* pcm, unsigned bytes) {
+bool web_bgm_read(void* pcm, unsigned bytes) {
+    if (!active) {
+        std::memset(pcm, 0, bytes);
+        return false;
+    }
     char* out = static_cast<char*>(pcm);
     int section;
     while (bytes) {
@@ -57,6 +76,7 @@ void web_bgm_read(void* pcm, unsigned bytes) {
         out += count;
         bytes -= count;
     }
+    return true;
 }
 
 
