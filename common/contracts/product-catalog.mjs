@@ -806,7 +806,7 @@ export const PRODUCT_GAMES = Object.freeze({
             "directory-keyboard.mjs", "direct-input-bridge.mjs", "runtime/th18.mjs", "runtime/th18.wasm",
             "licenses/Bochs-FSIN.txt", "licenses/Bochs-LGPL.txt", "licenses/FreeType.txt", "licenses/SDL3.txt",
             "licenses/SoftFloat3e.txt", "licenses/UpstreamInput.txt", "licenses/libogg.txt", "licenses/libvorbis.txt", "licenses/stb_image.txt"]),
-        dataProvider: "retail-memory",
+        dataProvider: "retail-memory", runtimeResourceTransport: "resources",
         package: Object.freeze({dataFileId: "game-data", dataTarget: "/game/th18.dat",
             rawDataImport: Object.freeze({fileNames: Object.freeze(["th18.dat"])}),
             musicSourceDirectories: Object.freeze({ogg: "bgm-ogg"}), musicMounts: Object.freeze({ogg: "/bgm-ogg"})}),

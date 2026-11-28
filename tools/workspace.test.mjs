@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 import { selectedPaths } from './workspace.mjs';
 
-const portPaths = paths => paths.filter(path => path.startsWith('ports/'));
+const portPaths = paths => paths.filter(path => /^ports\/[^/]+$/.test(path));
 
 test('TH06 and TH07 use one source directory for normal and multiplayer builds', () => {
   for (const game of ['th06', 'th07']) {
@@ -40,4 +40,9 @@ test('TH075 has independent normal and multiplayer monorepo owners', () => {
   assert.deepEqual(portPaths(selectedPaths('th075', 'normal')), ['ports/th075']);
   assert.deepEqual(portPaths(selectedPaths('th075', 'multiplayer')), ['ports/th075-mp']);
   assert.deepEqual(new Set(portPaths(selectedPaths('th075', 'both'))), new Set(['ports/th075', 'ports/th075-mp']));
+});
+
+test('TH18 and frontend selections include the Launcher replay reader', () => {
+  for (const game of ['th18', 'frontend']) assert.ok(selectedPaths(game).includes('ports/th09/web/sdl-runtime'));
+  assert.deepEqual(portPaths(selectedPaths('th18')), ['ports/th18']);
 });

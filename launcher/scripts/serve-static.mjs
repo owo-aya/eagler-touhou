@@ -24,6 +24,8 @@ if (!rootInfo.isDirectory()) throw new Error(`site root is not a directory: ${ro
 const etag = info => `\"${createHash("sha1").update(`${info.size}:${info.mtimeMs}`).digest("base64url")}\"`;
 
 const server = createServer(async (request, response) => {
+  response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   try {
     const url = new URL(request.url || "/", `http://${host}:${port}`);
     if (url.pathname === "/eagler-touhou" || url.pathname === "/eagler-touhou/") {

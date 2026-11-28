@@ -198,6 +198,8 @@ function etag(info) {
 }
 
 createServer(async (request, response) => {
+  response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   try {
     const url = new URL(request.url || "/", `http://${host}:${port}`);
     if (await handleThcrap(request, response, url)) return;

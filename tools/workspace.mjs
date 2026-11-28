@@ -8,8 +8,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const workspace = JSON.parse(readFileSync(resolve(root, 'launcher/config/workspace.json'), 'utf8'));
 const builds = JSON.parse(readFileSync(resolve(root, 'launcher/config/runtime-builds.json'), 'utf8'));
 
+// Launcher reads TH09 replay trailers from the production runtime module.
+const replayReader = 'ports/th09/web/sdl-runtime';
+
 export function selectedPaths(game, variant = 'normal') {
-  if (game === 'frontend') return ['launcher', 'common/contracts', 'tools', 'docs'];
+  if (game === 'frontend') return ['launcher', 'common/contracts', 'common/browser', 'tools', 'docs', replayReader];
   const entry = builds.games[game];
   if (!entry) throw new Error(`未知作品：${game}。运行 node tools/workspace.mjs list 查看作品。`);
   const variants = variant === 'both' ? ['normal', 'multiplayer'].filter(name => entry.variants[name]) : [variant];
@@ -18,7 +21,7 @@ export function selectedPaths(game, variant = 'normal') {
     if (!definition || !['normal', 'multiplayer'].includes(name)) throw new Error(`${game} 没有 ${name} 构建。`);
     return workspace.repositories[definition.workspaceRepository ?? entry.workspaceRepository];
   });
-  return [...new Set(['launcher', 'common', 'tools', 'docs', ...owners])];
+  return [...new Set(['launcher', 'common', 'tools', 'docs', ...owners, ...(owners.includes('ports/th09') ? [] : [replayReader])])];
 }
 
 function runGit(args, options = {}) {
@@ -49,7 +52,7 @@ function main(args) {
       if (result.status !== 0) throw new Error('检出未完成；查看上方 Git 信息。');
     } else console.log('当前为完整检出，所需目录已包含在工作区。');
     console.log(`所需目录：${paths.join(', ')}`);
-    const guides = paths.filter(path => path.startsWith('ports/')).map(path => `${path}/README.md`);
+    const guides = paths.filter(path => /^ports\/[^/]+$/.test(path)).map(path => `${path}/README.md`);
     console.log(game === 'frontend' ? '下一步：npm --prefix launcher ci --ignore-scripts，然后 npm run dev。' : `下一步：阅读 ${guides.join('、')}。`);
   } else if (command === 'help' || command === '--help') {
     console.log('node tools/workspace.mjs list\nnode tools/workspace.mjs paths th10 --variant=both\nnode tools/workspace.mjs select th10 --variant=both\nnode tools/workspace.mjs select frontend\n\nselect 为稀疏检出增加所需目录，保留已选择的组件。');

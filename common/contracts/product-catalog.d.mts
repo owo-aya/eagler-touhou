@@ -1014,7 +1014,7 @@ export declare const PRODUCT_GAMES: Readonly<{
         number: "18"; title: "東方虹龍洞"; subtitle: "Unconnected Marketeers";
         storage: Readonly<{saveRoot: "/savesth18"; scoreFile: "scoreth18.dat"; configFiles: readonly string[]}>;
         runtime: "./runtime/th18/th18.html"; runtimeFileLayout: "directory"; runtimeFileTree: true; requiredShared: readonly string[];
-        runtimeAssets: readonly string[]; dataProvider: "retail-memory";
+        runtimeAssets: readonly string[]; dataProvider: "retail-memory"; runtimeResourceTransport: "resources";
         package: Readonly<{dataFileId: "game-data"; dataTarget: "/game/th18.dat";
             rawDataImport: Readonly<{fileNames: readonly string[]}>;
             musicSourceDirectories: Readonly<{ogg: "bgm-ogg"}>; musicMounts: Readonly<{ogg: "/bgm-ogg"}>}>;
