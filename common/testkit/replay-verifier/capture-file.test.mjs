@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {TraceCapture} from './capture-file.mjs';
+import {TraceCapture,openFileCapture} from './capture-file.mjs';
 import {compareTraces} from './compare.mjs';
 import {readTraceFile} from './golden-files.mjs';
 import {joinCompletedTraces} from './join-traces.mjs';
@@ -12,6 +12,21 @@ import {verifyGoldenFiles} from './golden-files.mjs';
 
 const identity={game:'fixture',profile:'original/v1',stateSchema:'state/v1',traceCodec:'jsonl/v1',digestAlgorithm:'sha256-truncated-128/canonical-json-v1',replaySha256:'1'.repeat(64),executableSha256:'2'.repeat(64),resourceSha256:'3'.repeat(64)};
 function fixture(path,complete=true,value=7,stage=1){const c=new TraceCapture(path,{identity,provider:'retail-fixture',categories:['rng']});c.tick({stage,replaySampleIndex:0,appliedInput:1,clocks:{stageFrame:1},scalars:{stage},categories:{rng:[value]}});c.finish({complete,reason:'fixture-end',evidence:{stage}});return c;}
+test('A fixed retail reference cannot confer its DATA identity on a changed candidate input',async()=>{
+  const root=mkdtempSync(join(tmpdir(),'oracle-file-identity-'));
+  const replayFile=join(root,'replay'),resourceFile=join(root,'data'),retailExecutable=join(root,'retail');
+  for(const path of [replayFile,resourceFile,retailExecutable])writeFileSync(path,'fixture');
+  const expected=join(root,'original.jsonl'),actual=join(root,'candidate.jsonl');
+  const options={identity,provider:'file-capture',categories:['rng'],replayFile,resourceFile};
+  const retail=await openFileCapture(expected,{...options,retailExecutable});
+  retail.finish({complete:false,reason:'test'});
+  writeFileSync(resourceFile,'different data');
+  const current=await openFileCapture(actual,{...options,referenceTrace:expected});
+  current.finish({complete:false,reason:'test'});
+  const header=path=>JSON.parse(readFileSync(path,'utf8').split('\n')[0]).comparisonIdentity;
+  assert.equal(header(actual).executableSha256,header(expected).executableSha256);
+  assert.notEqual(header(actual).resourceSha256,header(expected).resourceSha256);
+});
 test('Stream capture reports changed RNG at its first tick',async()=>{
   const root=mkdtempSync(join(tmpdir(),'oracle-capture-')),expected=join(root,'original.jsonl'),actual=join(root,'candidate.jsonl');fixture(expected);fixture(actual,true,8);
   const result=await compareTraces(readTraceFile(expected),readTraceFile(actual));assert.equal(result.status,'DIVERGED');assert.equal(result.comparedTicks,0);assert.equal(result.firstDifference.category,'rng');
