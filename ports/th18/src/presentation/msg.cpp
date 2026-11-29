@@ -559,4 +559,3 @@ done:
     if (advance_time)
         g_time += stage::g_speed_scale;
 }
-

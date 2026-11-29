@@ -52,4 +52,3 @@ struct BgmFmtEntry {
 //     缓冲大小按单块 param9 与是否 2 倍速（DAT_004ceacc）分支。
 //   sub_476d20  CSound 线程步进（sub_453a70 反复调用），从队列取请求装填缓冲。
 // SE：sub_4776f0 加载 0x54 个 se_*.wav；sub_477a50 入队播放请求（30 槽 × 0x10c）。
-
