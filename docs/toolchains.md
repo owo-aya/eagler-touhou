@@ -1,6 +1,6 @@
 # 工具链
 
-TH18 重建项目的本地工具链与社区参考索引。路径均相对项目根 `C:\Users\87804\Documents\playground\th18`；基础工具、本地参考源码和已解压发行工具分别记录使用状态。
+TH18 重建项目的本地工具链与社区参考索引。文中的相对路径以当前 TH18 主仓库根目录为准。
 
 ## 本地工作目录
 
@@ -25,24 +25,24 @@ TH18 重建项目的本地工具链与社区参考索引。路径均相对项目
 
 二进制逆向分析，阶段①重建 th18.exe 的主力。
 
-- **本机 JDK 25 = Minecraft 自带运行时，是完整 JDK（含 `javac`/`javadoc`/`jmod`），不是 JRE。** 路径：
+- 旧开发机使用 Minecraft 随附的 JDK 25，包含 `javac`、`javadoc` 和 `jmod`。默认安装位置如下。
 
 ```
-C:\Users\87804\AppData\Roaming\.minecraft\runtime\java-runtime-epsilon
+%APPDATA%\.minecraft\runtime\java-runtime-epsilon
 ```
 
   实测 `javac 25.0.1`、`openjdk version "25.0.1" 2025-10-21 LTS`。Ghidra 12.2 headless 与脚本编译（Java postScript、jython/pyghidra 均可）全部用这个：
 
 ```powershell
-$env:JAVA_HOME = 'C:\Users\87804\AppData\Roaming\.minecraft\runtime\java-runtime-epsilon'
+$env:JAVA_HOME = Join-Path $env:APPDATA '.minecraft\runtime\java-runtime-epsilon'
 & 'toolchains\ghidra_12.2_PUBLIC\support\analyzeHeadless.bat' <project_location> <project_name> -import <exe>
 ```
 
 - **Python 查询接口**：`pip install pyghidra`（3.2.0）后可用 Python 直接开工程查询/反编译，配合 JDK 25 无需另装 Java：
 
 ```powershell
-$env:GHIDRA_INSTALL_DIR = 'C:\Users\87804\Documents\playground\th18\toolchains\ghidra_12.2_PUBLIC'
-$env:JAVA_HOME = 'C:\Users\87804\AppData\Roaming\.minecraft\runtime\java-runtime-epsilon'
+$env:GHIDRA_INSTALL_DIR = (Resolve-Path 'toolchains/ghidra_12.2_PUBLIC').Path
+$env:JAVA_HOME = Join-Path $env:APPDATA '.minecraft\runtime\java-runtime-epsilon'
 python toolchains\re\analyze_basics.py
 ```
 

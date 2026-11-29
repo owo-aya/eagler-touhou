@@ -107,10 +107,10 @@ Extra `15138` 的两处首差已由G33/G35修复，同一原文件现已到实�
 & ports/th18/portable/build.cmd
 ```
 
-在普通 Windows 文件资源管理器双击 `ports/th18/portable/compare.cmd`，或在普通桌面 PowerShell 执行：
+在普通 Windows 文件资源管理器双击 `ports/th18/portable/compare.cmd`，或从主仓库根目录打开 PowerShell 并运行以下命令。
 
 ```powershell
-& 'C:\Users\87804\Documents\playground\th18\ports\th18\portable\compare.cmd'
+& .\ports\th18\portable\compare.cmd --fast
 ```
 
 `34613bd`增加可选`--fast`。候选已有无等待对照模式；工具仅在原进程内存跳过472B50/472DD0/472FD0的实际等待，并在473B98的CreateDevice/Reset参数汇合点设置即时Present。保留A/B、输入、绘制、1/60期限递增、RNG和全部比较，不改原版磁盘文件，不使用录像内快进。首次1800对照步约6秒并逐帧一致；这不是普通游戏性能测量。本轮使用：
