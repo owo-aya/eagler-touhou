@@ -277,7 +277,7 @@ ThreadStatus update(void* context) {
 ThreadStatus update_fade(void* context) {
     auto* fade = static_cast<EndingFade*>(context);
     const int duration = fade->duration;
-    const bool fade_out = fade->kind == ScreenFadeKind::Out;
+    const bool fade_out = fade->kind == ScreenFadeKind::Out || fade->kind == ScreenFadeKind::StageOut;
     if (fade->kind == ScreenFadeKind::HoldBlack) {
         fade->alpha = 255; // 4759e0, including the tick that removes both tasks.
     } else if (g_stop_fades) {
@@ -301,8 +301,8 @@ ThreadStatus update_fade(void* context) {
 
 ThreadStatus draw_fade(void* context) {
     const auto* fade = static_cast<const EndingFade*>(context);
-    if (fade->kind != ScreenFadeKind::HoldBlack) gfx_select_camera(2); // 475750, kinds 0/5.
-    anm_draw_screen_cover(fade->alpha << 24); // 475a70 (kind 9) inherits the active camera.
+    if (fade->kind == ScreenFadeKind::In || fade->kind == ScreenFadeKind::Out) gfx_select_camera(2); // 475750.
+    anm_draw_screen_cover(fade->alpha << 24); // 4758b0 and 475a70 inherit the active camera.
     return THREAD_CONTINUE;
 }
 } // namespace
@@ -366,6 +366,7 @@ void screen_fade_start(int duration, ScreenFadeKind kind, int render_priority) {
     g_fades = fade;
     fade->kind = kind;
     fade->duration = duration;
+    if (kind == ScreenFadeKind::StageIn) fade->alpha = 255; // 41c4af, before its first A14.
     fade->logic = thread_create(update_fade);
     thread_set_ctx(fade->logic, fade);
     thread_set_priority(fade->logic, 0x14);

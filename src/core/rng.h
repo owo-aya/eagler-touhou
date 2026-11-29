@@ -19,6 +19,7 @@ Rng& rng();             // 全局发生器（原版 DAT_004cf288）
 // 卡池抽选用独立发生器（原版 DAT_004cf280）；FUN_00453640 用 timeGetTime() 低 16 位
 // 先播种 card_rng，再把同一 seed 复制给 rng()。
 Rng& card_rng();
+void rng_seed_from_clock();
 void rng_reset(uint16_t seed);
 uint32_t rng_next();    // FUN_00402740
 uint32_t rng_next(Rng& random);
