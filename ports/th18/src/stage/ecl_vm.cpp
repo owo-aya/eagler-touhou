@@ -923,12 +923,20 @@ static int32_t enemy_update(Enemy& e) {
         if(direction!=e.primary_anim_state) {
             const int offset=direction<0?1:direction>0?2:e.primary_anim_state<0?3:4;
             float x=0,y=0,z=0;
-            if(e.visual[0]){x=e.visual[0]->pos_x;y=e.visual[0]->pos_y;z=e.visual[0]->pos_z;anm_vm_free(e.visual[0]);}
+            if (auto* previous = e.visual[0]) {
+                x = previous->pos_x;
+                y = previous->pos_y;
+                z = previous->pos_z;
+                anm_vm_delete(previous);
+                anm_manage_vm(previous, nullptr);
+            }
             auto* resource=enemy_anm_resource(e,e.primary_anm_index);
             auto* vm=anm_vm_alloc(resource);anm_vm_bind_script(vm,resource,e.primary_base_script+offset);
             const int layer=e.animation_layer+7;vm->flags3|=0x1000;
             if(layer>=0){vm->draw_layer=layer;if(layer<24)vm->flags3=(vm->flags3&~0x200000u)|0x101000u;}
-            vm->pos_x=x;vm->pos_y=y;vm->pos_z=z;vm->rot_z=0;
+            // 42ea02 copies the outgoing script's local offset into the new
+            // VM's owner position. The replacement script keeps its own local coordinates.
+            vm->extra_x=x;vm->extra_y=y;vm->extra_z=z;vm->rot_z=0;
             anm_vm_update(vm);vm->node_flags=8;anm_queue_add(vm);e.visual[0]=vm;anm_manage_vm(vm,&e.visual[0]);e.primary_anim_state=direction;
         }
     }
