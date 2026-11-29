@@ -1,5 +1,6 @@
-"""Encode TH18's local music for the Web runtime. Requires thdat and ffmpeg on PATH."""
+"""Encode TH18's retail music using thdat and a system or host-provided FFmpeg."""
 import argparse
+import shutil
 import struct
 import subprocess
 from pathlib import Path
@@ -7,6 +8,10 @@ from tempfile import TemporaryDirectory
 
 
 def encode(game_dir, output, thdat):
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        from imageio_ffmpeg import get_ffmpeg_exe
+        ffmpeg = get_ffmpeg_exe()
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output) as temporary:
         # TH18 uses the TH14 archive cipher and layout (resources/dat.cpp).
@@ -20,7 +25,7 @@ def encode(game_dir, output, thdat):
             track = Path(name.partition(b"\0")[0].decode("ascii")).with_suffix(".ogg")
             archive.seek(offset)
             subprocess.run([
-                "ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(rate),
+                ffmpeg, "-v", "error", "-y", "-f", "s16le", "-ar", str(rate),
                 "-ac", str(channels), "-i", "pipe:0", "-c:a", "libvorbis", "-q:a", "4",
                 "-metadata", f"LOOPSTART={intro // align}",
                 "-metadata", f"LOOPEND={size // align}", output / track,
