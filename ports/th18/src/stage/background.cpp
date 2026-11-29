@@ -490,10 +490,10 @@ void setup_camera(Background& bg) {
     camera.background=true;
     bg.view=camera.view;
     bg.projection=camera.projection;
+    // 41f950 binds the perspective matrix and publishes the screen shake
+    // separately to the ANM manager for XYZRHW sprites.
     float shake_x, shake_y;
     gfx_get_camera_shake(3, shake_x, shake_y);
-    bg.projection._31+=2*shake_x/384;
-    bg.projection._32-=2*shake_y/448;
     camera.eye[0]=bg.eye.x;camera.eye[1]=bg.eye.y;camera.eye[2]=bg.eye.z;
     camera.reference[0]=bg.right.x;camera.reference[1]=bg.right.y;camera.reference[2]=bg.right.z;
     camera.fog_start=bg.fog[0];camera.fog_end=bg.fog[1];
@@ -564,10 +564,6 @@ void draw_overlay(BackgroundOverlay& overlay) {
     GfxMatrix projection{};
     projection._11 = 2.0f / 768.0f; projection._22 = -2.0f / 896.0f;
     projection._33 = projection._44 = 1.0f; projection._41 = -1.0f; projection._42 = 1.0f;
-    float shake_x, shake_y;
-    gfx_get_camera_shake(3, shake_x, shake_y);
-    projection._41 += 2.0f * shake_x / 384.0f;
-    projection._42 -= 2.0f * shake_y / 448.0f;
     gfx_set_transform(GfxView, &view);
     gfx_set_transform(GfxProjection, &projection);
     gfx_set_fog(false);
