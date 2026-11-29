@@ -1151,7 +1151,10 @@ void update_screen_strip(AnmVm* vm, unsigned type) {
         outer *= scale;
         inner *= scale;
     }
-    const uint32_t color = type != 9 && (vm->flags2 & 0xe0000u) ? vm->color_alt : vm->color;
+    // 47bfd0: type 9 keeps the primary color on its outer edge. Both
+    // edges of the partial arcs use the selected color at 47c32f.
+    const uint32_t inner_color = (vm->flags2 & 0xe0000u) ? vm->color_alt : vm->color;
+    const uint32_t outer_color = type == 9 ? vm->color : inner_color;
     float position[3];
     native_sprite_position(vm, position);
     const float span = type == 9 ? 6.283185482f : vm->rot_a;
@@ -1165,10 +1168,10 @@ void update_screen_strip(AnmVm* vm, unsigned type) {
     for (int i = 0; i < generated; ++i) {
         float x, y;
         polar_position(angle, outer, &x, &y);
-        strip[i * 2] = {x + position[0], y + position[1], position[2], 1, color,
+        strip[i * 2] = {x + position[0], y + position[1], position[2], 1, outer_color,
                         vm->uv[0][0] + vm->uv_offset_u, v + vm->uv_offset_v};
         polar_position(angle, inner, &x, &y);
-        strip[i * 2 + 1] = {x + position[0], y + position[1], position[2], 1, color,
+        strip[i * 2 + 1] = {x + position[0], y + position[1], position[2], 1, inner_color,
                             vm->uv[1][0] + vm->uv_offset_u, v + vm->uv_offset_v};
         angle = wrap_strip_angle(angle + angle_step);
         v += v_step;
