@@ -81,11 +81,20 @@ try {
       plans.push(plan);
     }
   }
-  assert.equal(plans.length, 36);
+  assert.equal(plans.length, 37);
   const th18 = plans.filter(plan => plan.game === 'th18');
   assert.deepEqual(th18.map(plan => plan.variant), ['normal']);
-  assert.equal(th18[0].features.thprac, true);
+  assert.equal(th18[0].source, layout.path('th18'));
+  assert.deepEqual(th18[0].features, { thcrap: false, thprac: true });
+  assert.equal(th18[0].steps[0].command, 'cmake');
+  assert(th18[0].steps[0].args.includes('-DTH18_PLATFORM=web'));
   assert(th18[0].steps[0].args.includes('-DTH_ENABLE_THPRAC=ON'));
+  const thsss = plans.filter(plan => plan.game === 'thsss');
+  assert.deepEqual(thsss.map(plan => plan.variant), ['normal']);
+  assert.equal(thsss[0].source, layout.path('thsss'));
+  assert.deepEqual(thsss[0].features, { thcrap: false, thprac: true });
+  assert.deepEqual(thsss[0].steps, [{ command: process.execPath,
+    args: [resolve(layout.path('thsss'), 'scripts/build-eagler.mjs')], cwd: layout.path('thsss') }]);
   const th13 = plans.find(plan => plan.game === 'th13');
   assert.equal(th13.variant, 'normal');
   assert.equal(th13.source, layout.path('th13'));
@@ -142,5 +151,5 @@ try {
   assert.equal(dirname(root), resolve(tmpdir()));
   await rm(root, { recursive: true, force: true });
 }
-console.log("Runtime source plans: PASS (26 variants, shared dependencies, explicit tools, invalid inputs)");
+console.log("Runtime source plans: PASS (shared dependencies, explicit tools, invalid inputs)");
 });
