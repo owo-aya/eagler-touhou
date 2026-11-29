@@ -182,3 +182,4 @@
 | PACKAGE-05、SAVE-05 | normal | 在导入站点安装离线 ZIP 后关闭服务，Chrome 禁用 HTTP 缓存。刷新 Launcher 后从作品卡开局，136 字节的原生配置保持一致。[Launcher 实际运行](../../archive/th18-normal-20261129/README.md#launcher-实际运行) |
 | VERIFY-01 | Win32 normal，编入 thprac | 独立源码 `340e0ad` 以固定原版参考重跑，四份内置 Demo 比较到各自结束位置，逐帧相等。[Win32 验证范围](../../archive/th18-normal-20261129/README.md#独立-win32-原版参考) |
 | VERIFY-02、VERIFY-03、VERIFY-06、VERIFY-08 | Win32 固定 60 Hz，纯原版参考 | 四份内置 Demo 与三份长录像共七份，记录了原版与候选的结束位置及五类状态字段。另记录普通按键序列的双端通关，以及编入 thprac 的 Win32 构建在 60／150 Hz 的 13759 回放对照。[Win32 验证范围](../../archive/th18-normal-20261129/README.md#独立-win32-原版参考) |
+| PACKAGE-04、PACKAGE-05、SAVE-05、REPLAY-01 | normal | 从原盘准备托管站、仅导入站与离线 ZIP，实际验证冷启动、旧安装升级、断网刷新、BGM 与原版录像的保存和播放。[安装与升级](../../archive/th18-normal-20261130/README.md) |

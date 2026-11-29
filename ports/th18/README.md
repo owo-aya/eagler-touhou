@@ -17,13 +17,13 @@ node launcher/scripts/build-runtime.mjs --game=th18 --variant=normal --emsdk=/pa
 
 ## 本地资源
 
-准备自己的日文 v1.00a `th18.dat`、`thbgm.dat` 和 MS Gothic 字体。使用上游的资源准备入口时，安装 thtk 的 `thdat` 与 FFmpeg，将两者加入 PATH，然后从主仓库根目录执行：
+准备日文 v1.00a 的 `th18.dat`、`thbgm.dat`，安装 Python 3 与 thtk 的 `thdat`。音乐转换使用 PATH 中的 FFmpeg，也支持自托管工具安装的 `imageio-ffmpeg`。从主仓库根目录运行下列命令。
 
 ```sh
 node launcher/scripts/prepare-th18-content.mjs --original=/path/to/TH18 --output=/path/to/th18-content
 ```
 
-将 `EAGLER_TH18_CONTENT_DIR` 指向生成的内容目录，将 `EAGLER_DEVELOPMENT_VANILLA_FONT` 指向 `msgothic.ttc`，并设置 `EAGLER_DEVELOPMENT_GAMES=th18`。从 launcher 目录启动[联调服务器](../../launcher/docs/DEVELOPMENT.md)。原版程序、DAT、音乐与字体由用户提供。
+将 `EAGLER_TH18_CONTENT_DIR` 指向生成的内容目录，将 `EAGLER_DEVELOPMENT_VANILLA_FONT` 和 `EAGLER_DEVELOPMENT_UNICODE_FONT` 分别指向 `msgothic.ttc` 和 Unifont 的 `unifont.otf`，再设置 `EAGLER_DEVELOPMENT_GAMES=th18`。从 launcher 目录启动[联调服务器](../../launcher/docs/DEVELOPMENT.md)。原版程序、DAT、音乐与字体由用户提供。
 
 Windows 上的 `portable/prepare-fonts.ps1` 可从本机字体生成原版 GDI 字面覆盖数据。组装拥有相应字体使用权限的私有游戏包时，可给上游 `package-server.mjs` 传入 `--th18-gdi-font=/path/to/th18-gdi.bin`。该文件随游戏数据挂载在 `/game/fonts/th18-gdi.bin`，独立页从本机资源目录的 `fonts/` 读取。普通 TTC 输入使用 FreeType。
 
