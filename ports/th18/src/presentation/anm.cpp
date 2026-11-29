@@ -1649,6 +1649,19 @@ void anm_draw_vm(AnmVm* vm)
     AnmManager* manager = anm_manager();
     const uint32_t render_type = (vm->flags2 >> 26) & 31;
     if(render_type<=7) {draw_screen_sprite(vm,render_type);return;}
+    if(render_type==0x0b) {
+        // 481662/4810d0 submits the VM's XYZRHW fan with its own vertex colors.
+        anm_flush_batch();
+        gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor | GfxTextureCoordinates);
+        anm_apply_blend(vm);
+        gfx_set_texture(vm->texture);
+        gfx_set_depth_write(false);
+        gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
+        gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
+        gfx_draw_vertices(GfxTriangleFan,2 * vm->frame_counter - 2,
+                          vm->draw_buffer,sizeof(AnmScreenVertex));
+        return;
+    }
     if (render_type == 9 || render_type == 0x0c || render_type == 0x0d || render_type == 0x0e) {
         if ((vm->color >> 24) == 0) return;
         anm_flush_batch();
