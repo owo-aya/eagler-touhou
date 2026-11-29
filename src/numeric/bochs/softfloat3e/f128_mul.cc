@@ -109,9 +109,19 @@ float128_t f128_mul(float128_t a, float128_t b, uint8_t roundingMode, uint8_t ro
     expZ = expA + expB - 0x4000;
     sigA.v64 |= UINT64_C(0x0001000000000000);
     sigB = softfloat_shortShiftLeft128(sigB.v64, sigB.v0, 16);
-    softfloat_mul128To256M(sigA.v64, sigA.v0, sigB.v64, sigB.v0, sig256Z);
-    sigZExtra = sig256Z[indexWord(4, 1)] | (sig256Z[indexWord(4, 0)] != 0);
-    sigZ = softfloat_add128(sig256Z[indexWord(4, 3)], sig256Z[indexWord(4, 2)], sigA.v64, sigA.v0);
+    if (!sigB.v0) {
+        // FSINCOS uses short coefficients. Both products involving this zero word vanish.
+        const struct uint128 low = softfloat_mul64To128(sigA.v0, sigB.v64);
+        const struct uint128 high = softfloat_mul64To128(sigA.v64, sigB.v64);
+        sigZ = softfloat_add128(high.v64, high.v0, 0, low.v64);
+        sigZExtra = low.v0;
+    } else {
+        softfloat_mul128To256M(sigA.v64, sigA.v0, sigB.v64, sigB.v0, sig256Z);
+        sigZ.v64 = sig256Z[indexWord(4, 3)];
+        sigZ.v0 = sig256Z[indexWord(4, 2)];
+        sigZExtra = sig256Z[indexWord(4, 1)] | (sig256Z[indexWord(4, 0)] != 0);
+    }
+    sigZ = softfloat_add128(sigZ.v64, sigZ.v0, sigA.v64, sigA.v0);
     if (UINT64_C(0x0002000000000000) <= sigZ.v64) {
         ++expZ;
         sig128Extra = softfloat_shortShiftRightJam128Extra(sigZ.v64, sigZ.v0, sigZExtra, 1);
