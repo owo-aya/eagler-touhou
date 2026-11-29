@@ -4,8 +4,10 @@ import type {CurrentPackageGeneration, InstalledPackageGeneration} from '../../s
 import type {GamePreparationInput, PreparedGamePlan} from './game-preparation';
 import {preparationErrorText, type PackageAcquisition} from './package-acquisition';
 import type {RuntimeService} from './runtime';
-import {oggMusic} from './game-resources';
+import {oggMusic, originalMusicProgress,installHostedOgg} from './game-resources';
 import {runtimeOggFileIds} from './game-music-selection';
+import {originalResourcesRequireImport} from '../../src/contracts/resource-mode.mts';
+import {reuseVerifiedPackageObjects} from '../../package/package-store.mjs';
 
 // One document-lived acquisition owner gets one progressive worker per game.
 // A replaced Runtime waits for its predecessor's current object transaction,
@@ -33,7 +35,10 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
   const loaded = prepared.plan.generation, resources = prepared.plan.resourceGeneration ?? loaded;
   const current = () => {const snapshot = runtime.getSnapshot(); return snapshot.epoch === epoch && snapshot.launched && snapshot.game === game;};
   const currentOgg = () => current() && runtime.getSnapshot().music === 'ogg';
-  const backgroundUpdate = deferredUpdate ? acquisition.startBackgroundUpdate(deferredUpdate, {
+  const originalTask = acquisition.getOriginalMusicTask?.(game);
+  const importedGeneration = originalTask?.getSnapshot().generation;
+  const original = loaded && importedGeneration && sameBase(loaded, importedGeneration) ? originalTask : undefined;
+  const backgroundUpdate = deferredUpdate && !original ? acquisition.startBackgroundUpdate(deferredUpdate, {
     productId: input.productId, gameVersion: input.settings.gameVersion, music: prepared.music, language: input.settings.language,
     onUpdateReady: () => input.onUpdateReady?.(epoch),
   }).catch(error => {input.onBackgroundError?.(error, `${game}: background Package update failed${deferredUpdate.installation?.source === 'local' ? ' for local install' : ''}`);}) : Promise.resolve();
@@ -46,6 +51,7 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
   let stageTracks: string[] = [], finished = false;
   const waiting = new Set<() => void>();
   const notify = () => {for (const check of waiting) check();};
+  const finishMusic = () => {finished = true; notify();};
   if (game === 'th18') th18Music.set(runtime, async (tracks, stageSelection) => {
     if (!currentOgg()) return;
     if (stageSelection) stageTracks = tracks;
@@ -94,6 +100,35 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
       }
     }
   })();
+  if (original) {
+    const progress = () => {
+      if (!currentOgg()) return;
+      const state = original.getSnapshot();
+      if (state.done && state.error) return;
+      input.onProgress?.(originalMusicProgress(state, t));
+    };
+    const unsubscribe = original.subscribe(progress); progress();
+    try {
+      await local;
+      progress();
+      for (const id of remaining.filter(id => !resources.files[id]?.objectId)) {
+        const generation = await original.waitFor([id]);
+        if (!currentOgg()) break;
+        if (!sameBase(loaded, generation)) throw Error(t('runtime.offlineReplaced'));
+        await runtime.extendOggResources(epoch, generation, [id], {localProgress: false});
+        attached(id);
+      }
+      await original.done;
+    } catch (error) {
+      input.onBackgroundError?.(error, `${game}: original music import interrupted`);
+      if (currentOgg()) {
+        if (original.getSnapshot().error) input.onTransferHide?.();
+        else input.onLocalMusicFailure?.(error);
+      }
+    } finally {unsubscribe(); finishMusic();}
+    return;
+  }
+  if (originalResourcesRequireImport(acquisition.getMetadata().siteManifest)) {await local.finally(finishMusic); return;}
   let slots = workers.get(acquisition); if (!slots) {slots = new Map(); workers.set(acquisition, slots);}
   const ownerSlots = slots;
   const progressive = (async () => {
@@ -103,14 +138,17 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
     let publication: Awaited<ReturnType<typeof acquisition.getPublication>>;
     try {publication = await acquisition.getPublication(gameVersion);} catch {return;}
     const {catalog, catalogUrl} = publication;
-    if (catalog?.games[game]?.revision !== loaded.descriptor.revision || !currentOgg()) return;
+    if (!currentOgg()) return;
     let generation = resources;
     let installedFiles = false;
+    const verifier = reuseVerifiedPackageObjects(resources);
     const task = (async () => {
       // A previous worker may have completed an object after its Runtime closed.
       const latest = await acquisition.readCurrent(game, {gameVersion});
       if (!currentOgg()) return;
       if (!latest.generation || !sameBase(loaded, latest.generation)) return;
+      const hosted=catalog?.games[game]?.revision!==loaded.descriptor.revision&&latest.installation?.source==='local';
+      if(catalog?.games[game]?.revision!==loaded.descriptor.revision&&!hosted)return;
       generation = latest.generation;
       const pending = remaining.filter(id => !resources.files[id]?.objectId);
       while (pending.length) {
@@ -118,10 +156,11 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
         const id = takeNext(pending);
         try {
           if (!generation.files[id]?.objectId) {
-            const result = await acquisition.installPublished(game, {catalog, catalogUrl, gameVersion,
+            const result = hosted?await installHostedOgg(generation,[id],acquisition,t,{verifyObject:verifier.verify}):await acquisition.installPublished(game, {catalog, catalogUrl, gameVersion,
               addFileIds: [id], preserveLocalSource: true, expectedGenerationId: generation.id,
-              fetchImpl: acquisition.getPackageFetch(game)});
+              fetchImpl: acquisition.getPackageFetch(game), verifyObject: verifier.verify});
             generation = result.generation;
+            verifier.remember(generation);
             // The transaction intentionally finishes when close happens mid-fetch.
             installedFiles = true;
           }
@@ -148,6 +187,6 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
     ownerSlots.set(game, task); await task;
   })();
   // These are observable completion handles, never part of the launch barrier.
-  const music = Promise.all([local, progressive]).finally(() => {finished = true; notify();});
+  const music = Promise.all([local, progressive]).finally(finishMusic);
   await Promise.all([backgroundUpdate, music]);
 }

@@ -198,7 +198,7 @@ export function createGameDataImportModel({acquisition, translate: t, getContext
     const roomImport = ports.roomPreparationForImport?.(attempt!.continuation) ?? null;
     const controller = automatic ? new AbortController() : null;
     conversion = controller;
-    busy = true; busyText = t(automatic ? 'package.originalConverting' : roomImport ? 'package.importingSimple' : 'package.importing');
+    busy = true; busyText = t(roomImport ? 'package.importingSimple' : 'package.importing');
     roomImport?.markImporting(); publish();
     try {
       const onProgress: NonNullable<Parameters<PackageAcquisition['importPackage']>[0]['onProgress']> = progress => {
