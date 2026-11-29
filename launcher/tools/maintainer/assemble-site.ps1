@@ -107,6 +107,7 @@ $selectedPreloadGames = @($Games | Where-Object { $_ -in @('th06', 'th07') })
 $selectedHasTh08 = $Games -contains 'th08'
 $selectedHasTh09 = $Games -contains 'th09'
 $selectedHasTh10 = $Games -contains 'th10'
+$selectedHasTh18 = $Games -contains 'th18'
 if (-not $NoDownload -and $null -ne $featureSettings.gameDataFallback) {
     $fallbackUrl = [string]$featureSettings.gameDataFallback.url
     if (-not $fallbackUrl -or $fallbackUrl -notmatch '^https://') {
@@ -143,6 +144,9 @@ if ($output -eq [IO.Path]::GetPathRoot($output) -or $output -eq $workspace) {
     throw "Unsafe output directory: $output"
 }
 $runtimeReleasePath = if ($RuntimeRelease) { (Resolve-Path -LiteralPath $RuntimeRelease).Path } else { $null }
+$th18Build = if ($selectedHasTh18 -and -not $runtimeReleasePath) {
+    Get-EaglerWorkspacePath $workspaceLayout 'th18' 'build\web\normal\dist'
+}
 if ($runtimeReleasePath) {
     & node (Join-Path $project 'scripts\verify-runtime-release.mjs') $runtimeReleasePath
     if ($LASTEXITCODE -ne 0) { throw "Runtime Release verification failed: $LASTEXITCODE" }
@@ -250,6 +254,7 @@ if ($resourceMode -eq 'import') {
         $nodeArgs += "--th07-multiplayer-build=$($runtimeBuilds.th07Multiplayer)"
     }
     if (-not $runtimeReleasePath -and $selectedHasTh08) { $nodeArgs += "--th08-build=$($runtimeBuilds.th08)" }
+    if ($th18Build) { $nodeArgs += "--th18-build=$th18Build" }
     if (-not $runtimeReleasePath -and $selectedHasTh09) {
         $nodeArgs += "--th09-build=$($runtimeBuilds.th09)"
     }
@@ -376,11 +381,11 @@ $artworkArgs = @(
     "--games=$([string]::Join(',', $Games))"
 )
 foreach ($game in $Games) { $artworkArgs += "--game-dir=$game=$($gameSources[$game])" }
-if ($selectedHasTh10 -and $ThtkThanm) {
+if (($selectedHasTh10 -or $selectedHasTh18) -and $ThtkThanm) {
     $thanmForArtwork = (Resolve-Path -LiteralPath $ThtkThanm).Path
     $thdatForArtwork = Join-Path (Split-Path $thanmForArtwork -Parent) 'thdat.exe'
     if (-not (Test-Path -LiteralPath $thdatForArtwork -PathType Leaf)) {
-        throw "TH10 artwork extraction requires thdat.exe next to ThtkThanm: $thdatForArtwork"
+        throw "Artwork extraction requires thdat.exe next to ThtkThanm: $thdatForArtwork"
     }
     $artworkArgs += "--thdat=$thdatForArtwork", "--thanm=$thanmForArtwork"
 }
@@ -412,6 +417,17 @@ if ($selectedHasTh09) {
     $th09DataAssets = Join-Path $generated 'th09'
     & node (Join-Path $project 'scripts\prepare-th09-content.mjs') "--original=$th09Source" "--output=$th09DataAssets"
     if ($LASTEXITCODE -ne 0) { throw 'TH09 content preparation failed' }
+}
+if ($selectedHasTh18) {
+    $th18DataAssets = Join-Path $gameSources.th18 'assets-ogg'
+    if (-not ((Test-Path -LiteralPath (Join-Path $th18DataAssets 'th18.data') -PathType Leaf) -and
+              (Test-Path -LiteralPath (Join-Path $th18DataAssets 'bgm-ogg/th18_01.ogg') -PathType Leaf))) {
+        $th18DataAssets = Join-Path $generated 'th18'
+        $prepareArgs = @("--original=$($gameSources.th18)", "--output=$th18DataAssets", "--python=$uiPython")
+        if ($ThtkThanm) { $prepareArgs += "--thdat=$thdatForArtwork" }
+        & node (Join-Path $project 'scripts/prepare-th18-content.mjs') @prepareArgs
+        if ($LASTEXITCODE -ne 0) { throw 'TH18 content preparation failed' }
+    }
 }
 if (($Games -contains 'th06') -and ($Games -contains 'th07')) {
     if ($ThtkThanm) {
@@ -449,7 +465,7 @@ $musicSet = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal
 $Music | ForEach-Object { [void] $musicSet.Add($_) }
 [void] $musicSet.Add('midi')
 Write-SiteBuildStage 2 'Preparing music payloads'
-if ($musicSet.Contains('ogg')) {
+if ($musicSet.Contains('ogg') -and ($Games -contains 'th06' -or $Games -contains 'th07' -or $selectedHasTh08)) {
     $converterPython = Resolve-DeploymentPython -Python $Python -EnvironmentDirectory $deploymentPythonRoot `
         -RequirementsPath (Join-Path $project 'host\requirements.txt') -RequiredModules @('soundfile') `
         -RequirePrivateEnvironment:$([bool]$PythonEnvironmentDirectory)
@@ -540,6 +556,12 @@ if (-not $runtimeReleasePath -and $Games -contains 'th06') {
     $nodeArgs += "--th06-multiplayer-build=$($multiplayerBuilds.th06)"
 }
 foreach ($game in $Games) { $nodeArgs += "--$game-assets=$($gameSources[$game])" }
+if ($selectedHasTh18) {
+    $nodeArgs += "--th18-data-assets=$th18DataAssets"
+    if ($th18Build) { $nodeArgs += "--th18-build=$th18Build" }
+    $th18Gdi = Join-Path $gameSources.th18 'fonts/th18-gdi.bin'
+    if (Test-Path -LiteralPath $th18Gdi -PathType Leaf) { $nodeArgs += "--th18-gdi-font=$th18Gdi" }
+}
 if ($Games -contains 'th06') { $nodeArgs += "--th06-data-assets=$th06Assets" }
 if (-not $runtimeReleasePath -and $Games -contains 'th07') {
     $nodeArgs += "--th07-build=$($builds.th07)"
@@ -564,6 +586,7 @@ if ($musicSet.Contains('ogg')) {
     if ($selectedHasTh08) { $nodeArgs += "--th08-ogg=$(Join-Path $generated 'th08')" }
     if ($selectedHasTh09) { $nodeArgs += "--th09-ogg=$th09DataAssets" }
     if ($selectedHasTh10) { $nodeArgs += "--th10-ogg=$th10DataAssets" }
+    if ($selectedHasTh18) { $nodeArgs += "--th18-ogg=$th18DataAssets" }
 }
 foreach ($game in $Games) {
     if ($LanguagePackDirectories.ContainsKey($game) -and $LanguagePackDirectories[$game]) {

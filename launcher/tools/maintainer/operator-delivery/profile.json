@@ -152,6 +152,12 @@
         "normal"
       ]
     },
+    "th18": {
+      "languages": ["ja"],
+      "music": ["ogg"],
+      "thprac": true,
+      "runtimeVariants": ["normal"]
+    },
     "th19": {
       "languages": ["ja"],
       "music": ["ogg"],
