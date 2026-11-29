@@ -27,6 +27,8 @@ def encode(game_dir, output, thdat):
             subprocess.run([
                 ffmpeg, "-v", "error", "-y", "-f", "s16le", "-ar", str(rate),
                 "-ac", str(channels), "-i", "pipe:0", "-c:a", "libvorbis", "-q:a", "4",
+                # Stable Ogg stream serials keep repeat builds in the same Launcher package revision.
+                "-fflags", "+bitexact", "-serial_offset", str(index // 52 + 1),
                 "-metadata", f"LOOPSTART={intro // align}",
                 "-metadata", f"LOOPEND={size // align}", output / track,
             ], input=archive.read(size), check=True)
