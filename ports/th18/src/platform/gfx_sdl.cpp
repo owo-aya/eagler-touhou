@@ -525,7 +525,7 @@ bool gfx_init(void* hwnd) {
     for(int i=0;i<UniformCount;++i)uniforms[i]=pGetUniformLocation(program,names[i]);
     pGenBuffers(1,&vertices);pGenVertexArrays(1,&vertex_array);
 #ifdef __EMSCRIPTEN__
-    draw_uniforms.initialized=false;
+    draw_uniforms = {}; // Relinking resets GL uniforms, including undrawn matrix slots, to zero.
     raster={};
     read_framebuffer=draw_framebuffer=0;
     pUseProgram(program);
@@ -1091,14 +1091,18 @@ void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_
 #ifndef __EMSCRIPTEN__
     pUseProgram(program);
 #endif
-    matrix_uniform(World,transforms[GfxWorld]);
-    matrix_uniform(View,transforms[GfxView]);
-    matrix_uniform(Projection,transforms[GfxProjection]);
-    matrix_uniform(TextureMatrix,transforms[GfxTextureMatrix]);
-    viewport_uniform();
     const bool screen=(vertex_format&GfxPositionMask)==GfxScreenPosition;
+    const bool transform_uv=texture_stage[GfxTextureTransform]==GfxTextureCoordinates2;
+    // Screen-space vertices bypass both matrix paths in the vertex shader.
+    if (!screen) {
+        matrix_uniform(World,transforms[GfxWorld]);
+        matrix_uniform(View,transforms[GfxView]);
+        matrix_uniform(Projection,transforms[GfxProjection]);
+        if (transform_uv) matrix_uniform(TextureMatrix,transforms[GfxTextureMatrix]);
+    }
+    viewport_uniform();
     integer_uniform(Transformed,screen);
-    integer_uniform(TextureTransform,texture_stage[GfxTextureTransform]==GfxTextureCoordinates2);
+    integer_uniform(TextureTransform,transform_uv);
     integer_uniform(FogEnabled,render_state[GfxFog]!=0);
     integer_uniform(FogRange,render_state[GfxRangeFog]!=0);
     if(uniform_changed(FogStart,render_state[GfxFogStart]))pUniform1f(uniforms[FogStart],as_float(render_state[GfxFogStart]));
