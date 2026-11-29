@@ -141,9 +141,6 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         if (practice.handleKey(m.code, m.down) || practice.open) return true;
         keyboard.event(m, m.down, 'hosted');
         return true;
-      case 'keyboard-clear':
-        keyboard.clear();
-        return true;
       case 'touch-controls': {
         practice.touchControls(m);
         const sensitivity = m.touchSensitivity;
@@ -161,9 +158,6 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         if (!Object.hasOwn(pointerTypes, m.type) || !Number.isSafeInteger(m.id)
           || !Number.isFinite(m.x) || !Number.isFinite(m.y)) throw new Error('Invalid TH18 touch coordinates');
         pointer(pointerTypes[m.type], m.id, m.x * innerWidth, m.y * innerHeight);
-        return true;
-      case 'touch-cancel':
-        runtime._th18_touch_cancel();
         return true;
       default:
         return false;
@@ -186,6 +180,12 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
   async function command(m) {
     const fs = runtime.FS;
     switch (m.command) {
+      case 'keyboard-clear':
+        keyboard.clear();
+        return;
+      case 'touch-cancel':
+        runtime._th18_touch_cancel();
+        return;
       case 'configure':
         if (live) throw new Error('TH18 already started');
         if (!['ogg', 'none'].includes(m.music)) throw new Error('Unsupported TH18 music mode: ' + m.music);
