@@ -184,3 +184,5 @@
 | VERIFY-02、VERIFY-03、VERIFY-06、VERIFY-08 | Win32 固定 60 Hz，纯原版参考 | 四份内置 Demo 与三份长录像共七份，记录了原版与候选的结束位置及五类状态字段。另记录普通按键序列的双端通关，以及编入 thprac 的 Win32 构建在 60／150 Hz 的 13759 回放对照。[Win32 验证范围](../../archive/th18-normal-20261129/README.md#独立-win32-原版参考) |
 | PACKAGE-04、PACKAGE-05、SAVE-05、REPLAY-01 | normal | 从原盘准备托管站、仅导入站与离线 ZIP，实际验证冷启动、旧安装升级、断网刷新、BGM 与原版录像的保存和播放。[安装与升级](../../archive/th18-normal-20261130/README.md) |
 | RUNTIME-01–04、RUNTIME-06、INPUT-01、INPUT-04–06、TOUCH-01、SAVE-02–04、REPLAY-01–04 | normal | 正式 Chromium Runtime 驱动完成键盘、虚拟手柄、暂停重开、退出、存储重载、触控录像保存及工作台分关回放。[协议与输入](../../archive/th18-normal-20261130/README.md#正式浏览器驱动) |
+| DISPLAY-01、DISPLAY-03、PRACTICE-05 | normal | 实测逻辑步数与成功呈现次数，并从原生保存的练习录像重入三张指定符卡。[逻辑帧与呈现](../../archive/th18-normal-20261130/README.md#逻辑帧与呈现) |
+| VERIFY-02、VERIFY-06、VERIFY-08 | normal | 日文原版与 SDL 按相同输入逐步对照，Web 复核关内状态与实际画布，保留失步录像实际能到达的结束位置。[公开录像的覆盖](../../archive/th18-normal-20261130/README.md#公开录像的覆盖) |
