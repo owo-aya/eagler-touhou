@@ -165,7 +165,7 @@ in vec2 textureUV;
 in float vertexFog;
 uniform sampler2D image;
 uniform bool hasTexture,alphaTest,fogEnabled;
-uniform float alphaRef;
+uniform float alphaThreshold;
 uniform vec4 factor,fogColor;
 uniform int colorOp,colorArg1,colorArg2,alphaOp,alphaArg1,alphaArg2;
 out vec4 pixel;
@@ -179,7 +179,7 @@ void main() {
     vec4 texel=hasTexture?texture(image,textureUV):vec4(1.0);
     pixel=combine(colorOp,argument(colorArg1,texel),argument(colorArg2,texel));
     pixel.a=combine(alphaOp,argument(alphaArg1,texel),argument(alphaArg2,texel)).a;
-    if(alphaTest&&pixel.a*255.0<alphaRef)discard;
+    if(alphaTest && pixel.a<alphaThreshold)discard;
     // D3D9 saturates the linear fog factor after perspective interpolation.
     if(fogEnabled)pixel.rgb=mix(fogColor.rgb,pixel.rgb,clamp(vertexFog,0.0,1.0));
 })GLSL";
@@ -521,7 +521,7 @@ bool gfx_init(void* hwnd) {
     if(length)storage_log("OpenGL program: %s",message);
     const char* names[]={"world","view","projection","textureMatrix","viewport","transformed","textureTransform",
         "fogEnabled","fogRange","fogStart","fogEnd","fogColor","hasTexture","factor",
-        "colorOp","colorArg1","colorArg2","alphaOp","alphaArg1","alphaArg2","alphaTest","alphaRef"};
+        "colorOp","colorArg1","colorArg2","alphaOp","alphaArg1","alphaArg2","alphaTest","alphaThreshold"};
     for(int i=0;i<UniformCount;++i)uniforms[i]=pGetUniformLocation(program,names[i]);
     pGenBuffers(1,&vertices);pGenVertexArrays(1,&vertex_array);
 #ifdef __EMSCRIPTEN__
@@ -1116,7 +1116,13 @@ void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_
     integer_uniform(AlphaArg1,texture_stage[GfxAlphaArgument1]);
     integer_uniform(AlphaArg2,texture_stage[GfxAlphaArgument2]);
     integer_uniform(AlphaTest,render_state[GfxAlphaTest]!=0);
-    if(uniform_changed(AlphaRef,render_state[GfxAlphaReference]))pUniform1f(uniforms[AlphaRef],float(render_state[GfxAlphaReference]));
+    if(uniform_changed(AlphaRef,render_state[GfxAlphaReference])) {
+        // Match the retail capture on the D3D9 hardware rasterizer: truncate
+        // to 12 fractional bits, then round to A8 with ties down.
+        const float reference=float(render_state[GfxAlphaReference]);
+        const float first_step=std::floor((reference-0.5f)*4096.0f/255.0f)+1.0f;
+        pUniform1f(uniforms[AlphaRef],first_step/4096.0f);
+    }
 #ifdef __EMSCRIPTEN__
     draw_uniforms.initialized=true;
 #endif
