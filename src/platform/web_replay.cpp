@@ -68,10 +68,11 @@ EMSCRIPTEN_KEEPALIVE bool eagler_replay_preparing() {
 }
 
 EMSCRIPTEN_KEEPALIVE const uint32_t* eagler_replay_state() {
-    const auto frame=eagler_replay_preparing()?0:replay_compare_frame();
-    const bool ended=replay_end_menu_opened() || (!eagler_replay_preparing() && g_status.current_stage!=selected_stage);
+    const bool preparing=eagler_replay_preparing();
+    const bool ended=replay_end_menu_opened() || (!preparing && g_status.current_stage!=selected_stage);
+    const auto frame=preparing && !ended ? 0 : replay_compare_frame();
     static uint32_t state[5];
-    state[0]=frame; state[1]=std::max(frame,selected_frames); state[2]=ended;
+    state[0]=frame; state[1]=ended ? frame : std::max(frame,selected_frames); state[2]=ended;
     state[3]=state[4]=selected_stage;
     return state;
 }
