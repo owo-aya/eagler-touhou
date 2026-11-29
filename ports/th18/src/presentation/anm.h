@@ -444,5 +444,3 @@ float easing_ratio(uint32_t type, float time, float duration);
 
 // 屏幕尺寸（正交投影用；原版全局 DAT_0056aca0 是屏幕宽高缩放）。
 void anm_set_screen(float width, float height);
-
-

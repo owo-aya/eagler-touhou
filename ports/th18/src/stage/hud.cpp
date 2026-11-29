@@ -717,5 +717,3 @@ void hud_destroy() {
     // next stage's background transition, as 443e60/4443c0 -> 407f10 does.
 }
 } // namespace stage
-
-
