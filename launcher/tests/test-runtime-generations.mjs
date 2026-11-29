@@ -114,26 +114,30 @@ try {
   }
   await writeFile(resolve(legacy,"runtime-release.json"),JSON.stringify(old));
   await verifyRuntimeRelease(legacy);
-  const seed = createPublicationHostSeed("web-validation-generations");
+  const selectedGames = ["th06", "th07", "th08", "th09", "th10"];
+  const seed = createPublicationHostSeed("web-validation-generations", selectedGames);
   seed.schema="eagler-touhou/site-manifest/1";
   seed.shared={resourceMode:"hosted",vanillaFont:"shared/msgothic.ttc?v=f",unicodeFont:"shared/unifont.otf?v=g"};
-  for(const [game,product] of Object.entries(PRODUCT_GAMES))Object.assign(seed.games[game],{
-    runtime:`runtime/${game}/${game}.html?hosted=1&v=old`,
-    ...(product.multiplayerRuntime?{multiplayerRuntime:`runtime/${game}/multiplayer/${game}.html?hosted=1&v=old`}:{}),
-    gameData:{path:product.package.dataTarget.slice(1),bytes:4,sha256:"a".repeat(64),version:`sha256-${"a".repeat(64)}`,layout:runtimeRelease.games[game].dataLayout},
-    features:{thprac:false,focusHitbox:false}, music:{midi:{files:[],...(product.musicCapabilities.midi?{}:{supported:false})}},
-  });
+  for (const game of selectedGames) {
+    const product = PRODUCT_GAMES[game];
+    Object.assign(seed.games[game], {
+      runtime:`runtime/${game}/${game}.html?hosted=1&v=old`,
+      ...(product.multiplayerRuntime?{multiplayerRuntime:`runtime/${game}/multiplayer/${game}.html?hosted=1&v=old`}:{}),
+      gameData:{path:product.package.dataTarget.slice(1),bytes:4,sha256:"a".repeat(64),version:`sha256-${"a".repeat(64)}`,layout:runtimeRelease.games[game].dataLayout},
+      features:{thprac:false,focusHitbox:false}, music:{midi:{files:[],...(product.musicCapabilities.midi?{}:{supported:false})}},
+    });
+  }
   const features={schema:"eagler-touhou/server-features/1",resourceMode:"import",games:Object.fromEntries(Object.entries(PRODUCT_GAMES).map(([game,product])=>[game,{
     ...(product.features.languages?{languages:["ja"]}:{}),...(product.features.thprac?{thprac:false}:{})}]))};
   await writeFile(resolve(temp,"seed.json"),JSON.stringify(seed));
   await writeFile(resolve(temp,"features.json"),JSON.stringify(features));
   await command("scripts/package-server.mjs",`--output=${output}`,`--runtime-release=${release}`,`--site-manifest=${resolve(temp,"seed.json")}`,
-    `--feature-config=${resolve(temp,"features.json")}`,"--profile=web-validation-generations","--games=th06,th07,th08,th09,th10","--music=midi");
+    `--feature-config=${resolve(temp,"features.json")}`,"--profile=web-validation-generations",`--games=${selectedGames.join(",")}`,"--music=midi");
   await command("scripts/verify-server-build.mjs",output);
   const host = await json(resolve(output,"site-manifest.json"));
   const catalog = await verifyRuntimePublication(output,host);
   assert.deepEqual(catalog.groups.map(group => group.root).sort(),
-    ["th06", "th07", "th08", "th09", "th10"].flatMap(game => [
+    selectedGames.flatMap(game => [
       `runtime/${game}/`, ...(PRODUCT_GAMES[game].multiplayerRuntime && game !== "th09" ? [`runtime/${game}/multiplayer/`] : []),
     ]).sort(), "th09 publishes one generation and separate builds publish their own");
   assert.equal(host.games.th09.runtime, host.games.th09.multiplayerRuntime);
