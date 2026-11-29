@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { PRODUCT_CONTENT } from "../lib/content-definition.mjs";
+import { workspacePath } from "../lib/workspace-layout.mjs";
 
 const { values } = parseArgs({options: {
   original: {type: "string"}, output: {type: "string"}, python: {type: "string"}, thdat: {type: "string"},
@@ -9,7 +12,9 @@ const { values } = parseArgs({options: {
 if (!values.original || !values.output) throw new Error("Usage: prepare-th18-content.mjs --original=DIR --output=DIR");
 const original = resolve(values.original);
 const output = resolve(values.output);
-const script = resolve(import.meta.dirname, "../../ports/th18/portable/prepare-music.py");
+const [preparer] = PRODUCT_CONTENT.th18.hostPreparation.preparedContent.buildSources;
+const bundled = resolve(import.meta.dirname, "..", preparer.target);
+const script = existsSync(bundled) ? bundled : workspacePath(preparer.repository, preparer.source);
 const args = [script, original, "--output", resolve(output, "bgm-ogg")];
 const thdat = values.thdat ?? process.env.EAGLER_CONTENT_THDAT;
 if (thdat && isAbsolute(thdat)) args.push("--thdat", thdat);

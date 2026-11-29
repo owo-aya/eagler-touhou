@@ -454,7 +454,9 @@ export const PRODUCT_CONTENT = Object.freeze({
       card: Object.freeze({archive: "th18.dat", anm: "title.anm",
         textures: Object.freeze(["title/title_bk00.png", "title/title_ch00.png", "title/title_logo.png"])})}),
       preparedContent: Object.freeze({directory: "assets-ogg", markerFiles: Object.freeze(["th18.data", "bgm-ogg/th18_01.ogg"]),
-        script: "scripts/prepare-th18-content.mjs"}),
+        script: "scripts/prepare-th18-content.mjs", buildSources: Object.freeze([Object.freeze({
+          repository: "th18", source: "portable/prepare-music.py", target: "host/content-preparers/th18/portable/prepare-music.py",
+        })])}),
       ogg: Object.freeze({kind: "prepared-content"}), dataAssets: Object.freeze({kind: "prepared-content"})}),
   }),
     th19: Object.freeze({
