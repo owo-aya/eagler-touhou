@@ -5393,7 +5393,7 @@
       "game": "th18",
       "variant": "normal",
       "directory": "ports/th18",
-      "sourceDigest": "07b702d4a18ed4984b63894f7621d197086c4a9adb7c1f810dd61b7c56465fa2",
+      "sourceDigest": "6bdc616ad369bea58b749d1c95bb3266eb3afc3c30383fe730697f72c45ddbd1",
       "sourceSelection": "cmake-declaration-union",
       "dependencies": [],
       "translationUnits": 128,
@@ -5478,7 +5478,8 @@
             "th01",
             "th02",
             "th03",
-            "th04"
+            "th04",
+            "thsss"
           ],
           "level": "module",
           "complete": false,
@@ -5496,7 +5497,8 @@
             "th01",
             "th02",
             "th03",
-            "th04"
+            "th04",
+            "thsss"
           ],
           "level": "source-contract",
           "complete": false,
