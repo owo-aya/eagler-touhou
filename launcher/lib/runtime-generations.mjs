@@ -10,6 +10,7 @@ import {
   validateRuntimeManifest,
 } from "./contracts/runtime-generations.mjs";
 import { PRODUCT_GAMES } from "./contracts/product-catalog.mjs";
+import { renameAtomic } from "./atomic-file.mjs";
 
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const json = value => `${JSON.stringify(value, null, 2)}\n`;
@@ -144,7 +145,7 @@ export async function writeRuntimeGeneration({ site, root, entry, source, names,
       schema: RUNTIME_GENERATION_SCHEMA, protocol: RUNTIME_PROTOCOL, root, ...generation,
     }));
     await mkdir(dirname(target), { recursive: true });
-    await rename(temporary, target);
+    await renameAtomic(temporary, target);
   } finally { await rm(temporary, { recursive: true, force: true }); }
   return generation;
 }
