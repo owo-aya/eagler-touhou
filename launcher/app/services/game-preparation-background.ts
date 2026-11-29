@@ -48,12 +48,14 @@ export async function startPreparedGameBackground({input, prepared, epoch, defer
   const remaining = ids.filter(id => !initial.has(id));
   const installed = remaining.filter(id => !!resources.files[id]?.objectId);
   const mounted = new Set(game === 'th18' ? [...initial].map(id => resources.descriptor.files[id].target) : []);
+  const declaredTracks = new Set(game === 'th18' ? ids.map(id => resources.descriptor.files[id].target) : []);
   let stageTracks: string[] = [], finished = false;
   const waiting = new Set<() => void>();
   const notify = () => {for (const check of waiting) check();};
   const finishMusic = () => {finished = true; notify();};
-  if (game === 'th18') th18Music.set(runtime, async (tracks, stageSelection) => {
-    if (!currentOgg()) return;
+  if (game === 'th18') th18Music.set(runtime, async (requestedTracks, stageSelection) => {
+    const tracks = requestedTracks.filter(track => declaredTracks.has(track));
+    if (!currentOgg() || !tracks.length) return;
     if (stageSelection) stageTracks = tracks;
     const unsubscribe = runtime.subscribe(notify);
     try {
