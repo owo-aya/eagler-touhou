@@ -34,8 +34,8 @@
 | PACKAGE-01 | [共用游戏包存储](../../docs/adaptation/runtime.md#package-01) | 已实现 | normal：[package-store](../../docs/adaptation/status.json) |
 | PACKAGE-02 | [DATA 身份与挂载目标](../../docs/adaptation/runtime.md#package-02) | 已实现 | normal：[package-store](../../docs/adaptation/status.json) |
 | PACKAGE-03 | [完整更新后切换版本](../../docs/adaptation/runtime.md#package-03) | 已实现 | normal：[package-store](../../docs/adaptation/status.json) |
-| PACKAGE-04 | [本地导入与在线安装一致](../../docs/adaptation/runtime.md#package-04) | 已验证 | normal：[首次安装、离线启动和旧存档升级](../../archive/th18-normal-20261130/README.md) |
-| PACKAGE-05 | [已安装游戏离线启动](../../docs/adaptation/runtime.md#package-05) | 已验证 | normal：[首次安装、离线启动和旧存档升级](../../archive/th18-normal-20261130/README.md) |
+| PACKAGE-04 | [本地导入与在线安装一致](../../docs/adaptation/runtime.md#package-04) | 已实现 | normal：[package-store](../../docs/adaptation/status.json) |
+| PACKAGE-05 | [已安装游戏离线启动](../../docs/adaptation/runtime.md#package-05) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | PACKAGE-06 | [统一安装和更新入口](../../docs/adaptation/runtime.md#package-06) | 已实现 | normal：[package-store](../../docs/adaptation/status.json) |
 
 ## 键盘、手柄与触控
@@ -97,7 +97,7 @@
 
 | 编号 | 检查项 | normal | 记录 |
 | --- | --- | --- | --- |
-| REPLAY-01 | [导入原版 Replay](../../docs/adaptation/storage.md#replay-01) | 已验证 | normal：[首次安装、离线启动和旧存档升级](../../archive/th18-normal-20261130/README.md) |
+| REPLAY-01 | [导入原版 Replay](../../docs/adaptation/storage.md#replay-01) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | REPLAY-02 | [按原版格式导出可表达输入](../../docs/adaptation/storage.md#replay-02) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | REPLAY-03 | [记录实际生效输入](../../docs/adaptation/storage.md#replay-03) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | REPLAY-04 | [扩展格式与版本](../../docs/adaptation/storage.md#replay-04) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
@@ -183,3 +183,4 @@
 | VERIFY-01 | Win32 normal，编入 thprac | 独立源码 `340e0ad` 以固定原版参考重跑，四份内置 Demo 比较到各自结束位置，逐帧相等。[Win32 验证范围](../../archive/th18-normal-20261129/README.md#独立-win32-原版参考) |
 | VERIFY-02、VERIFY-03、VERIFY-06、VERIFY-08 | Win32 固定 60 Hz，纯原版参考 | 四份内置 Demo 与三份长录像共七份，记录了原版与候选的结束位置及五类状态字段。另记录普通按键序列的双端通关，以及编入 thprac 的 Win32 构建在 60／150 Hz 的 13759 回放对照。[Win32 验证范围](../../archive/th18-normal-20261129/README.md#独立-win32-原版参考) |
 | PACKAGE-04、PACKAGE-05、SAVE-05、REPLAY-01 | normal | 从原盘准备托管站、仅导入站与离线 ZIP，实际验证冷启动、旧安装升级、断网刷新、BGM 与原版录像的保存和播放。[安装与升级](../../archive/th18-normal-20261130/README.md) |
+| RUNTIME-01–04、RUNTIME-06、INPUT-01、INPUT-04–06、TOUCH-01、SAVE-02–04、REPLAY-01–04 | normal | 正式 Chromium Runtime 驱动完成键盘、虚拟手柄、暂停重开、退出、存储重载、触控录像保存及工作台分关回放。[协议与输入](../../archive/th18-normal-20261130/README.md#正式浏览器驱动) |
