@@ -830,7 +830,11 @@ export function createRuntimeService(options: RuntimeServiceOptions) {
     const generation = structuredClone(input), ids = [...new Set(fileIds)];
     const guard = () => {
       assertCurrent(token); runtimeIdentity(token);
-      if (preparedPlan !== original || original.configure.music !== 'ogg' || closing || fileClosing || fileSession || !snapshot.launched ||
+      // TH18 replay browsing accesses saves while the active Runtime mounts its soundtrack.
+      const replayFileSession = original.game === 'th18' && original.configure.options?.replayViewer &&
+        fileSession?.token === token && !fileSession.restarting;
+      if (preparedPlan !== original || original.configure.music !== 'ogg' || closing || fileClosing ||
+          (fileSession && !replayFileSession) || !snapshot.launched ||
           !['running', 'launching'].includes(snapshot.phase)) throw new RuntimeSessionSupersededError();
     };
     try {
