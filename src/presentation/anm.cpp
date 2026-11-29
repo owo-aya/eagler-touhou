@@ -1320,29 +1320,26 @@ void sprite_world_matrix(AnmVm* vm,float* matrix) {
         vm->matrix_world[5]*=vm->scale_extra_y*vm->scale_y;
         vm->flags2&=~8u;
         const float* angles=total_rotation(vm);
+        GfxMatrix world;
+        std::memcpy(&world,vm->matrix_world,sizeof(world));
         for(int axis=0;axis<3;++axis)if(angles[axis]!=0) {
-            float rotation[16]={},result[16];
-            rotation[0]=rotation[5]=rotation[10]=rotation[15]=1;
-            const int a=(axis+1)%3,b=(axis+2)%3;
-            rotation[a*4+a]=rotation[b*4+b]=std::cos(angles[axis]);
-            rotation[a*4+b]=std::sin(angles[axis]);rotation[b*4+a]=-rotation[a*4+b];
-            for(int row=0;row<4;++row)for(int col=0;col<4;++col) {
-                result[row*4+col]=0;
-                for(int k=0;k<4;++k)result[row*4+col]+=vm->matrix_world[row*4+k]*rotation[k*4+col];
-            }
-            std::memcpy(vm->matrix_world,result,sizeof(result));
+            GfxMatrix rotation;
+            th18math::matrix_rotation(rotation,axis,angles[axis]);
+            th18math::matrix_multiply(world,world,rotation);
         }
+        std::memcpy(vm->matrix_world,&world,sizeof(world));
         vm->flags2&=~4u;
     }
     std::memcpy(matrix,vm->matrix_world,sizeof(vm->matrix_world));
     const float* offset=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm)+0x4e4);
     matrix[12]+=vm->extra_x+vm->pos_x+offset[0];
-    matrix[13]+=vm->extra_y+vm->pos_y+offset[1];
-    matrix[14]=vm->extra_z+vm->pos_z+offset[2];
     if((vm->flags3&0x300000u) && !vm->parent) {
         matrix[12]+=320*gfx_render_scale();
         matrix[13]+=(480*gfx_render_scale()-448)*0.5f;
     }
+    // 480079 adds the local Y to the already centered source translation.
+    matrix[13]=(vm->extra_y+vm->pos_y+offset[1])+matrix[13];
+    matrix[14]=vm->extra_z+vm->pos_z+offset[2];
     if(vm->parent && (vm->flags3&0x40000u)==0) {
         const auto* parent=static_cast<const AnmVm*>(vm->parent);
         const float* po=reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(parent)+0x4e4);
@@ -1652,6 +1649,19 @@ void anm_draw_vm(AnmVm* vm)
     AnmManager* manager = anm_manager();
     const uint32_t render_type = (vm->flags2 >> 26) & 31;
     if(render_type<=7) {draw_screen_sprite(vm,render_type);return;}
+    if(render_type==0x0b) {
+        // 481662/4810d0 submits the VM's XYZRHW fan with its own vertex colors.
+        anm_flush_batch();
+        gfx_set_vertex_format(GfxScreenPosition | GfxVertexColor | GfxTextureCoordinates);
+        anm_apply_blend(vm);
+        gfx_set_texture(vm->texture);
+        gfx_set_depth_write(false);
+        gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
+        gfx_set_texture_stage(GfxColorArgument2,GfxDiffuse);
+        gfx_draw_vertices(GfxTriangleFan,2 * vm->frame_counter - 2,
+                          vm->draw_buffer,sizeof(AnmScreenVertex));
+        return;
+    }
     if (render_type == 9 || render_type == 0x0c || render_type == 0x0d || render_type == 0x0e) {
         if ((vm->color >> 24) == 0) return;
         anm_flush_batch();
