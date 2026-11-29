@@ -58,4 +58,3 @@ enum MsgInstrId : uint8_t {
 // key += step; step += 0x10. ASCII underscores become spaces after decoding.
 // Actual scene: stage+0x1b0 -> 0x1d8-byte MSG object (0043d720/0043e550).
 // 0043a8b0 initializes the HUD, not dialogue portraits.
-

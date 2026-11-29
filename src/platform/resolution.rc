@@ -42,4 +42,3 @@ BEGIN
     CONTROL "Ask each startup time", 202, "Button", 0x50010003, 7, 138, 111, 14
     CONTROL "Play", 206, "Button", 0x50010001, 60, 153, 50, 14
 END
-

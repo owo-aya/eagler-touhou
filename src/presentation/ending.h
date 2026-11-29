@@ -11,4 +11,3 @@ enum class ScreenFadeKind { In = 0, StageOut = 2, StageIn = 3, Out = 5, HoldBlac
 void screen_fade_start(int duration, ScreenFadeKind kind, int render_priority); // 476060
 void ending_set_fade_stop(bool stop); // DAT_00507648
 void ending_finish_fade_shutdown();
-

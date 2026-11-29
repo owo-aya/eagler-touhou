@@ -3926,8 +3926,3 @@ bool anm_vm_update_self(AnmVm* vm)
     stage::g_speed_scale=saved;
     return ended;
 }
-
-
-
-
-
