@@ -994,13 +994,10 @@ void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
         gfx_get_viewport(&previous_viewport);
         gfx_get_transform(GfxView,&previous_view);
         gfx_get_transform(GfxProjection,&previous_projection);
-        GfxMatrix projection=camera.projection;
-        projection._31+=2*camera.shake_x/camera.viewport.Width;
-        projection._32-=2*camera.shake_y/camera.viewport.Height;
         const auto& viewport = camera.viewport;
         gfx_set_viewport(&viewport);
         gfx_set_transform(GfxView,&camera.view);
-        gfx_set_transform(GfxProjection,&projection);
+        gfx_set_transform(GfxProjection,&camera.projection);
         gfx_draw_vertices(GfxTriangleStrip,count-2,vertices,24);
         gfx_set_viewport(&previous_viewport);
         gfx_set_transform(GfxView,&previous_view);
@@ -1909,10 +1906,8 @@ void anm_draw_vm(AnmVm* vm)
         projection._33 = 20000.0f / 19998.0f;
         projection._34 = 1;
         projection._43 = -2.0f * projection._33;
-        float shake_x, shake_y;
-        gfx_get_camera_shake(camera, shake_x, shake_y);
-        projection._31 = 2.0f * shake_x * scale / raster_viewport.Width;
-        projection._32 = -2.0f * shake_y * scale / raster_viewport.Height;
+        // 4548e0 binds the stored projection. Its separate XY shake goes to
+        // 47dce0's screen-space vertices; 480160 submits XYZ geometry.
         gfx_set_viewport(&raster_viewport);
         set_matrix(GfxView, view);
         set_matrix(GfxProjection, projection);
