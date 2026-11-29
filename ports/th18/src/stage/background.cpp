@@ -16,6 +16,7 @@
 #include "numeric/d3dx_matrix.h"
 #include "platform/gfx.h"
 #include "presentation/anm.h"
+#include "presentation/ending.h"
 #include "resources/dat.h"
 #include "resources/std_file.h"
 #include "stage/distortion_mesh.h"
@@ -50,6 +51,7 @@ struct Background {
     bool retiring = false;
     bool incoming = false;
     float transition_time = 0;
+    uint32_t update_count = 0; // STD +0x3490, independent of script time.
     uint8_t* raw_data = nullptr;
     uint8_t* data = nullptr;
     const uint8_t* script = nullptr;
@@ -107,10 +109,6 @@ Background* g_render_background;
 bool g_anm_background_camera;
 float g_camera_values[6]{};
 Vec3 g_camera_delta{};
-Thread* g_fade_logic;
-Thread* g_fade_render;
-float g_fade_time;
-int g_fade_alpha;
 constexpr float kTau = 6.2831854820251465f;
 
 Vec3 add(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -716,6 +714,7 @@ static void update_background(Background& bg) {
     for (BackgroundOverlay& overlay : bg.overlays)
         if (overlay.vm != nullptr) anm_vm_update(overlay.vm);
     update_distortion(bg);
+    ++bg.update_count;
 }
 
 float stage_background_anm_value(int variable) {
@@ -751,13 +750,15 @@ void stage_background_interrupt(int label) {
 
 static void render_background(Background& bg, int first_layer, int last_layer) {
     if (bg.retiring && static_cast<int>(bg.transition_time) < 1) return;
-    if (bg.incoming && static_cast<int>(bg.transition_time) >= 60) return;
+    if (bg.incoming && static_cast<int>(bg.transition_time) >= 60) {
+        if (first_layer == 0) bg.visible = false;
+        return;
+    }
     anm_flush_batch(); // STD pass entry changes camera, depth surface and fog.
     // 41c290/41c700 publish their object's camera even while its geometry is
     // hidden. B05/B09 inherit the last STD pass, including the outgoing STD.
     g_render_background = &bg;
     setup_camera(bg);
-    const bool visible = bg.visible && !(bg.incoming && static_cast<int>(bg.transition_time) >= 30);
     GfxViewport previous_viewport;
     GfxMatrix previous_view, previous_projection, previous_world;
     void* previous_depth;
@@ -791,10 +792,19 @@ static void render_background(Background& bg, int first_layer, int last_layer) {
         g_anm_background_camera=false;
     }
     const uint32_t fog_color = bg.fog_color;
-    // 41c461 clears the STD viewport with Background+0x390: the current fog
-    // color. Fully fogged geometry must meet the same color outside its bounds.
-    if (first_layer == 0)
-        gfx_clear_surface(GfxClearColor|GfxClearDepth,fog_color,1.0f);
+    if (first_layer == 0) {
+        const uint32_t clear = bg.incoming && bg.update_count <= 33 ? 0xff000000u : fog_color;
+        gfx_clear_surface(GfxClearColor|GfxClearDepth, clear, 1.0f);
+        if (bg.incoming) {
+            bg.visible = static_cast<int>(bg.transition_time) < 30;
+            if (bg.visible) {
+                // 41c4a9: the first visible pass owns the fade from black.
+                screen_fade_start(30, ScreenFadeKind::StageIn, 0x0a);
+                bg.transition_time = 1.0f;
+            }
+        }
+    }
+    const bool visible = bg.visible;
     uint32_t fog_start, fog_end;
     std::memcpy(&fog_start, bg.fog, 4);
     std::memcpy(&fog_end, bg.fog + 1, 4);
@@ -876,30 +886,10 @@ void stage_background_create_depth() {
 }
 
 namespace {
-void finish_fade(void*) {
-    thread_remove(g_fade_logic);
-    thread_remove(g_fade_render);
-    g_fade_logic = g_fade_render = nullptr;
-}
 
-ThreadStatus update_fade(void*) {
-    // 475820: a 30-frame fade reaches black, and is removed at duration+2.
-    if (g_fade_time >= 32.0f) return THREAD_PAUSED;
-    g_fade_alpha = g_fade_time >= 30.0f ? 255 : static_cast<int>(g_fade_time * 255.0f / 30.0f);
-    g_fade_time += stage::g_speed_scale;
-    return THREAD_CONTINUE;
-}
-
-ThreadStatus draw_fade(void*) {
-    anm_draw_screen_cover(static_cast<uint32_t>(g_fade_alpha) << 24);
-    return THREAD_CONTINUE;
-}
 }
 
 void stage_background_destroy() {
-    if (g_fade_logic) {
-        finish_fade(nullptr);
-    }
     if (g_background) destroy_background(g_background);
     if (g_previous) destroy_background(g_previous);
 }
@@ -920,18 +910,7 @@ void stage_background_begin_transition() {
     g_previous->transition_time = 30.0f;
     g_background->incoming = true;
     g_background->transition_time = 60.0f;
-    g_fade_time = 0.0f;
-    g_fade_alpha = 0;
-    g_fade_logic = thread_create(update_fade);
-    g_fade_logic->flags |= 2;
-    thread_set_priority(g_fade_logic, 0x14);
-    thread_enqueue_logic(g_fade_logic);
-    g_fade_render = thread_create(draw_fade);
-    g_fade_render->flags |= 2;
-    // 444069 pushes decimal 10, before the existing B0x0a screen-camera pass.
-    thread_set_priority(g_fade_render, 0x0a);
-    thread_enqueue_render(g_fade_render);
-    g_fade_logic->on_paused = finish_fade; // 444075 -> 476040.
+    screen_fade_start(30, ScreenFadeKind::StageOut, 0x0a);
 }
 
 void stage_background_render_anm(int layer) {

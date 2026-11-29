@@ -4,6 +4,7 @@
 #include <mutex>
 
 #include "core/app.h"
+#include "core/rng.h"
 #include "practice/practice.h"
 #include "core/x87.h"
 #include "core/game_session.h"
@@ -233,6 +234,7 @@ AppContext* app_context() {
 void app_context_init() {
     anm_manager();
     reset_app_context();
+    rng_seed_from_clock(); // 453640 seeds both generators before the first game tick.
     // 原版 FUN_00453db0 启动时把当前状态置 0xfffffffe，首帧请求状态 0 触发 case 0 建标题。
     g_app.state = 0xfffffffeu;
 }
