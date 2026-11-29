@@ -40,7 +40,7 @@ int g_boss_spell_count;
 AnmVm* g_boss_name; // Stage+0xc8, advanced by the first ANM queue.
 AnmVm* g_boss_marker; // Stage+0x8c, front100 in the first ANM queue.
 
-AnmVm* create(AnmResource* resource, int script, bool second_queue) {
+AnmVm* create(AnmResource* resource, int script, bool second_queue, AnmVm** owner) {
     anm_lock();
     AnmVm* vm = anm_vm_alloc(resource);
     anm_vm_bind_script(vm, resource, script);
@@ -50,6 +50,8 @@ AnmVm* create(AnmResource* resource, int script, bool second_queue) {
     vm->node_flags = second_queue ? 4u : 0u;
     anm_queue_add(vm);
     if(second_queue)vm->flags3&=~0x30000u;
+    // 405bf0 publishes to the ANM queue; the HUD sets positions before that queue ticks.
+    anm_manage_vm(vm, owner);
     anm_unlock();
     return vm;
 }
@@ -205,11 +207,11 @@ void update_boss_hud() {
         *reinterpret_cast<float*>(block+4)=target;
         *reinterpret_cast<int32_t*>(block+8)=boss->health;
         if(g_boss_rings[slot][0]==nullptr) {
-            for(int n=0;n<7;++n)g_boss_rings[slot][n]=create(front,n<3?0x17a+n:0x17d,false);
+            for(int n=0;n<7;++n)create(front,n<3?0x17a+n:0x17d,false,&g_boss_rings[slot][n]);
             *reinterpret_cast<int32_t*>(block+0x4c)=1;
         }
         hud_boss_name();
-        for(auto* vm:g_boss_rings[slot])anm_vm_update(vm);
+
         auto* ring=g_boss_rings[slot][0];ring->flags2|=4;ring->rot_a=-shown*6.283185307f;
         for(int n=0;n<3;++n) {
             auto* vm=g_boss_rings[slot][n];vm->extra_x=boss->x*2;vm->extra_y=boss->y*2;vm->extra_z=boss->z;
@@ -232,11 +234,10 @@ void update_boss_hud() {
     }
     for(int n=0;n<10;++n) {
         if(n<g_boss_spell_count) {
-            if(g_boss_stars[n]==nullptr)g_boss_stars[n]=create(front,0x3a+n,false);
+            if(g_boss_stars[n]==nullptr)create(front,0x3a+n,false,&g_boss_stars[n]);
         } else if(g_boss_stars[n]) {
             anm_set_label(g_boss_stars[n],1);anm_manage_vm(g_boss_stars[n],nullptr);g_boss_stars[n]=nullptr;
         }
-        if(g_boss_stars[n])anm_vm_update(g_boss_stars[n]);
     }
 }
 
@@ -353,8 +354,7 @@ void hud_boss_name() {
     if(g_boss_name!=nullptr)return;
     const int name=names[session().stage-1][static_cast<int32_t>(g_status.unk_008)<0x29?1:0];
     if(name<0)return; // The original descriptor explicitly disables these midboss names.
-    g_boss_name=create(anm_get(5,"front.anm"),0x9a+name,false);
-    anm_manage_vm(g_boss_name,&g_boss_name);
+    create(anm_get(5,"front.anm"),0x9a+name, false, &g_boss_name);
 }
 
 void hud_refresh_lives() {
@@ -397,7 +397,7 @@ void hud_show_stage_title() {
     // 441ed0 (ECL554): demo and the pending app state 8 suppress the title.
     if (app_context()->next_state == 8 || app_context()->demo_playback) return;
     auto* logo = static_cast<AnmResource*>(g_stage->logo_anm);
-    anm_manage_vm(create(logo, 0, false), nullptr);
+    create(logo, 0, false, nullptr);
 }
 
 void hud_create(int difficulty, int player) {
@@ -408,19 +408,17 @@ void hud_create(int difficulty, int player) {
     g_boss_spell_count=0;
     // 0x43a8b0：front框、七命/七Bomb、难度及人物标识均由原ANM脚本生成。
     AnmResource* front = anm_get(5, "front.anm");
-    if (g_frame == nullptr) g_frame = create(front, 0, false);
+    if (g_frame == nullptr) create(front, 0, false, &g_frame);
     if (g_lives[0] == nullptr) {
         for (int i = 0; i < 7; ++i) {
-            g_lives[i] = create(front, 32 + i, true);
-            anm_manage_vm(g_lives[i], &g_lives[i]);
+            create(front, 32 + i, true, &g_lives[i]);
         }
         for (int i = 0; i < 7; ++i) {
-            g_bombs[i] = create(front, 40 + i, true);
-            anm_manage_vm(g_bombs[i], &g_bombs[i]);
+            create(front, 40 + i, true, &g_bombs[i]);
         }
         AnmResource* ascii = *reinterpret_cast<AnmResource**>(reinterpret_cast<uint8_t*>(text_manager()) + 0x19260);
         for (int i = 0; i < 2; ++i) {
-            g_timer_positions[i] = create(ascii, 2 + i, false);
+            create(ascii, 2 + i, false, &g_timer_positions[i]);
             g_timer_positions[i]->flags2 &= ~2u;
             g_timer_positions[i]->flags3 &= ~0x300000u;
         }
@@ -431,43 +429,38 @@ void hud_create(int difficulty, int player) {
         (replay_mode() == ReplayMode::Playback && (replay_info().mode_flags & 3) == 2);
     if (app_context()->next_state != 8 && !app_context()->demo_playback && !spell_practice) {
         auto* logo = static_cast<AnmResource*>(g_stage->logo_anm);
-        anm_manage_vm(create(logo, 1, false), nullptr);
+        create(logo, 1, false, nullptr);
     }
     // 43ad77: follows the countdown VMs, before the boss marker.
     if (app_context()->demo_playback) {
         if (g_demo) anm_manage_vm(g_demo, nullptr);
-        g_demo = create(front, 0x6e, false);
-        anm_manage_vm(g_demo, &g_demo);
+        create(front, 0x6e, false, &g_demo);
     }
     // 43ae2d: created once with the retained GUI; normal stage transfers
     // preserve this VM and its flash script. hud_destroy releases it on exit.
     if (g_boss_marker == nullptr) {
-        g_boss_marker=create(front,100,false);
-        anm_manage_vm(g_boss_marker,&g_boss_marker);
+        create(front,100, false, &g_boss_marker);
     }
     // 43aeeb..43b090: the first live stage or ItemLine's pending hint.
     if ((g_status.current_stage == 1 && stage_session_parameter() == 0 &&
          g_status.continues == 0) || (g_stage->flags & 0x2000u) != 0) {
-        AnmVm* hint = create(front, 0x39, false);
+        AnmVm* hint = create(front, 0x39, false, nullptr);
         const float line_y = *reinterpret_cast<const float*>(
             reinterpret_cast<const uint8_t*>(g_player) + 0x47998);
         hint->extra_x = 0.0f;
         hint->extra_y = line_y + line_y - 80.0f;
         hint->extra_z = 0.0f;
-        // A22 owns this temporary tree; script57 ends without a GUI owner slot.
-        anm_manage_vm(hint, nullptr);
         g_stage->flags &= ~0x2000u;
     }
     if (app_context()->game_flag != 0) {
-        AnmVm* intro = create(front, 0x45 + difficulty, false);
+        AnmVm* intro = create(front, 0x45 + difficulty, false, nullptr);
         g_stage->difficulty_intro_handle = intro->handle;
-        anm_manage_vm(intro, nullptr);
         anm_set_label(intro, 3);
     }
     if (g_rank) anm_manage_vm(g_rank, nullptr);
     if (g_character) anm_manage_vm(g_character, nullptr);
-    g_rank = create(front, 75 + difficulty, false);
-    g_character = create(front, 101 + player, false);
+    create(front, 75 + difficulty, false, &g_rank);
+    create(front, 101 + player, false, &g_character);
     // Card VMs are replaced by stage_session_start (443e60/4443c0 -> 407f10),
     // after the background transition rather than during resource loading.
 }
@@ -590,10 +583,6 @@ void hud_update() {
     if(g_status.unk_07c!=g_previous_bombs[0] || g_status.unk_080!=g_previous_bombs[1] || g_status.unk_088!=g_previous_bombs[2])hud_refresh_bombs();
     update_boss_hud();
     update_countdown();
-    anm_vm_update(g_frame);
-    anm_vm_update(g_rank);
-    anm_vm_update(g_character);
-    for (AnmVm* vm : g_timer_positions) anm_vm_update(vm);
 }
 
 void hud_update_cards() {
