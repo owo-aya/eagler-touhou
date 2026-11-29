@@ -80,9 +80,6 @@ struct Background {
     // 0041b7a0 / 0041efa0: start, end, B, G, R, A.
     float fog[6]{};
     uint32_t fog_color = 0;
-    uint32_t fog_source_color = 0;
-    uint32_t fog_target_color = 0;
-    uint32_t fog_accumulation_color = 0;
     float fog_source[6]{};
     float fog_target[6]{};
     int fog_duration = 0;
@@ -192,8 +189,6 @@ void run_script(Background& bg) {
         case 8: start_fog(bg, static_cast<uint32_t>(i[0]), f[1], f[2]); break;
         case 9:
             std::memcpy(bg.fog_source, bg.fog, sizeof(bg.fog));
-            bg.fog_source_color = bg.fog_color;
-            bg.fog_target_color = static_cast<uint32_t>(i[2]);
             bg.fog_target[0] = f[3];
             bg.fog_target[1] = f[4];
             for (int channel = 0; channel < 4; ++channel)
@@ -290,9 +285,8 @@ finished:
                         sizeof(bg.fog));
         } else if (bg.fog_mode == 7 || bg.fog_mode == 17) {
             for (int channel = 0; channel < 6; ++channel) {
-                const float source = bg.fog_source[channel];
                 bg.fog_source[channel] += bg.fog_mode == 7 ? bg.fog_target[channel] : bg.fog_accumulation[channel];
-                if (bg.fog_mode == 17) bg.fog_accumulation[channel] = source + bg.fog_target[channel];
+                if (bg.fog_mode == 17) bg.fog_accumulation[channel] += bg.fog_target[channel];
                 bg.fog[channel] = bg.fog_source[channel];
             }
         } else {
@@ -301,34 +295,16 @@ finished:
                 easing_ratio(bg.fog_mode, bg.fog_fraction, static_cast<float>(bg.fog_duration));
             for (int channel = 0; channel < 6; ++channel)
                 bg.fog[channel] = bg.fog_mode == 8 ?
-                    bg.fog_source[channel] * ((t - 1.0f) * (t - 1.0f) * ((t + t) + 1.0f)) + bg.fog_target[channel] * ratio :
+                    (bg.fog_source[channel] * ((t - 1.0f) * (t - 1.0f) * ((t + t) + 1.0f)) + bg.fog_target[channel] * ratio)
+                        + bg.fog_accumulation[channel] * ((t - 1.0f) * t * t) :
                     bg.fog_source[channel] + (bg.fog_target[channel] - bg.fog_source[channel]) * ratio;
         }
-        uint32_t color = 0;
-        const float t = bg.fog_duration != 0 ? bg.fog_fraction / static_cast<float>(bg.fog_duration) : 0.0f;
-        const float ratio = bg.fog_mode == 8 ? t * t * (3.0f - (t + t)) :
-            easing_ratio(bg.fog_mode, bg.fog_fraction, static_cast<float>(bg.fog_duration));
-        for (int shift = 0; shift < 32; shift += 8) {
-            const int source = (bg.fog_source_color >> shift) & 255;
-            const int target = (bg.fog_target_color >> shift) & 255;
-            int value;
-            if (bg.fog_duration == 0) value = bg.fog_mode == 7 || bg.fog_mode == 17 ? source : target;
-            else if (bg.fog_mode == 7) value = source + target;
-            else if (bg.fog_mode == 17) value = source + ((bg.fog_accumulation_color >> shift) & 255);
-            else if (bg.fog_mode == 8) value = static_cast<int>(source * ((t - 1.0f) * (t - 1.0f) * ((t + t) + 1.0f))) + static_cast<int>(target * ratio);
-            else value = source + static_cast<int>((target - source) * ratio);
-            color |= static_cast<uint32_t>(value & 255) << shift;
+        // 41f830 packs the four resulting float channels after adding them.
+        bg.fog_color = 0;
+        for (int channel = 0; channel < 4; ++channel) {
+            const auto byte = static_cast<uint8_t>(static_cast<int>(bg.fog[channel + 2]));
+            bg.fog_color |= static_cast<uint32_t>(byte) << (8 * channel);
         }
-        if (bg.fog_duration != 0 && (bg.fog_mode == 7 || bg.fog_mode == 17)) {
-            if (bg.fog_mode == 17) {
-                bg.fog_accumulation_color = 0;
-                for (int shift = 0; shift < 32; shift += 8)
-                    bg.fog_accumulation_color |= (((bg.fog_source_color >> shift & 255) +
-                        (bg.fog_target_color >> shift & 255)) & 255) << shift;
-            }
-            bg.fog_source_color = color;
-        }
-        bg.fog_color = color;
     }
     update_motion(bg);
 }
