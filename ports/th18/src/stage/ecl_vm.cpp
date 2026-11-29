@@ -1405,8 +1405,12 @@ void psyco_reflect_bullets(float x,float y,int timer) {
         auto& b=*entry;
         const float dx=b.x-x,dy=b.y-y,r=64+b.radius*0.5f;
         if(b.cancel_state==0 && b.delay==0 && dx*dx+dy*dy<=r*r) {
-            const float pos[3]={b.x,b.y,0};
-            player_attack_spawn(g_player,instruction,0x1600,float(timer),pos,nullptr,card_manager_ability());
+            // The reflector passes Bullet+0x638 (XYZ) to command 0x1600 for
+            // each non-terminal row of the SHT group, then cancels the source.
+            const float pos[3] = {b.x, b.y, b.z};
+            for (const auto* row = instruction; static_cast<int8_t>(row->timer_count) >= 0; ++row) {
+                player_attack_spawn(g_player, instruction, 0x1600, float(timer), pos, nullptr, card_manager_ability());
+            }
             bullet_cancel(b,0);
         }
     }
