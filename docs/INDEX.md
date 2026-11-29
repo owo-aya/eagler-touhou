@@ -1,6 +1,6 @@
 # 文档总表
 
-共 686 份可读文档，包含贡献入口、适配说明、服务文档、生成报告、许可证和历史记录。由 `npm run docs:index` 更新。
+共 687 份可读文档，包含贡献入口、适配说明、服务文档、生成报告、许可证和历史记录。由 `npm run docs:index` 更新。
 
 项目说明按当前目录重写；许可证保留原文，生成报告由各自工具更新。原有 498 份 Markdown 的逐篇去向见[旧文档去向](history/INDEX.md)。
 
@@ -495,6 +495,7 @@
 | 历史记录 | [archive/th17-touch-rollback-20261107/README.md](../archive/th17-touch-rollback-20261107/README.md) | TH17 滑动联机与魂魄复活 · 2026-11-07 |
 | 历史记录 | [archive/th17mp-main-beta-20261106/README.md](../archive/th17mp-main-beta-20261106/README.md) | TH17 多人主站测试版 · 2026-11-06 |
 | 历史记录 | [archive/th18-normal-20261129/README.md](../archive/th18-normal-20261129/README.md) | TH18 普通版验收记录 |
+| 历史记录 | [archive/th18-normal-20261130/README.md](../archive/th18-normal-20261130/README.md) | TH18 普通版的首次安装与升级 |
 | 历史记录 | [archive/th19-all-shots-20261106/README.md](../archive/th19-all-shots-20261106/README.md) | 19 名角色普通射击检查 |
 | 历史记录 | [archive/th19-audio-20261105/README.md](../archive/th19-audio-20261105/README.md) | TH19 重复音效验收 |
 | 历史记录 | [archive/th19-character-grid-20261106/README.md](../archive/th19-character-grid-20261106/README.md) | Character-grid entrance |
