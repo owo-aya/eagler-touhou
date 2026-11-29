@@ -184,7 +184,7 @@ export function GameInstallDialog({session,job,onClose,management=false,onBack}:
       {lockedFiles && <input type="password" aria-label={t('package.originalPassword')} autoComplete="off" value={password}
         disabled={busy} onChange={event=>setPassword(event.target.value)}/>}
       {busy && <p role="status">{t(removeTarget?'player.loading':'package.importing')}</p>}
-      <input ref={picker} type="file" multiple hidden accept=".dat,.data,.zip,.rar,.7z,.wav,.ogg,.ttc,.otf,.ttf"
+      <input ref={picker} type="file" multiple hidden accept={'.dat,.data,.zip,.rar,.7z,.wav,.ogg,.ttc,.otf,.ttf' + (job.game === 'th18' ? ',.bin' : '')}
         onChange={event=>{const files=Array.from(event.target.files??[]);event.target.value='';void importSelection(files);}}/>
       <footer>
         <DialogDescription className="install-import-hint"><CircleAlert aria-hidden="true"/>{t('installResources.multiSelect')}</DialogDescription>

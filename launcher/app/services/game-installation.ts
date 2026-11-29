@@ -6,6 +6,7 @@ import {sha256Hex} from '../../package/package-integrity.mjs';
 import {parseStoredZip, readStoredZipEntry} from '../../package/stored-zip.mjs';
 import {buildLanguageCatalog, resolveLanguagePackSource} from '../../src/launcher/language-catalog.mts';
 import {validateStaticLanguagePackEntries} from '../../src/launcher/language-pack-validation.mts';
+import {retailArchiveLimits} from '../../src/launcher/retail-package.mjs';
 import {canInstallGameData} from './metadata';
 import {originalResourcesRequireImport} from '../../src/contracts/resource-mode.mts';
 import {prepareLanguagePack, languagePackCacheKey} from './language-pack';
@@ -141,13 +142,15 @@ export function createGameInstallation({acquisition, baseUrl, translate: t}: {
       (language || /\.(ttc|otf|ttf|ogg)$/i.test(file.name) ? extras : data).push(file);
     }
     if (data.length) {
-      const fonts=extras.filter(file=>/\.(ttc|otf|ttf)$/i.test(file.name));
-      // Retail conversion accepts fonts alongside DAT. Prepared Package ZIPs
-      // already declare their required resources and must validate unchanged.
+      // Prepared Package ZIPs already declare their resources. TH18's retail
+      // reader declares the local soundtrack from the selected original files.
       const original=version==='original' && await (await import('./retail-input-archive')).isOriginalGameSelection(data);
       if (original) {
-        await acquisition.importFiles(game,[...data,...fonts],{signal,archivePassword});
-        for (const font of fonts) extras.splice(extras.indexOf(font),1);
+        const tracks=game==='th18' ? retailArchiveLimits(game) : {};
+        const bundleFiles=extras.filter(file=>/\.(ttc|otf|ttf)$/i.test(file.name) ||
+          /\.ogg$/i.test(file.name) && Object.hasOwn(tracks,file.name.toLowerCase()));
+        await acquisition.importFiles(game,[...data,...bundleFiles],{signal,archivePassword});
+        for (const file of bundleFiles) extras.splice(extras.indexOf(file),1);
       } else await acquisition.importFiles(game,data,{signal,archivePassword});
     }
     if (extras.length) {
