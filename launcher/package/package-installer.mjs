@@ -280,6 +280,7 @@ export async function installParsedPackageZip(parsed, { onProgress = null } = {}
 
 export async function installPackageFromRemote(descriptor, {
   descriptorUrl,
+  localData,
   desiredFileIds,
   source = "remote",
   fetchImpl = globalThis.fetch,
@@ -297,7 +298,8 @@ export async function installPackageFromRemote(descriptor, {
     reuseCurrent: true,
     expectedGenerationId,
     signal,
-    acquire: async (_fileId, declaration) => {
+    acquire: async (fileId, declaration) => {
+      if (localData && fileId === descriptor.runtimeRequirement?.dataFile) return localData;
       const url = new URL(declaration.source, base);
       if (signal?.aborted) throw abortedDownloadError();
       try {

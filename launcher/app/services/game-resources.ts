@@ -64,16 +64,28 @@ export async function ensureRequiredSharedResources(generation: InstalledPackage
   if (!published) return generation;
   const next = published.descriptor;
   const currentFiles = Object.keys(generation.files).filter(id => generation.files[id]?.objectId);
+  const dataId = next.runtimeRequirement?.dataFile;
+  const rawObject = dataId && generation.files[dataId]?.objectId;
+  let localData: Blob | undefined;
+  if (dataId && rawObject && generation.game === 'th18' && generation.descriptor.revision.startsWith('raw-') &&
+      currentFiles.length === 1 && currentFiles[0] === dataId) {
+    const cached = await readPackageObject(rawObject);
+    const dataFile = next.files[dataId];
+    if (dataFile.sha256 && await packageObjectMatches(cached, dataFile.bytes ?? null, dataFile.sha256)) {
+      localData = cached?.blob ?? (cached?.data ? new Blob([cached.data]) : undefined);
+    }
+  }
   const same = (id: string) => {
     const a = generation.descriptor.files[id], b = next.files[id];
     return a && b && a.target === b.target && a.bytes === b.bytes && a.sha256 && a.sha256 === b.sha256;
   };
-  if (currentFiles.some(id => !same(id)) ||
-      next.base.files.some(id => !generation.files[id]?.objectId && !missing.includes(next.files[id]?.target)) ||
+  const changesOtherFiles = currentFiles.some(id => !same(id)) ||
+    next.base.files.some(id => !generation.files[id]?.objectId && !missing.includes(next.files[id]?.target));
+  if ((!localData && changesOtherFiles) ||
       missing.some(path => !next.base.files.some(id => next.files[id]?.target === path))) {
     throw new GameDataAcquisitionError('安装包缺少运行所需的共享字体，请更新游戏资源');
   }
-  const result = await installPackageFromRemote(next, {descriptorUrl: published.descriptorUrl,
+  const result = await installPackageFromRemote(next, {descriptorUrl: published.descriptorUrl, localData,
     expectedGenerationId: generation.id,
     desiredFileIds: current => {
       if (current.generation?.id !== generation.id) throw new Error('游戏安装已变化，请重新启动');

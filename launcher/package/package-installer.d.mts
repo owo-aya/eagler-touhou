@@ -31,6 +31,7 @@ export function installParsedPackageZip(
 
 export function installPackageFromRemote(descriptor: PackageDescriptor, options: {
   descriptorUrl: string;
+  localData?: Blob;
   expectedGenerationId?: string | null;
   desiredFileIds?: readonly string[] | ((current: CurrentPackageGeneration) => readonly string[]);
   source?: "local" | "remote" | ((current: CurrentPackageGeneration) => "local" | "remote");

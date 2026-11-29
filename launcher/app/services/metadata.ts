@@ -147,6 +147,8 @@ export function createMetadataService(options: MetadataServiceOptions) {
     const game = hostGame ?? local.games[gameId];
     const generation = snapshot.installed.get(gameId) ?? null;
     const music = hostGame?.music;
+    const rawDataWillUpgrade = gameId === 'th18' && hostGame?.gameData && snapshot.releaseCatalog?.games[gameId] &&
+      generation?.descriptor.revision === `raw-${hostGame.gameData.sha256.slice(0, 16)}`;
     return {
       productId, uiLocale: locale, hostFeatures: hostGame?.features,
       beautyInstalled: snapshot.beautyInstalled.has(gameId),
@@ -163,7 +165,7 @@ export function createMetadataService(options: MetadataServiceOptions) {
         publishedOggCapable: Boolean(music?.ogg || music?.wav),
         remoteOggAdvertised: Boolean(music?.ogg),
         remoteRevision: snapshot.releaseCatalog?.games?.[gameId]?.revision ?? null,
-        installed: generation ? {revision: generation.descriptor.revision,
+        installed: generation && !rawDataWillUpgrade ? {revision: generation.descriptor.revision,
           oggFileIds: componentFileIds(generation.descriptor, 'ogg'), files: generation.files} : null,
       },
       webMidiAvailable: options.webMidiAvailable, mobile: options.mobile,

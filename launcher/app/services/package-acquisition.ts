@@ -4,8 +4,8 @@ import {validateReleaseCatalog} from "../../release-catalog.mjs";
 import type {GameVersion} from "../../src/contracts/package-read-models.mts";
 import {developmentPackageDescriptor} from '../../package/package-generation.mjs';
 import {pc98RequiredBlockFiles} from '../../package/pc98-block-selection.mjs';
-import {installPublishedPackage, repairInstalledPackage} from '../../package/package-launcher.mjs';
-import {installPackageFromAcquisition, installParsedPackageZip} from '../../package/package-installer.mjs';
+import {fetchPublishedPackage, installPublishedPackage, repairInstalledPackage} from '../../package/package-launcher.mjs';
+import {installPackageFromAcquisition, installPackageFromRemote, installParsedPackageZip} from '../../package/package-installer.mjs';
 import {parsePackageZip} from '../../package/package-zip.mjs';
 import {readCurrentPackageGeneration, readPackageObject} from '../../package/package-store.mjs';
 import {adaptLegacyGamePackToPackage} from '../../compat/legacy-package-adapter.mjs';
@@ -406,6 +406,11 @@ export function createPackageAcquisition({metadata, baseUrl, translate: t, fetch
   }
   async function importFiles(game: GameId, files: readonly (Blob & {name?: string})[],
     options: Pick<AcquisitionRequest, 'signal' | 'onProgress'> & {archivePassword?: string} = {}) {
+    const {siteManifest, releaseCatalog} = metadata.getSnapshot();
+    if (game === 'th18' && siteManifest?.shared.resourceMode === 'hosted' && releaseCatalog?.games[game] &&
+        files.length === 1 && rawDataImportMatchesFileName(game, files[0].name ?? '')) {
+      return importPackage({game, file: files[0], ...options});
+    }
     if (originalFileNames(game).length) {
       const {isOriginalGameSelection} = await import('./retail-input-archive');
       if (await isOriginalGameSelection(files)) {
@@ -439,6 +444,19 @@ export function createPackageAcquisition({metadata, baseUrl, translate: t, fetch
       progress(request, 'package.validatingRawData', {game: label});
       const bytes = await file.arrayBuffer(), hash = await deps.hash(new Uint8Array(bytes)); checkPreparationAbort(signal);
       if (!rawDataImportHashMatches(data, hash)) throw new Error(t('package.rawDataHashMismatch', {game: label}));
+      const publication = game === 'th18' ? await getPublication(version, signal) : null;
+      if (publication?.catalog?.games[game]) {
+        const fetchPackage = getPackageFetch(game);
+        const published = await fetchPublishedPackage(game, {...publication, catalog: publication.catalog, fetchImpl: fetchPackage, signal});
+        if (published) {
+          progress(request, 'package.installingRawData', {game: label});
+          return done(await installPackageFromRemote(published.descriptor, {
+            descriptorUrl: published.descriptorUrl, localData: file, desiredFileIds: published.descriptor.base.files,
+            source: 'local', fetchImpl: fetchPackage, signal,
+            onProgress: value => progress(request, 'package.installingRawDataProgress', {game: label, ...value}),
+          }));
+        }
+      }
       const descriptor = {...createRawDataImportPackageDescriptor(game, data, hash), gameVersion: version}, id = descriptor.runtimeRequirement!.dataFile;
       progress(request, 'package.installingRawData', {game: label});
       return done(await deps.installAcquired({descriptor, desiredFileIds: [id], source: 'local', reuseCurrent: false,
