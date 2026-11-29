@@ -21,10 +21,10 @@ struct SinCosEntry {
 // same FSINCOS. Keep the extended results: callers multiply before storing to
 // float. FINIT and FLDCW can change the status between otherwise equal angles.
 const SinCosEntry& sincos_result(float angle) {
-    static thread_local SinCosEntry entries[4096]{};
+    static thread_local SinCosEntry entries[16384]{};
     const uint32_t bits = std::bit_cast<uint32_t>(angle);
     const uint32_t key = bits ^ (bits >> 16) ^ control_word ^ (uint32_t(status.softfloat_exceptionFlags) << 12);
-    auto& entry = entries[(key * 0x9e3779b1u) >> 20];
+    auto& entry = entries[(key * 0x9e3779b1u) >> 18];
     if (entry.valid && entry.angle_bits == bits && entry.control == control_word &&
         entry.incoming_flags == status.softfloat_exceptionFlags) {
         status.softfloat_exceptionFlags = entry.outgoing_flags;
