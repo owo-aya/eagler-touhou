@@ -2,6 +2,7 @@
 
 #if defined(__wasm__)
 #include <bit>
+#include <memory>
 #include "bochs/fpu/fpu_trans.h"
 
 namespace {
@@ -9,22 +10,27 @@ namespace {
 thread_local uint16_t control_word = 0x027f;
 thread_local softfloat_status_t status = {0, 0x3f, 0, false, false, 64, 0};
 
+// Store the two 80-bit results without floatx80 alignment padding.
 struct SinCosEntry {
+    uint64_t sine_significand, cosine_significand;
     uint32_t angle_bits;
     uint16_t control;
     int16_t incoming_flags, outgoing_flags;
+    uint16_t sine_sign_exponent, cosine_sign_exponent;
     bool valid, out_of_range;
-    floatx80 sine, cosine;
+
+    floatx80 sine() const { return {sine_significand, sine_sign_exponent}; }
+    floatx80 cosine() const { return {cosine_significand, cosine_sign_exponent}; }
 };
 
 // Sprite corners, rotation matrices and polar motion repeatedly request the
 // same FSINCOS. Keep the extended results: callers multiply before storing to
 // float. FINIT and FLDCW can change the status between otherwise equal angles.
 const SinCosEntry& sincos_result(float angle) {
-    static thread_local SinCosEntry entries[16384]{};
+    static thread_local auto entries = std::make_unique<SinCosEntry[]>(65536);
     const uint32_t bits = std::bit_cast<uint32_t>(angle);
     const uint32_t key = bits ^ (bits >> 16) ^ control_word ^ (uint32_t(status.softfloat_exceptionFlags) << 12);
-    auto& entry = entries[(key * 0x9e3779b1u) >> 18];
+    auto& entry = entries[(key * 0x9e3779b1u) >> 16];
     if (entry.valid && entry.angle_bits == bits && entry.control == control_word &&
         entry.incoming_flags == status.softfloat_exceptionFlags) {
         status.softfloat_exceptionFlags = entry.outgoing_flags;
@@ -34,8 +40,16 @@ const SinCosEntry& sincos_result(float angle) {
     entry.control = control_word;
     entry.incoming_flags = status.softfloat_exceptionFlags;
     const auto input = f32_to_extF80(bits, &status);
-    entry.out_of_range = fsincos(input, &entry.sine, &entry.cosine, status) != 0;
-    if (entry.out_of_range) entry.cosine = input; // FSINCOS leaves ST0 unchanged.
+    floatx80 sine, cosine;
+    entry.out_of_range = fsincos(input, &sine, &cosine, status) != 0;
+    if (entry.out_of_range) {
+        cosine = input; // FSINCOS leaves ST0 unchanged.
+    } else {
+        entry.sine_significand = sine.signif;
+        entry.sine_sign_exponent = sine.signExp;
+    }
+    entry.cosine_significand = cosine.signif;
+    entry.cosine_sign_exponent = cosine.signExp;
     entry.outgoing_flags = status.softfloat_exceptionFlags;
     entry.valid = true;
     return entry;
@@ -101,26 +115,26 @@ void x87_multiply_add(float value, float scale, float addend, float* result) {
 
 void x87_sincos(float angle, float* cosine, float* sine) {
     const auto& pair = sincos_result(angle);
-    *cosine = std::bit_cast<float>(extF80_to_f32(pair.cosine, &status));
+    *cosine = std::bit_cast<float>(extF80_to_f32(pair.cosine(), &status));
     if (pair.out_of_range) {
         softfloat_raiseFlags(&status, softfloat_flag_invalid);
         *sine = std::bit_cast<float>(0xffc00000U);
     } else {
-        *sine = std::bit_cast<float>(extF80_to_f32(pair.sine, &status));
+        *sine = std::bit_cast<float>(extF80_to_f32(pair.sine(), &status));
     }
 }
 
 void x87_polar_axes(float angle, float x_scale, float y_scale, float* x, float* y) {
     const auto& pair = sincos_result(angle);
     *x = std::bit_cast<float>(extF80_to_f32(
-        multiply_memory_float(pair.cosine, std::bit_cast<uint32_t>(x_scale)), &status));
+        multiply_memory_float(pair.cosine(), std::bit_cast<uint32_t>(x_scale)), &status));
     if (pair.out_of_range) {
         // An empty ST0 produces indefinite regardless of the memory operand.
         softfloat_raiseFlags(&status, softfloat_flag_invalid);
         *y = std::bit_cast<float>(0xffc00000U);
     } else {
         *y = std::bit_cast<float>(extF80_to_f32(
-            multiply_memory_float(pair.sine, std::bit_cast<uint32_t>(y_scale)), &status));
+            multiply_memory_float(pair.sine(), std::bit_cast<uint32_t>(y_scale)), &status));
     }
 }
 
