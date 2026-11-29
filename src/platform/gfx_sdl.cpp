@@ -690,6 +690,7 @@ GLuint geometry_vbo, motion_vbo;
 GLint weight_uniform;
 const Command* replaying;
 float previous_weight;
+bool has_predicted_motion;
 Texture *base[3]{}, *work[3]{};
 struct DepthPair {
     Depth *base = nullptr, *work = nullptr;
@@ -730,6 +731,7 @@ void clear_commands() {
     commands.clear();
     geometry.clear();
     motion.clear();
+    has_predicted_motion = false;
 }
 void clear_targets() {
     for (auto& [source, pair] : depth_copies)
@@ -795,16 +797,21 @@ void record_shape(Identity id, const Pipeline& s, const uint8_t* p, unsigned cou
         return;
     const float jump = 64 * render_scale;
     Point center_delta{};
+    bool moved = false;
     for (unsigned i = 0; i < count; ++i) {
         const float dx = old.points[i].x - shape.points[i].x, dy = old.points[i].y - shape.points[i].y;
         if (!(dx * dx + dy * dy < jump * jump))
             return;
         center_delta.x += dx;
         center_delta.y += dy;
+        moved |= dx != 0 || dy != 0;
     }
     if (old.identity.sprite != id.sprite) {
-        std::fill_n(delta, count, Point{center_delta.x / count, center_delta.y / count});
+        const Point offset{center_delta.x / count, center_delta.y / count};
+        std::fill_n(delta, count, offset);
+        has_predicted_motion |= offset.x != 0 || offset.y != 0;
     } else {
+        has_predicted_motion |= moved;
         for (unsigned i = 0; i < count; ++i)
             delta[i] = {old.points[i].x - shape.points[i].x, old.points[i].y - shape.points[i].y};
     }
@@ -907,6 +914,8 @@ void end() {
     if (!recording)
         return;
     recording = false;
+    if (!has_predicted_motion)
+        return;
     bind_vertex_buffer(geometry_vbo);
     pBufferData(GL_ARRAY_BUFFER, geometry.size(), geometry.data(), GL_STREAM_DRAW);
     bind_vertex_buffer(motion_vbo);
@@ -915,6 +924,12 @@ void end() {
 static bool interpolate(float alpha) {
     if (commands.empty() || recording)
         return false;
+    // The real draw already produced the unshifted result, including UI and masks.
+    if (alpha == 0 || !has_predicted_motion) {
+        blit_window(scene);
+        bind_scene();
+        return true;
+    }
     Pipeline saved;
     saved.read();
     for (int i = 0; i < 3; ++i)
