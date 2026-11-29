@@ -59,6 +59,9 @@ for (const marker of th15Alternative.markerFiles) await put(join(layout.games.th
 await assert.rejects(() => inspectHostWorkspace(root), /TH17 OGG source thbgm\.dat not found/);
 const th17Alternative = PRODUCT_CONTENT.th17.original.preparedAlternative;
 for (const marker of th17Alternative.markerFiles) await put(join(layout.games.th17, th17Alternative.directory, marker));
+await assert.rejects(() => inspectHostWorkspace(root), /TH18 OGG source thbgm\.dat not found/);
+const th18Music = join(layout.games.th18, "thbgm.dat");
+await put(th18Music);
 // TH05 is prepared-only: the Host workspace consumes complete DATA, OGG, and
 // artwork inputs because its native source producer is not part of this repo.
 const th05Prepared = PRODUCT_CONTENT.th05.original.preparedAlternative;
@@ -71,8 +74,12 @@ assert.deepEqual(full.music, ["midi", "ogg"]);
 assert.equal(full.runtimeReleaseSchema, "eagler-touhou/runtime-release/2");
 assert.equal(full.games.th08, layout.games.th08);
 assert.equal(full.games.th10, layout.games.th10);
+assert.equal(full.games.th18, layout.games.th18);
 assert.equal(full.hostConfig.present, false);
 assert.equal(full.warnings.length, 2);
+await rm(th18Music);
+const th18Alternative = PRODUCT_CONTENT.th18.original.preparedAlternative;
+for (const marker of th18Alternative.markerFiles) await put(join(layout.games.th18, th18Alternative.directory, marker));
 await writeFile(layout.config, JSON.stringify({
   schema: "eagler-touhou/host-config/1",
   netplay: { relay: "wss://relay.example.com/eagler-netplay/" },
