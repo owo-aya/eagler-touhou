@@ -13,7 +13,7 @@ const flatSlots = {
   ],
   th07: [['/th07.dat', 23829135]],
 };
-const supported = new Set(['th06', 'th07', 'th08', 'th09', 'th10', 'th11', 'th13', 'th14', 'th15', 'th17', 'th19', 'th20']);
+const supported = new Set(['th06', 'th07', 'th08', 'th09', 'th10', 'th11', 'th13', 'th14', 'th15', 'th17', 'th18', 'th19', 'th20']);
 const encoder = new TextEncoder();
 
 export function supportsRetailImport(game) {
@@ -29,6 +29,7 @@ export function retailArchiveLimits(game) {
   const datLimit = game === 'th19' || game === 'th20' ? 600 * MiB : 128 * MiB;
   const limits = Object.fromEntries(retailRequiredFiles(game).map(name => [name.toLowerCase(), datLimit]));
   limits['msgothic.ttc'] = limits['unifont.otf'] = 64 * MiB;
+  if (game === 'th18') limits['th18-gdi.bin'] = 64 * MiB;
   if (game === 'th06') {
     for (const suffix of ['cm', 'ed', 'in', 'md', 'st', 'tl']) limits['th06_' + suffix + '.dat'] = datLimit;
     limits['eagler-hitbox.png'] = 2 * MiB;
@@ -50,7 +51,8 @@ function indexSources(files, game) {
     const path = (file.archivePath || file.webkitRelativePath || file.name).toLowerCase();
     const slash = path.lastIndexOf('/');
     const name = path.slice(slash + 1);
-    if (!/\.(?:dat|wav|ogg|ttc|otf)$/.test(name) && name !== 'eagler-hitbox.png') continue;
+    if (!/\.(?:dat|wav|ogg|ttc|otf)$/.test(name) && name !== 'eagler-hitbox.png' &&
+        !(game === 'th18' && name === 'th18-gdi.bin')) continue;
     const th06Alias = game === 'th06' && /^th06_(cm|ed|in|md|st|tl)\.dat$/.exec(name);
     const key = th06Alias ? path.slice(0, slash + 1) + `紅魔郷${th06Alias[1]}.dat` : path;
     if (sources.has(key)) throw Error(`Duplicate input file: ${path}`);
@@ -155,7 +157,7 @@ export async function createRetailPackage({game, expected, inputs, fontTargets =
   async function read(name, max) {
     const key = name.toLowerCase();
     let entry = sources.get(root + key) ?? sources.get(key);
-    if (!entry && (key === 'thbgm.dat' || key === 'msgothic.ttc' || key === 'unifont.otf')) {
+    if (!entry && (key === 'thbgm.dat' || key === 'msgothic.ttc' || key === 'unifont.otf' || key === 'th18-gdi.bin')) {
       const matches = [...sources].filter(([path]) => path.endsWith('/' + key));
       if (matches.length > 1) throw Error(`The selection contains multiple ${name} files`);
       entry = matches[0]?.[1];
@@ -194,6 +196,10 @@ export async function createRetailPackage({game, expected, inputs, fontTargets =
   const th13 = game === 'th13' ? await prepareTh13Data(archive, directory, read, encodeOgg, onTrack, signal) : null;
   const data = th13?.data ?? (flat ? await flatGameData(game, archives, addFile, read) : archive);
   await addFile(product.package.dataTarget, data, base, product.package.dataFileId);
+  if (game === 'th18') {
+    const glyphs = await read('th18-gdi.bin', limits['th18-gdi.bin']);
+    if (glyphs) await addFile('/game/fonts/th18-gdi.bin', glyphs, base, 'th18-gdi-font');
+  }
   for (const target of fontTargets) {
     const name = target.slice(1);
     const blob = await read(name, 64 * MiB) ?? await loadFont?.(target);
