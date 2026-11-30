@@ -13,7 +13,7 @@ node tools/workspace.mjs select th18 --variant=normal
 node launcher/scripts/build-runtime.mjs --game=th18 --variant=normal --emsdk=/path/to/emsdk
 ```
 
-构建目录为 `ports/th18/build/web/normal`，可打包文件在其 `dist/` 中。Launcher 通过同源且已启用跨源隔离的页面加载 `th18.html`，提供游戏 DATA、字体和选定的音乐。Runtime 在 `/savesth18` 中保存配置、成绩及录像。
+构建目录为 `ports/th18/build/web/normal`，可打包文件在其 `dist/` 中。Launcher 通过同源且已启用跨源隔离的页面加载 `th18.html`，提供游戏 DATA、字体和选定的音乐。Runtime 在 `/savesth18` 中保存配置、成绩、录像和截图。
 
 ## 本地资源
 
@@ -32,6 +32,8 @@ Windows 上的 `portable/prepare-fonts.ps1` 可从本机字体生成原版 GDI �
 在源码仓库中，`portable/build.cmd` 构建 Win32，`portable/build-sdl.cmd` 构建 SDL 桌面，`portable/build-web.cmd` 构建独立网页。桌面目标使用 x86 工具链。独立运行说明、原版对照的范围与操作见[项目文档](https://github.com/owo-aya/th18/blob/main/README.md)。
 
 方向键移动，Z 确定／射击，X 使用符卡，Shift 低速，C 使用主动能力卡，D 切换主动卡，Esc 暂停。游戏记录保持 TH18 的原版格式，录入额外触控位移的录像由 Launcher 导出为 `.rpyx`。
+
+按 P 或 Home 可将当前画面保存到用户目录下的 `snapshot/th18_000.bmp` 等编号文件。网页端可在 Launcher 的文件管理中下载截图。
 
 在 Launcher 的游戏选项中启用 thprac 后，可在标题或关卡练习选择页点击练习按钮，或按 Backspace 打开面板。可指定机体、难度、关段、持卡和初始资源。练习条件随录像保存。独立网页默认启用面板。
 
