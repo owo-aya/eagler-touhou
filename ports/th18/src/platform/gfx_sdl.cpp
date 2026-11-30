@@ -82,11 +82,13 @@ struct Depth {
 SDL_GLContext context;
 void* window_handle;
 Texture *scene, *layer_textures[2], *bound_texture, *draw_target;
+Texture* window_backbuffer;
 Depth* depth_surface;
 GLuint program,vertices,vertex_array;
 unsigned char last_world_quad[4 * 5 * sizeof(float)];
 bool stream_has_world_quad;
 float render_scale=1;
+int presentation_width,presentation_height;
 bool reset_pending,interval_one,raster_wait;
 uint32_t render_state[256],texture_stage[33],sampler[14],vertex_format;
 GfxMatrix transforms[257];
@@ -342,6 +344,10 @@ void release_scene() {
     gfx_set_texture(nullptr);
     gfx_set_depth_surface(nullptr);
     gfx_release_camera_state();
+    if(window_backbuffer) {
+        gfx_release_texture(window_backbuffer);
+        window_backbuffer=nullptr;
+    }
     gfx_release_texture(scene);
     for (Texture* layer : layer_textures) gfx_release_texture(layer);
 }
@@ -544,7 +550,11 @@ bool gfx_init(void* hwnd) {
     return true;
 }
 
-void gfx_set_display_mode(bool,int,int) {
+void gfx_set_display_mode(bool,int width,int height) {
+    // A zero windowed D3D9 backbuffer dimension uses the corresponding client dimension.
+    SDL_GetWindowSizeInPixels(platform_sdl_window(),&presentation_width,&presentation_height);
+    if(width)presentation_width=width;
+    if(height)presentation_height=height;
     const auto& cfg = storage_config();
 #ifdef __EMSCRIPTEN__
     // The simulation runs on its 60 Hz clock. RAF controls presentation only.
@@ -576,16 +586,36 @@ bool gfx_begin() {
 }
 
 static void blit_window(Texture* image) {
-    const GLuint source=framebuffer(image);
-    bind_framebuffer(GL_DRAW_FRAMEBUFFER,0);
-    set_scissor_test(false);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
+    GLuint source=framebuffer(image);
+    int source_width=image->width,source_height=image->height;
     int width,height;SDL_GetWindowSizeInPixels(platform_sdl_window(),&width,&height);
-    int draw_width=width,draw_height=height;
-    if(width*3>height*4)draw_width=height*4/3;else draw_height=width*3/4;
-    const int x=(width-draw_width)/2,y=(height-draw_height)/2;
+    int x=0,y=0,draw_width=width,draw_height=height;
+    set_scissor_test(false);
+    if(presentation_width!=source_width || presentation_height!=source_height) {
+        const int left=(presentation_width-source_width)/2,top=(presentation_height-source_height)/2;
+        glClearColor(0,0,0,1);
+        if(width==presentation_width && height==presentation_height) {
+            bind_framebuffer(GL_DRAW_FRAMEBUFFER,0);
+            glClear(GL_COLOR_BUFFER_BIT);
+            x=left;y=top;draw_width=source_width;draw_height=source_height;
+        } else {
+            // D3D9 stretches the entire backbuffer, including its black margins.
+            // Keeping the intermediate also preserves the sampling phase at noninteger zoom.
+            if(!window_backbuffer)window_backbuffer=create_texture(presentation_width,presentation_height,GfxArgb8888);
+            const GLuint target=framebuffer(window_backbuffer);
+            bind_framebuffer(GL_DRAW_FRAMEBUFFER,target);
+            glClear(GL_COLOR_BUFFER_BIT);
+            bind_framebuffer(GL_READ_FRAMEBUFFER,source);
+            pBlitFramebuffer(0,0,source_width,source_height,left,top,left+source_width,top+source_height,
+                             GL_COLOR_BUFFER_BIT,GL_NEAREST);
+            source=target;source_width=presentation_width;source_height=presentation_height;
+        }
+    }
+    bind_framebuffer(GL_DRAW_FRAMEBUFFER,0);
     bind_framebuffer(GL_READ_FRAMEBUFFER,source);
     // Scene row zero represents the top, matching ANM uploads and copy RECTs.
-    pBlitFramebuffer(0,0,image->width,image->height,x,y+draw_height,x+draw_width,y,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    pBlitFramebuffer(0,0,source_width,source_height,x,height-y,x+draw_width,height-y-draw_height,
+                     GL_COLOR_BUFFER_BIT,GL_NEAREST);
 }
 void gfx_end() {
     anm_end_batch();

@@ -26,6 +26,7 @@ static IDirect3DTexture9* resolve_texture(const void* handle) {
     return static_cast<IDirect3DTexture9*>(const_cast<void*>(handle));
 }
 static IDirect3DSurface9* g_backbuffer = nullptr;
+static D3DSURFACE_DESC g_backbuffer_desc{};
 static HMODULE g_d3dx = nullptr;
 using LoadSurfaceFromSurface = HRESULT(WINAPI*)(IDirect3DSurface9*, const PALETTEENTRY*, const RECT*,
     IDirect3DSurface9*, const PALETTEENTRY*, const RECT*, DWORD, D3DCOLOR);
@@ -132,6 +133,7 @@ static void create_scene_surface() {
     g_render_scale = platform_display_scale();
     const UINT width = UINT(640 * g_render_scale), height = UINT(480 * g_render_scale);
     g_dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &g_backbuffer);
+    g_backbuffer->GetDesc(&g_backbuffer_desc);
     g_dev->CreateTexture(width, height, 1, D3DUSAGE_RENDERTARGET, static_cast<D3DFORMAT>(kGfxSceneColorFormat),
                         D3DPOOL_DEFAULT, &g_scene_texture, nullptr);
     g_scene_texture->GetSurfaceLevel(0, &g_scene_surface);
@@ -301,16 +303,15 @@ void gfx_end() {
     anm_end_batch();
     g_dev->EndScene();
     g_dev->SetRenderTarget(0, g_backbuffer);
-    const D3DVIEWPORT9 viewport{0, 0, g_present.BackBufferWidth, g_present.BackBufferHeight, 0, 1};
+    const D3DVIEWPORT9 viewport{0, 0, g_backbuffer_desc.Width, g_backbuffer_desc.Height, 0, 1};
     g_dev->SetViewport(&viewport);
     g_dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
     g_dev->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_XRGB(0, 0, 0), 1, 0);
-    int width = g_present.BackBufferWidth;
-    int height = g_present.BackBufferHeight;
-    if (width * 3 > height * 4) width = height * 4 / 3;
-    else height = width * 3 / 4;
-    const int x = (g_present.BackBufferWidth - width) / 2;
-    const int y = (g_present.BackBufferHeight - height) / 2;
+    // 454f50 centers the native game viewport in the selected backbuffer.
+    // Present then scales that whole backbuffer to the window's client area.
+    const int width = int(640 * g_render_scale), height = int(480 * g_render_scale);
+    const int x = (int(g_backbuffer_desc.Width) - width) / 2;
+    const int y = (int(g_backbuffer_desc.Height) - height) / 2;
     const RECT rectangle{x, y, x + width, y + height};
     g_dev->StretchRect(g_scene_surface, nullptr, g_backbuffer, &rectangle, D3DTEXF_NONE);
 }
