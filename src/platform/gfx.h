@@ -61,7 +61,7 @@ void gfx_load_texture_image(void* texture, const void* data, std::size_t size);
 void gfx_clear_texture(void* texture);
 void gfx_texture_size(const void* texture, uint32_t& width, uint32_t& height);
 void* gfx_native_window();
-// 当前1280虚拟画布的原相机pass；clipped对应camera2的+124裁剪viewport。
+// 4548e0 的相机矩阵；clipped 对应 camera 2 的 +124 绘制视口。
 void gfx_select_camera(int camera, bool clipped = false);
 int gfx_current_camera();
 // Original camera +e0 projection viewport and +10c CPU rejection viewport.
@@ -70,6 +70,7 @@ struct GfxAnmCamera {
     GfxViewport viewport;
     GfxViewport main_viewport;
     GfxMatrix view, projection;
+    float fov;
     float eye[3], reference[3];
     float fog_start, fog_end, fog_rgb[3];
     uint32_t fog_color;
@@ -78,6 +79,7 @@ struct GfxAnmCamera {
 };
 const GfxAnmCamera& gfx_anm_camera();
 const GfxAnmCamera& gfx_screen_anm_camera(int camera);
+void gfx_rebuild_screen_camera(int camera);
 void gfx_publish_background_camera(const GfxAnmCamera& camera);
 // 453380 ready / 455ec0: first acquisition and repeated preparation differ.
 void gfx_prepare_game_surfaces();

@@ -251,7 +251,7 @@ ThreadStatus draw_managed(void* context)
         if (layer == 37) {gfx_select_camera(2);gfx_set_depth_write(false);}
         if (layer == 41) gfx_select_camera(2, true);
     } else {
-        if (layer == 3) {gfx_select_camera(3);gfx_set_fog(false);}
+        if (layer == 3) {gfx_rebuild_screen_camera(3);gfx_select_camera(3);gfx_set_fog(false);} // 4876b0
         if (layer == 20 || layer == 23) {gfx_select_camera(1);gfx_set_depth_write(false);}
         if (layer == 24) {gfx_select_camera(2);gfx_set_depth_write(false);}
         if (layer == 28 || layer == 29) gfx_select_camera(2, true);
@@ -327,7 +327,7 @@ void transform_scene_position(const AnmVm* vm, float* out)
     for (int axis = 0; axis < 3; ++axis) out[axis] *= factor;
     if (vm->root != nullptr && (vm->flags3 & 0x40000u) == 0) {
         if (vm->flags3 & 0x2000000u) {
-            const float c = std::cos(vm->root->rot_z), s = std::sin(vm->root->rot_z);
+            const float s = crt_sin(vm->root->rot_z), c = crt_cos(vm->root->rot_z);
             const float x = out[0], y = out[1];
             out[0] = x * c - y * s;
             out[1] = y * c + x * s;
@@ -997,25 +997,7 @@ void anm_draw_world_strip(AnmVm* vm,const void* vertices,int count) {
     gfx_set_texture_stage(GfxAlphaOperation,GfxModulate);
     gfx_set_texture_stage(GfxAlphaArgument1,GfxTexture);
     gfx_set_texture_stage(GfxAlphaArgument2,GfxDiffuse);
-    const auto& camera=gfx_anm_camera();
-    if(camera.background)gfx_draw_vertices(GfxTriangleStrip,count-2,vertices,24);
-    else {
-        // Screen passes use a virtual orthographic canvas in the port. XYZ keeps
-        // the native perspective camera; use its render-target viewport.
-        GfxViewport previous_viewport;
-        GfxMatrix previous_view,previous_projection;
-        gfx_get_viewport(&previous_viewport);
-        gfx_get_transform(GfxView,&previous_view);
-        gfx_get_transform(GfxProjection,&previous_projection);
-        const auto& viewport = camera.viewport;
-        gfx_set_viewport(&viewport);
-        gfx_set_transform(GfxView,&camera.view);
-        gfx_set_transform(GfxProjection,&camera.projection);
-        gfx_draw_vertices(GfxTriangleStrip,count-2,vertices,24);
-        gfx_set_viewport(&previous_viewport);
-        gfx_set_transform(GfxView,&previous_view);
-        gfx_set_transform(GfxProjection,&previous_projection);
-    }
+    gfx_draw_vertices(GfxTriangleStrip,count-2,vertices,sizeof(WorldStripVertex));
 }
 
 // 47d910: blend, filtering, then U/V addressing; each transition submits first.
@@ -1121,8 +1103,7 @@ void native_sprite_transform(const AnmVm* vm,float* position) {
     if(mode>=1 && mode<=4)for(int i=0;i<3;++i)position[i]*=scale;
     if(vm->root && (vm->flags3&0x40000u)==0) {
         if(vm->flags3&0x2000000u) {
-            const float c=float(std::cos(double(vm->root->rot_z)));
-            const float s=float(std::sin(double(vm->root->rot_z)));
+            const float s=crt_sin(vm->root->rot_z),c=crt_cos(vm->root->rot_z);
             const float x=position[0],y=position[1];
             position[0]=x*c-y*s;position[1]=y*c+x*s;
         }
@@ -1728,67 +1709,19 @@ void anm_draw_vm(AnmVm* vm)
     GfxMatrix world;
     world_sprite_matrix(vm,world);
     const float* offset = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm) + 0x4e4);
-    float position[3] = {vm->pos_x + vm->extra_x + offset[0],
-                         vm->pos_y + vm->extra_y + offset[1],
-                         vm->pos_z + vm->extra_z + offset[2]};
-    // 480160 subtracts the scaled origin before coordinate inheritance.
-    position[0] -= vm->origin_x * vm->scale_x * vm->scale_extra_x;
-    position[1] -= vm->origin_y * vm->scale_y * vm->scale_extra_y;
-    if(background_3d)native_sprite_transform(vm,position);
-    else transform_scene_position(vm, position);
-    const float scene_scale = background_3d ? 1.0f : 2.0f;
-    world._41 = position[0] * scene_scale;
-    world._42 = position[1] * scene_scale;
-    // 480160 keeps local Z after converting XY; it does not inherit root Z.
-    world._43 = (vm->pos_z + vm->extra_z + offset[2]) * scene_scale;
-    if(!background_3d) {
-        // Convert the native +/-128 vertex geometry to the screen port's projection.
-        const float scale=2.0f/gfx_render_scale();
-        float* matrix=reinterpret_cast<float*>(&world);
-        for(int i=0;i<12;++i)matrix[i]*=scale;
-    }
+    float position[3] = {vm->extra_x+vm->pos_x+offset[0],vm->extra_y+vm->pos_y+offset[1],
+                         vm->extra_z+vm->pos_z+offset[2]};
+    // 480698 transforms the translated origin in native pixels. 480790 then restores local Z.
+    position[0]-=vm->origin_x*vm->scale_x*vm->scale_extra_x;
+    position[1]-=vm->origin_y*vm->scale_y*vm->scale_extra_y;
+    native_sprite_transform(vm,position);
+    world._41=position[0];world._42=position[1];world._43=vm->extra_z+vm->pos_z+offset[2];
     set_matrix(GfxWorld,world);
     anm_apply_texture_transform(vm);
     gfx_set_vertex_format(GfxPosition|GfxTextureCoordinates);
     const unsigned anchor_x=(vm->flags2>>22)&3,anchor_y=(vm->flags2>>24)&3;
     const unsigned anchor=3*anchor_y+anchor_x;
-    if(!background_3d) {
-        // 480160保留三维顶点，54950用屏幕平面的透视相机；不能把旋转后的Z压在0..1。
-        GfxViewport previous_viewport;
-        GfxMatrix previous_view, previous_projection;
-        gfx_get_viewport(&previous_viewport);
-        gfx_get_transform(GfxView, &previous_view);
-        gfx_get_transform(GfxProjection, &previous_projection);
-        const int camera = gfx_current_camera();
-        const GfxViewport raster_viewport = gfx_screen_anm_camera(camera).viewport;
-        const float scale = gfx_render_scale();
-        const float cx = (raster_viewport.X + raster_viewport.Width * 0.5f) / scale;
-        const float cy = (raster_viewport.Y + raster_viewport.Height * 0.5f) / scale;
-        const float height = raster_viewport.Height / scale;
-        // 454950 uses the selected camera's current FOV, including STD changes.
-        const float cotangent = gfx_screen_anm_camera(camera).projection._22;
-        GfxMatrix view{};
-        view._11 = view._44 = 1;
-        view._22 = view._33 = -1;
-        view._41 = -2.0f * cx;
-        view._42 = 2.0f * cy;
-        view._43 = height * cotangent;
-        GfxMatrix projection{};
-        projection._11 = cotangent * raster_viewport.Height / raster_viewport.Width;
-        projection._22 = cotangent;
-        projection._33 = 20000.0f / 19998.0f;
-        projection._34 = 1;
-        projection._43 = -2.0f * projection._33;
-        // 4548e0 binds the stored projection. Its separate XY shake goes to
-        // 47dce0's screen-space vertices; 480160 submits XYZ geometry.
-        gfx_set_viewport(&raster_viewport);
-        set_matrix(GfxView, view);
-        set_matrix(GfxProjection, projection);
-        draw_world_quad(anchor);
-        gfx_set_viewport(&previous_viewport);
-        set_matrix(GfxView, previous_view);
-        set_matrix(GfxProjection, previous_projection);
-    } else draw_world_quad(anchor);
+    draw_world_quad(anchor);
     manager->draw_count++;
     if(render_type==0xf)gfx_set_fog(false);
 }

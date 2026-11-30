@@ -220,12 +220,12 @@ bool gfx_init(void* native_window) {
     HRESULT hr = g_d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
         D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &g_dev);
     if (SUCCEEDED(hr)) {
-        // 原ccfa0是跨Present保留的场景surface，458480暂停底图从这里取图。
-        create_scene_surface();
-        gfx_initialize_anm_state(); // 473df0 -> 47409e -> 4740d0
         g_d3dx = LoadLibraryA("d3dx9_43.dll");
         g_load_surface = reinterpret_cast<LoadSurfaceFromSurface>(
             GetProcAddress(g_d3dx, "D3DXLoadSurfaceFromSurface"));
+        // 原ccfa0是跨Present保留的场景surface，458480暂停底图从这里取图。
+        create_scene_surface();
+        gfx_initialize_anm_state(); // 473df0 -> 47409e -> 4740d0
     }
     return SUCCEEDED(hr);
 }
