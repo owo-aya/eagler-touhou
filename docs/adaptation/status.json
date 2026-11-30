@@ -5393,7 +5393,7 @@
       "game": "th18",
       "variant": "normal",
       "directory": "ports/th18",
-      "sourceDigest": "9070b9404dcafd1307341725f8931cbc177518eda21e29ab19ced19d3f0257f4",
+      "sourceDigest": "d604054609a37fbc74e42c6e48ad215cc8a37de5a70bae75cc83dae382c84a65",
       "sourceSelection": "cmake-declaration-union",
       "dependencies": [],
       "translationUnits": 128,
