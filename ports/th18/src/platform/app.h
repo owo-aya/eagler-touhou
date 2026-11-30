@@ -16,3 +16,6 @@ void platform_set_display_mode(int mode); // 456ec8: apply at the next outer-loo
 struct SDL_Window;
 SDL_Window* platform_sdl_window();
 #endif
+#ifdef __EMSCRIPTEN__
+bool platform_web_high_refresh();
+#endif

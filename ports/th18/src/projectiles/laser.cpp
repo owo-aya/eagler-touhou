@@ -233,12 +233,14 @@ float integer_stack_word(size_t value) {
 }
 
 // T is the original ESP before 401355. Each caller aligns T - stack_bytes
-// down to 16. Use the 60 Hz raster-wait layout (T mod 16 = 12) for the
-// simulated stack. Changing the display cadence must not move ECL637's slots.
+// down to 16. The raster-wait caller and the direct QPC caller leave the
+// ECL637 slots at different offsets from the same aligned cancellation frame.
 int border_cancel_depth(int stack_bytes) {
     if(stack_bytes==0)return 0;
-    const int aligned=(stack_bytes+15-12)&~15;
-    return aligned+16;
+    const bool raster=gfx_raster_wait();
+    const int scheduler_remainder=raster?12:4;
+    const int aligned=(stack_bytes+15-scheduler_remainder)&~15;
+    return aligned+(raster?16:0);
 }
 
 int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect,int aligned_depth=0) {
