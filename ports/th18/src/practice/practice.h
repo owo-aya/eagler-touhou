@@ -19,6 +19,8 @@ struct PracticeSettings {
 };
 
 const PracticeSettings* practice_settings();
+void practice_set_enabled(bool on);
+bool practice_enabled();
 void practice_restore(const PracticeSettings& settings);
 void practice_clear();
 void practice_apply_ecl(ecl::EclResource& resource);

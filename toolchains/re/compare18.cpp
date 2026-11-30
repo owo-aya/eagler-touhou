@@ -26,6 +26,7 @@ struct Options {
     bool display_60hz = false;
     bool export_replay_frames = false;
     bool candidate_trace_only = false;
+    bool candidate_thprac = false;
     std::vector<InputStep> steps;
 };
 struct Hook { uint32_t address; uint8_t byte; ComparePhase phase; };
@@ -1460,6 +1461,7 @@ int run() {
     if (!options.candidate_trace_only) launch(original.process, options.original, L"", true);
     launch(candidate, options.candidate, L"--compare-ipc " + std::to_wstring(pid) +
         (options.display_60hz ? L" --display-60hz" : L"") +
+        (options.candidate_thprac ? L" --thprac" : L"") +
         L" --game-dir \"" + options.game + L"\" --user-dir \"" + options.candidate_user + L"\"", false);
     if (options.candidate_trace_only)
         std::printf("START candidate_pid=%lu; waiting for title input readiness\n", candidate.dwProcessId);
@@ -1667,6 +1669,7 @@ int wmain(int argc, wchar_t** argv) {
                 "--offscreen places both game windows below every monitor instead of side by side; they stay restored.\n"
                 "--export-replay-frames streams decoded FrameEnd rows to the replay-verifier until ReplayEnd.\n"
                 "--candidate-trace-only --game-dir DIR captures only the reconstructed game's existing IPC stream.\n"
+                "--candidate-thprac enables thprac in the reconstructed game.\n"
                 "--observe continues after differences, printing the first raw difference and paired progress;\n"
                 "exact fields and pre-restore observations are retained. Exit 1 means a raw difference occurred.");
             return 0;
@@ -1687,6 +1690,7 @@ int wmain(int argc, wchar_t** argv) {
         else if (arg == L"--display-60hz") options.display_60hz = true;
         else if (arg == L"--export-replay-frames") options.export_replay_frames = true;
         else if (arg == L"--candidate-trace-only") options.candidate_trace_only = true;
+        else if (arg == L"--candidate-thprac") options.candidate_thprac = true;
         else if (arg == L"--game-dir") options.game = argv[++i];
     }
     if (options.original.empty() || options.candidate.empty() || options.original_user.empty() || options.candidate_user.empty()) {

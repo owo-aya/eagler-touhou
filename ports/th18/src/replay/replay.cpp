@@ -281,6 +281,7 @@ ReplayPractice read_practice_block(const void* file, size_t size, const ReplayIn
 
 void select_practice(const ReplayPractice& practice) {
     current_practice = practice;
+    current_practice.border_xy = practice.border_xy.value_or(practice_enabled());
     if (practice.run) practice_restore(*practice.run);
     else practice_clear();
 }
@@ -431,6 +432,9 @@ void replay_suspend_stage_tasks() {
 
 void replay_close() {
     replay_release_tasks();
+#if TH18_THPRAC
+    current_practice = {};
+#endif
     for (auto& stage : g_stages) stage = ReplayStage{};
     g_decoded.reset();
     g_info = ReplayInfo{};
@@ -521,7 +525,7 @@ void replay_enter_selected_stage(int stage) {
 void replay_begin_record(const ConfigBlob& config) {
     replay_close();
 #if TH18_THPRAC
-    current_practice = {};
+    current_practice.border_xy = practice_enabled();
     if (const auto* settings = practice_settings()) current_practice.run = *settings;
 #endif
     g_mode = ReplayMode::Record;
@@ -539,6 +543,14 @@ void replay_begin_record(const ConfigBlob& config) {
 }
 
 ReplayMode replay_mode() { return g_mode; }
+
+bool replay_uses_thprac_border_xy() {
+#if TH18_THPRAC
+    return current_practice.border_xy.value_or(false);
+#else
+    return false;
+#endif
+}
 bool replay_stage_ready() { return g_ready; }
 const ReplayInfo& replay_info() { return g_mode==ReplayMode::Playback && !g_owner_present?g_preview_info:g_info; }
 bool replay_has_stage(int32_t stage) { return g_mode==ReplayMode::Playback && !g_owner_present?g_preview_present[stage]:g_stages[stage].present; }
@@ -890,7 +902,7 @@ void replay_save(int32_t slot, const char* name, bool partial) {
     append_user(file, 0, text);
     append_user(file, 1, "\x83\x52\x83\x81\x83\x93\x83\x67\x82\xf0\x8f\x91\x82\xaf\x82\xdc\x82\xb7");
 #if TH18_THPRAC
-    if (current_practice.run || current_practice.hidden_koishi) {
+    if (replay_uses_thprac_border_xy() || current_practice.run || current_practice.hidden_koishi) {
         const auto json = write_prac_param(current_practice);
         append_user(file, 0x43415250, json.c_str());
     }

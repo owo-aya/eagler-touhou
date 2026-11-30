@@ -99,6 +99,7 @@ void replay_close();
 void replay_release_tasks(); // 461ad0 removes the old Replay owner's A11/A23/B4d.
 void replay_suspend_stage_tasks(); // 4435de retains A11, disabling only A23/B4d.
 ReplayMode replay_mode();
+bool replay_uses_thprac_border_xy();
 // A0x11 readiness is independent of the session's GUI/STD start clock.
 bool replay_stage_ready();
 uint32_t replay_compare_frame();

@@ -28,6 +28,7 @@
 #include "resources/dat.h"
 #include "replay/replay.h"
 #include "storage/storage.h"
+#include "practice/practice.h"
 #include "gameplay/score_data.h"
 #include "stage/stage.h"
 #include "stage/session.h"
@@ -171,7 +172,9 @@ void save_window_position() {
 
 void resolve_dirs(int argc,char** argv) {
     std::string game_dir=SDL_GetBasePath(),user_dir=game_dir;
-    for(int i=1;i+1<argc;++i) {
+    for(int i=1;i<argc;++i) {
+        if(std::strcmp(argv[i],"--thprac")==0) { practice_set_enabled(true); continue; }
+        if(i+1==argc)break;
         if(std::strcmp(argv[i],"--game-dir")==0)game_dir=argv[++i];
         else if(std::strcmp(argv[i],"--user-dir")==0)user_dir=argv[++i];
 #ifdef __EMSCRIPTEN__
