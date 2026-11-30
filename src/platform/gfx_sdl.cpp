@@ -22,6 +22,7 @@
 #include <SDL3/SDL_opengl_glext.h>
 #endif
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -97,7 +98,7 @@ GfxRect scissor;
 enum Uniform {
     World,View,Projection,TextureMatrix,Viewport,Transformed,TextureTransform,
     FogEnabled,FogRange,FogStart,FogEnd,FogColor,HasTexture,Factor,
-    ColorOp,ColorArg1,ColorArg2,AlphaOp,AlphaArg1,AlphaArg2,AlphaTest,AlphaRef,UniformCount
+    ColorOp,ColorArg1,ColorArg2,AlphaOp,AlphaArg1,AlphaArg2,AlphaTest,AlphaThreshold,UniformCount
 };
 GLint uniforms[UniformCount];
 
@@ -290,6 +291,51 @@ GLuint framebuffer(Texture* texture) {
         pFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture->id,0);
     }
     return texture->framebuffer;
+}
+
+// TH18 uses D3DCMP_GREATEREQUAL with an A8 reference of 1. Find the first
+// fragment alpha that this context actually stores as a nonzero RGBA8 byte.
+float measure_alpha_threshold() {
+    constexpr int samples=256;
+    const GLuint vertex=compile_shader(GL_VERTEX_SHADER,R"GLSL(
+void main() {
+    vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
+    gl_Position=vec4(p*2.0-1.0,0.0,1.0);
+})GLSL");
+    const GLuint fragment=compile_shader(GL_FRAGMENT_SHADER,R"GLSL(
+uniform int lowerBits,stepBits;
+out vec4 pixel;
+void main() {
+    int bits=lowerBits+(int(gl_FragCoord.x)+1)*stepBits;
+    pixel=vec4(0.0,0.0,0.0,intBitsToFloat(bits));
+})GLSL");
+    const GLuint probe=pCreateProgram();
+    pAttachShader(probe,vertex);pAttachShader(probe,fragment);pLinkProgram(probe);
+    pUseProgram(probe);
+    const GLint lower_uniform=pGetUniformLocation(probe,"lowerBits");
+    const GLint step_uniform=pGetUniformLocation(probe,"stepBits");
+    Texture* target=create_texture(samples,1,GfxArgb8888);
+    bind_framebuffer(GL_FRAMEBUFFER,framebuffer(target));
+    glViewport(0,0,samples,1);
+
+    // Positive float bit patterns are ordered. Each strip narrows the interval
+    // (lower, upper] by a factor of 256, down to adjacent representable floats.
+    int lower=0,upper=std::bit_cast<int>(1.0f/255.0f);
+    GLubyte pixels[samples*4];
+    while(upper-lower>1) {
+        const int step=(upper-lower+samples-1)/samples;
+        pUniform1i(lower_uniform,lower);pUniform1i(step_uniform,step);
+        glDrawArrays(GL_TRIANGLES,0,3);
+        glReadPixels(0,0,samples,1,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        int first=0;
+        while(first<samples-1 && pixels[4*first+3]==0)++first;
+        lower+=first*step;
+        upper=std::min(upper,lower+step);
+    }
+    bind_framebuffer(GL_FRAMEBUFFER,0);
+    gfx_release_texture(target);
+    pDeleteShader(vertex);pDeleteShader(fragment);pDeleteProgram(probe);
+    return std::bit_cast<float>(upper);
 }
 
 void attach_depth(GLenum target,Texture* texture,Depth* depth) {
@@ -532,19 +578,21 @@ bool gfx_init(void* hwnd) {
         "colorOp","colorArg1","colorArg2","alphaOp","alphaArg1","alphaArg2","alphaTest","alphaThreshold"};
     for(int i=0;i<UniformCount;++i)uniforms[i]=pGetUniformLocation(program,names[i]);
     pGenBuffers(1,&vertices);pGenVertexArrays(1,&vertex_array);
+    pBindVertexArray(vertex_array);
     stream_has_world_quad=false;
 #ifdef __EMSCRIPTEN__
     draw_uniforms = {}; // Relinking resets GL uniforms, including undrawn matrix slots, to zero.
     raster={};
     read_framebuffer=draw_framebuffer=0;
-    pUseProgram(program);
-    pBindVertexArray(vertex_array);
     enabled_attributes=0;
     active_texture=active_array_buffer=0;
     stream_stride=0;
     pVertexAttrib4f(1,1,1,1,1);
 #endif
     glDisable(GL_DITHER);glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_PACK_ALIGNMENT,1);
+    const float alpha_threshold=measure_alpha_threshold();
+    pUseProgram(program);
+    pUniform1f(uniforms[AlphaThreshold],alpha_threshold);
     x87_set_control(0x007f); // Original D3D CreateDevice changes the main thread's x87 control.
     create_scene();reset_state();
     return true;
@@ -1149,13 +1197,6 @@ void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_
     integer_uniform(AlphaArg1,texture_stage[GfxAlphaArgument1]);
     integer_uniform(AlphaArg2,texture_stage[GfxAlphaArgument2]);
     integer_uniform(AlphaTest,render_state[GfxAlphaTest]!=0);
-    if(uniform_changed(AlphaRef,render_state[GfxAlphaReference])) {
-        // Match the retail capture on the D3D9 hardware rasterizer: truncate
-        // to 12 fractional bits, then round to A8 with ties down.
-        const float reference=float(render_state[GfxAlphaReference]);
-        const float first_step=std::floor((reference-0.5f)*4096.0f/255.0f)+1.0f;
-        pUniform1f(uniforms[AlphaRef],first_step/4096.0f);
-    }
 #ifdef __EMSCRIPTEN__
     draw_uniforms.initialized=true;
 #endif
