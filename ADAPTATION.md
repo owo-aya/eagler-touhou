@@ -103,7 +103,7 @@
 | REPLAY-04 | [扩展格式与版本](../../docs/adaptation/storage.md#replay-04) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | REPLAY-05 | [Replay 文件管理](../../docs/adaptation/storage.md#replay-05) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | REPLAY-06 | [回放与实时输入隔离](../../docs/adaptation/storage.md#replay-06) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
-| REPLAY-07 | [回放独立于显示刷新率](../../docs/adaptation/storage.md#replay-07) | 检查失败 | 普通 XYZ 复现日文原版在两种调度下的差异。灵梦 Extra 13896 在 60 Hz 和 150 Hz 有不同的六符选边和总擦弹。[G38、G56 实测](../../archive/th18-normal-20261130/README.md#按原版刷新率分别核对) |
+| REPLAY-07 | [回放独立于显示刷新率](../../docs/adaptation/storage.md#replay-07) | 检查失败 | 普通 XYZ 复现日文原版在两种调度下的差异。咲夜 Extra 13759 与灵梦 Extra 13896 的六符选边和总擦弹随刷新率改变。[G38、G56 实测](../../archive/th18-normal-20261130/README.md#按原版刷新率分别核对) |
 | SAVE-01 | [已声明的存储根](../../docs/adaptation/storage.md#save-01) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | SAVE-02 | [用户文件允许范围](../../docs/adaptation/storage.md#save-02) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
 | SAVE-03 | [明确持久化时机](../../docs/adaptation/storage.md#save-03) | 待核对 | normal：按本项步骤执行，结果写入验证记录 |
