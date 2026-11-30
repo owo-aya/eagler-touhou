@@ -1,7 +1,9 @@
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include "core/app.h"
 #include "core/rng.h"
@@ -18,6 +20,7 @@
 #include "presentation/trophy.h"
 #include "presentation/anm.h"
 #include "presentation/text.h"
+#include "resources/dat.h"
 #include "platform/gfx.h"
 #include "platform/app.h"
 #include "stage/background.h"
@@ -31,7 +34,56 @@ static void reset_app_context() {
     std::construct_at(&g_app);
 }
 static AppWorker g_worker;
+static AppWorker g_snapshot_worker;
 static std::recursive_mutex g_worker_lock;
+
+namespace {
+struct ScreenSnapshot {
+    char path[600];
+    uint32_t width,height;
+    std::vector<uint32_t> pixels;
+};
+
+unsigned write_snapshot(void* context) {
+    std::unique_ptr<ScreenSnapshot> shot(static_cast<ScreenSnapshot*>(context));
+    const uint32_t width=shot->width,height=shot->height;
+    const uint32_t row_bytes=width*3,padding=(4-row_bytes%4)%4;
+    std::vector<uint8_t> bmp(54+row_bytes*height+padding);
+    auto put=[&](size_t offset,auto value) {std::memcpy(bmp.data()+offset,&value,sizeof(value));};
+    bmp[0]='B';bmp[1]='M';
+    // 453f40 counts a spare byte per row in bfSize. 454190 writes only BGR pixels.
+    put(2,uint32_t(54+(row_bytes+padding+1)*height));
+    put(10,uint32_t(54));put(14,uint32_t(40));
+    put(18,width);put(22,height);put(26,uint16_t(1));put(28,uint16_t(24));
+    uint8_t* out=bmp.data()+54;
+    for(uint32_t y=height;y>0;--y) {
+        const uint32_t* row=shot->pixels.data()+(y-1)*width;
+        for(uint32_t x=0;x<width;++x,out+=3)std::memcpy(out,&row[x],3);
+    }
+    file_write(shot->path,bmp.data(),bmp.size());
+    return 0;
+}
+}
+
+void app_save_requested_snapshot() {
+    if(!(input_state().pressed&ACTION_SNAPSHOT))return;
+    storage_create_snapshot_directory();
+    auto shot=std::make_unique<ScreenSnapshot>();
+    for(unsigned slot=0;slot<10000;++slot) {
+        char name[40];
+        std::snprintf(name,sizeof(name),"snapshot/th18_%03u.bmp",slot);
+        storage_user_path(shot->path,sizeof(shot->path),name);
+        if(file_exists(shot->path))continue;
+        // 473360 chooses the name before 453f40 waits for the preceding writer.
+        app_join_worker(g_snapshot_worker);
+        shot->width=uint32_t(640*gfx_render_scale());
+        shot->height=uint32_t(480*gfx_render_scale());
+        shot->pixels.resize(size_t(shot->width)*shot->height);
+        if(gfx_read_scene(shot->pixels.data(),shot->width,shot->height)==0)
+            app_start_worker(g_snapshot_worker,write_snapshot,shot.release());
+        return;
+    }
+}
 
 void app_join_worker(AppWorker& worker) {
     if (worker.thread.joinable()) {
@@ -269,6 +321,7 @@ static void destroy_title(AppContext* app) {
 void app_context_shutdown() {
     if ((g_app.runtime_flags & 0x180) == 0) g_app.runtime_flags |= 0x80;
     app_join_worker();
+    app_join_worker(g_snapshot_worker);
     platform_set_frame_wait_slot(0); // 453c70
     g_app.next_state = 0x11;
     achievement_notice_shutdown(); // 453c70: notice owner outlives individual title menus.

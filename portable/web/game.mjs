@@ -55,6 +55,7 @@ async function initialize(callbacks = {}) {
   fs.mount(runtime.IDBFS, {autoPersist: true}, saveRoot);
   await syncSaves(true);
   fs.mkdirTree(saveRoot + '/replay');
+  fs.mkdirTree(saveRoot + '/snapshot');
   return runtime;
 }
 
