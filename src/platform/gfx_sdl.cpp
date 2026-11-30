@@ -604,18 +604,17 @@ void gfx_set_display_mode(bool,int width,int height) {
     if(width)presentation_width=width;
     if(height)presentation_height=height;
     const auto& cfg = storage_config();
+    // 473e69/473d36: original eligibility for the raster-wait caller.
+    raster_wait = cfg.data[0x48] == 0 && cfg.data[0x4d] == 2;
 #ifdef __EMSCRIPTEN__
-    // The simulation runs on its 60 Hz clock. RAF controls presentation only.
-    const bool sixty_hz = true;
     interval_one = false;
 #else
     const auto* desktop = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(platform_sdl_window()));
     const bool sixty_hz = compare_display_refresh(static_cast<int>(desktop->refresh_rate)) == 60;
     interval_one = !compare_enabled() && cfg.data[0x4d] != 3 && sixty_hz;
     SDL_GL_SetSwapInterval(interval_one ? 1 : 0);
+    raster_wait = raster_wait && sixty_hz;
 #endif
-    // 473e69/473d36: this also selects the native frame layout for laser cancellation.
-    raster_wait = cfg.data[0x48] == 0 && cfg.data[0x4d] == 2 && sixty_hz;
     reset_pending=true;
 }
 bool gfx_ready() {
@@ -1057,7 +1056,13 @@ void gfx_present() {
     SDL_GL_SwapWindow(platform_sdl_window());
 #endif
 }
-bool gfx_raster_wait() {return raster_wait;}
+bool gfx_raster_wait() {
+#ifdef __EMSCRIPTEN__
+    return raster_wait && !platform_web_high_refresh();
+#else
+    return raster_wait;
+#endif
+}
 bool gfx_present_interval_one() {return interval_one;}
 void gfx_wait_vblank() {} // SDL swap interval owns the portable presentation wait.
 float gfx_render_scale() {return render_scale;}
