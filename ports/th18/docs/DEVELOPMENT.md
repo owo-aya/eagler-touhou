@@ -1,6 +1,6 @@
 # TH18 开发与验收
 
-TH18 使用 `ports/th18` 的 `normal` 构建。Launcher 普通版编入可选的 thprac。百百世六符默认使用原版 60 Hz 的 XYZ 选边，启用 thprac 的局使用 XY。回放优先采用录像内明确的规则。SDK、原版 DATA、字体和各端启动选项见[本作 README](../README.md)。
+TH18 使用 `ports/th18` 的 `normal` 构建。Launcher 普通版编入可选的 thprac。百百世六符默认使用原版 XYZ 选边，激光消除写入的位置取决于原版使用光栅等待还是 QPC 调度。启用 thprac 的局使用 XY。回放优先采用录像内明确的规则。SDK、原版 DATA、字体和各端启动选项见[本作 README](../README.md)。
 
 从仓库根目录检查当前源码和构建输入：
 

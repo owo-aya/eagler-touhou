@@ -197,7 +197,9 @@ void resolve_dirs(int argc,char** argv) {
 namespace {
 touhou::sdl::FrameCadence cadence;
 bool reset_browser_clock = true;
+bool title_high_refresh;
 }
+bool platform_web_high_refresh() {return title_high_refresh;}
 #endif
 
 extern "C" SDL_AppResult SDL_AppEvent(void*,SDL_Event* event) {
@@ -380,7 +382,12 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
     if(callback_interval>0 && callback_interval<0.05)
         display_interval+=(callback_interval-display_interval)*0.125;
     else display_interval=step;
-    const bool smooth=!workbench_clock && display_interval<step*0.90 && skip==0 &&
+    const bool high_refresh=display_interval<step*0.90;
+    // SDL's browser display mode has no refresh-rate field. Observe the
+    // regular title loop before replay playback can take over the clock.
+    // Slow game frames and fast manual replay steps cannot change the layout.
+    if (!workbench_clock && app_context()->state==4 && high_refresh) title_high_refresh=true;
+    const bool smooth=!workbench_clock && high_refresh && skip==0 &&
         !EM_ASM_INT({ return !!Module['eaglerOptions']?.limitPresentationTo60; });
     steps_due = workbench_clock ? 1 : cadence.advance(callback_interval);
     last_clock = now;
