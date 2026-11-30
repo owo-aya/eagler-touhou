@@ -78,6 +78,10 @@ EclBorderStackWords& ecl_border_stack() {
     if (frame != now) {
         frame = now;
         words = {};
+        // At this depth the original input poll precedes the game's laser
+        // writes. Use a reference world-Z scale for each scheduler's slot.
+        // Nested ECL dispatch runs below the input frame and has its own words.
+        words.far_z = gfx_raster_wait() ? 0x1p-138f : 0x1p-74f;
     }
     return words;
 }
@@ -1469,11 +1473,12 @@ static void enemy_drop_items(Enemy& e) {
 // Relative to 430d40's ESP before dispatch, ECL637 reads far/near/direction Z
 // at -80h/-74h/-68h on both schedulers. LeaveCriticalSection at 4888d8
 // overwrites near and direction. The shorter ECL315 frame (43a1c6) reaches
-// direction only. System-owned words are represented by zero.
+// direction only. The reference scale models the observed positive Z term
+// together with the input-poll word. It is a numeric guest value.
 static void overwrite_ecl_anm_lock_words(bool writes_near_z) {
     auto& words = ecl_border_stack();
     if (writes_near_z) words.near_z = 0;
-    words.direction_z = 0;
+    words.direction_z = 0x1p111f;
 }
 
 static float enemy_death_effect(Enemy& e, bool from_ecl561) {
