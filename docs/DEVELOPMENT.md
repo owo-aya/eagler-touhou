@@ -1,6 +1,6 @@
 # TH18 开发与验收
 
-TH18 使用 `ports/th18` 的 `normal` 构建。SDK、原版 DATA、字体和独立运行入口见[本作 README](../README.md)。Launcher 的普通版构建编入 thprac。独立纯原版构建保留 XYZ 激光选边策略，编入 thprac 的构建使用 XY 策略。
+TH18 使用 `ports/th18` 的 `normal` 构建。Launcher 普通版编入可选的 thprac。百百世六符默认使用原版 60 Hz 的 XYZ 选边，启用 thprac 的局使用 XY。回放优先采用录像内明确的规则。SDK、原版 DATA、字体和各端启动选项见[本作 README](../README.md)。
 
 从仓库根目录检查当前源码和构建输入：
 

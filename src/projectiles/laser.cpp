@@ -19,6 +19,7 @@
 #include "presentation/msg.h"
 #include "presentation/sound.h"
 #include "projectiles/bullet_types.h"
+#include "replay/replay.h"
 #include "stage/enemy.h"
 #include "stage/session.h"
 #include "stage/stage.h"
@@ -232,14 +233,12 @@ float integer_stack_word(size_t value) {
 }
 
 // T is the original ESP before 401355. Each caller aligns T - stack_bytes
-// down to 16. The direct WinMain scheduler has T eight bytes higher, which
-// moves ECL637's aligned frame by 16. Express both layouts against its slots.
+// down to 16. Use the 60 Hz raster-wait layout (T mod 16 = 12) for the
+// simulated stack. Changing the display cadence must not move ECL637's slots.
 int border_cancel_depth(int stack_bytes) {
     if(stack_bytes==0)return 0;
-    const bool raster=gfx_raster_wait();
-    const int scheduler_remainder=raster?12:4;
-    const int aligned=(stack_bytes+15-scheduler_remainder)&~15;
-    return aligned+(raster?16:0);
+    const int aligned=(stack_bytes+15-12)&~15;
+    return aligned+16;
 }
 
 int cancel_axis(Laser& l,float x,float y,float a,float b,float angle,int kind,bool rectangle,int respect,int aligned_depth=0) {
@@ -1022,12 +1021,8 @@ void spawn_extra_border_enemies(int effect,bool from_ecl637) {
         // 43a2b0 uses x87 FSINCOS here, separately from 404080's double trig.
         polar(object->angle,1.0f,direction);
         const float xy=(far_point[1]-object->y)*direction[1]+(far_point[0]-object->x)*direction[0];
-        // thprac THMainHook omits the Z term in both Momoyo spell 6 callbacks.
-#if TH18_THPRAC
-        const float dot = xy;
-#else
-        const float dot = xy + (words.far_z - object->z) * words.direction_z;
-#endif
+        // thprac omits only the Z contribution to the endpoint decision.
+        const float dot = replay_uses_thprac_border_xy() ? xy : xy + (words.far_z - object->z) * words.direction_z;
         const float* selected=near_point;
         if(dot>=1.0f) {
             selected=far_point;

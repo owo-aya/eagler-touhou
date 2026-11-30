@@ -195,7 +195,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         await install(m.resources);
         options = {...m.options, touchSensitivity: Math.max(100, Math.min(300, Number(m.options?.touchSensitivity) || 100))};
         runtime.eaglerOptions = options;
-        await practice.configure(runtime, {...options, thpracEnabled: options.thpracEnabled && !options.replayViewer});
+        await practice.configure(runtime, options);
         runtime._th18_touch_config(!!options.touchEnabled,
           Math.max(0, ['touch', 'touch-unlimited', 'joystick', 'joystick-free'].indexOf(options.touchMovementMode)),
           options.touchSensitivity, options.touchFocusMode === 'two-finger',

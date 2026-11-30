@@ -21,6 +21,7 @@
 #include "resources/dat.h"
 #include "replay/replay.h"
 #include "storage/storage.h"
+#include "practice/practice.h"
 #include "gameplay/score_data.h"
 #include "stage/stage.h"
 #include "stage/session.h"
@@ -171,11 +172,13 @@ void resolve_dirs(char* game_dir, size_t game_cap, char* user_dir, size_t user_c
     if (argv == nullptr) {
         return;
     }
-    for (int i = 1; i + 1 < argc; ++i) {
-        if (wcscmp(argv[i], L"--game-dir") == 0) {
-            to_ansi(argv[i + 1], game_dir, game_cap);
-        } else if (wcscmp(argv[i], L"--user-dir") == 0) {
-            to_ansi(argv[i + 1], user_dir, user_cap);
+    for (int i = 1; i < argc; ++i) {
+        if (wcscmp(argv[i], L"--thprac") == 0) {
+            practice_set_enabled(true);
+        } else if (i + 1 < argc && wcscmp(argv[i], L"--game-dir") == 0) {
+            to_ansi(argv[++i], game_dir, game_cap);
+        } else if (i + 1 < argc && wcscmp(argv[i], L"--user-dir") == 0) {
+            to_ansi(argv[++i], user_dir, user_cap);
         }
     }
     LocalFree(argv);

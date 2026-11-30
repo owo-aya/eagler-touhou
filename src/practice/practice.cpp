@@ -19,10 +19,8 @@
 namespace {
 PracticeSettings thPracParam;
 bool active;
-#if TH18_THPRAC
-#ifdef __EMSCRIPTEN__
 bool enabled;
-#endif
+#if TH18_THPRAC
 struct SectionInfo {
     int stage, difficulties, last_phase;
     bool dialogue, boss_music;
@@ -81,6 +79,8 @@ using std::pair;
 const PracticeSettings* practice_settings() {
     return active ? &thPracParam : nullptr;
 }
+void practice_set_enabled(bool on) { enabled = TH18_THPRAC && on; }
+bool practice_enabled() { return enabled; }
 void practice_clear() {
     active = false;
 }
@@ -178,7 +178,7 @@ void practice_apply_resources() {
 
 #if defined(__EMSCRIPTEN__) && TH18_THPRAC
 extern "C" EMSCRIPTEN_KEEPALIVE void th18_practice_enabled(int on) {
-    enabled = on != 0;
+    practice_set_enabled(on != 0);
 }
 extern "C" EMSCRIPTEN_KEEPALIVE int th18_practice_start(int stage, int section, int player, int difficulty,
                                                         int life, int life_fragment, int bomb, int bomb_fragment,
