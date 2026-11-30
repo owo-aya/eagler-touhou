@@ -278,7 +278,7 @@ uint32_t input_sample_device() {
         if (keyboard[VK_NUMPAD9] & 0x80) bits |= ACTION_UP | ACTION_RIGHT;
         if (keyboard[VK_RETURN] & 0x80) bits |= ACTION_MENU_OK;
         if ((keyboard['R'] | keyboard[VK_END]) & 0x80) bits |= 0x200000;
-        if ((keyboard['P'] | keyboard[VK_HOME]) & 0x80) bits |= 0x40000;
+        if ((keyboard['P'] | keyboard[VK_HOME]) & 0x80) bits |= ACTION_SNAPSHOT;
         if (bits != previous) g_device = 2;
     }
     previous = bits;

@@ -16,6 +16,7 @@ enum : uint32_t {
     ACTION_MENU_CANCEL = 0x0100,
     ACTION_CARD = 0x0400,   // C
     ACTION_CARD_CYCLE = 0x0800, // D
+    ACTION_SNAPSHOT = 0x40000, // P / Home
     ACTION_MENU_OK = 0x80000,
 };
 

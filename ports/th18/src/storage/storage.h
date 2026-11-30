@@ -21,6 +21,7 @@ struct ConfigBlob {
 void storage_set_user_dir(const char* dir);
 const char* storage_user_dir();
 const char* storage_user_path(char* buf, size_t cap, const char* name);
+void storage_create_snapshot_directory();
 void storage_set_game_dir(const char* dir);
 const char* storage_game_dir();
 

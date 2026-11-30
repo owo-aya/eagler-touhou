@@ -424,7 +424,7 @@ extern "C" SDL_AppResult SDL_AppIterate(void*) {
             // read @R1; the queued stage-clear capture reads the final composite.
             const bool omit_composite = tick + 1 < steps_due && !smooth && skip == 0 &&
                 app->state == 7 && app->next_state == 7 && session && !paused &&
-                gfx_game_surfaces_prepared() && !anm_copy_pending();
+                gfx_game_surfaces_prepared() && !anm_copy_pending() && !(input_state().pressed&ACTION_SNAPSHOT);
             web_presentation::begin(smooth,scene_changed,omit_composite);
             prior_state=app->state;prior_stage=app->current_stage;prior_session=session;prior_paused=paused;
 #endif

@@ -1954,6 +1954,7 @@ void anm_process_copy_requests() {
         }
         request.resource_index=-1;
     }
+    app_save_requested_snapshot(); // 4732fa, after the four ANM copy slots and before Present.
 }
 
 static void set_vm_label(AnmVm* vm, int label)

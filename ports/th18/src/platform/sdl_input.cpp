@@ -222,7 +222,7 @@ uint32_t input_sample_device() {
         if(key_down(0x69))bits|=ACTION_UP|ACTION_RIGHT;
         if(key_down(13))bits|=ACTION_MENU_OK;
         if(key_down('R')||key_down(35))bits|=0x200000;
-        if(key_down('P')||key_down(36))bits|=0x40000;
+        if(key_down('P')||key_down(36))bits|=ACTION_SNAPSHOT;
         if(bits!=previous)device=2;
     }
     previous=bits;
