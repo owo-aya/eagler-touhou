@@ -5,7 +5,7 @@ import {createNativeLocalReplay} from './local-replay.mjs';
 
 const protocol = 'eagler-touhou/1';
 const game = 'th18';
-const userFile = /^(?:scoreth18(?:bak)?\.dat|th18\.cfg|replay\/th18_(?:\d{2}|ud[^./\\]{0,4})\.rpy)$/iu;
+const userFile = /^(?:scoreth18(?:bak)?\.dat|th18\.cfg|replay\/th18_(?:\d{2}|ud[^./\\]{0,4})\.rpy|snapshot\/th18_\d{3,4}\.bmp)$/iu;
 
 function savePath(name) {
   if (typeof name !== 'string') throw new Error('Missing save path');
@@ -218,7 +218,7 @@ export async function attachLauncher({query, canvas, initialize, run, showFailur
         return workbench.command(m);
       case 'list': {
         const files = [];
-        for (const prefix of ['', 'replay/']) {
+        for (const prefix of ['', 'replay/', 'snapshot/']) {
           for (const name of fs.readdir(saveRoot + '/' + prefix)) {
             const path = prefix + name;
             if (!userFile.test(path)) continue;

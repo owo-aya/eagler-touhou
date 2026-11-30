@@ -214,6 +214,7 @@ void storage_set_user_dir(const char* dir) {
     std::filesystem::create_directories(g_user_dir,error);
     std::filesystem::create_directories(replay_dir,error);
 #endif
+    storage_create_snapshot_directory();
 }
 
 const char* storage_user_dir() { return g_user_dir; }
@@ -221,6 +222,17 @@ const char* storage_user_dir() { return g_user_dir; }
 const char* storage_user_path(char* buf, size_t cap, const char* name) {
     std::snprintf(buf, cap, "%s/%s", g_user_dir, name);
     return buf;
+}
+
+void storage_create_snapshot_directory() {
+    char path[600];
+    storage_user_path(path,sizeof(path),"snapshot");
+#ifdef TH18_SDL
+    SDL_CreateDirectory(path);
+#else
+    std::error_code error;
+    std::filesystem::create_directory(path,error);
+#endif
 }
 
 bool storage_config_load(ConfigBlob& out) {

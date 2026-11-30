@@ -47,7 +47,7 @@ enum GfxBlendFactor : uint32_t {
 enum GfxBlendEquation : uint32_t {GfxBlendAdd=1,GfxBlendReverseSubtract=3,GfxBlendMin=4,GfxBlendMax=5};
 enum GfxCompare : uint32_t {GfxLessEqual=4,GfxGreaterEqual=7,GfxAlways=8};
 enum GfxTextureOperation : uint32_t {GfxSelectArgument1=2,GfxSelectArgument2=3,GfxModulate=4};
-enum GfxTextureArgument : uint32_t {GfxDiffuse=0,GfxCurrent=1,GfxTexture=2};
+enum GfxTextureArgument : uint32_t {GfxDiffuse=0,GfxCurrent=1,GfxTexture=2,GfxFactor=3};
 enum GfxFogMode : uint32_t {GfxNoFog=0,GfxLinearFog=3};
 constexpr uint32_t GfxCullNone=1,GfxTextureCoordinates2=2;
 constexpr uint32_t GfxClearColor=1,GfxClearDepth=2;

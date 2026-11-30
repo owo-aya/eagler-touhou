@@ -84,6 +84,8 @@ void* window_handle;
 Texture *scene, *layer_textures[2], *bound_texture, *draw_target;
 Depth* depth_surface;
 GLuint program,vertices,vertex_array;
+unsigned char last_world_quad[4 * 5 * sizeof(float)];
+bool stream_has_world_quad;
 float render_scale=1;
 bool reset_pending,interval_one,raster_wait;
 uint32_t render_state[256],texture_stage[33],sampler[14],vertex_format;
@@ -524,6 +526,7 @@ bool gfx_init(void* hwnd) {
         "colorOp","colorArg1","colorArg2","alphaOp","alphaArg1","alphaArg2","alphaTest","alphaThreshold"};
     for(int i=0;i<UniformCount;++i)uniforms[i]=pGetUniformLocation(program,names[i]);
     pGenBuffers(1,&vertices);pGenVertexArrays(1,&vertex_array);
+    stream_has_world_quad=false;
 #ifdef __EMSCRIPTEN__
     draw_uniforms = {}; // Relinking resets GL uniforms, including undrawn matrix slots, to zero.
     raster={};
@@ -1144,7 +1147,15 @@ void gfx_draw_vertices(GfxPrimitive type,uint32_t count,const void* data,uint32_
 #endif
     {
         bind_vertex_buffer(vertices);
-        pBufferData(GL_ARRAY_BUFFER,vertex_count*stride,data,GL_STREAM_DRAW);
+        // The ANM world-sprite buffer stores XYZ and UV. Color and matrices
+        // change between draws without changing these four vertices.
+        const bool world_quad=vertex_format==(GfxPosition|GfxTextureCoordinates) &&
+            vertex_count==4 && stride==5*sizeof(float);
+        if(!world_quad || !stream_has_world_quad || std::memcmp(data,last_world_quad,sizeof(last_world_quad))) {
+            pBufferData(GL_ARRAY_BUFFER,vertex_count*stride,data,GL_STREAM_DRAW);
+            if(world_quad)std::memcpy(last_world_quad,data,sizeof(last_world_quad));
+        }
+        stream_has_world_quad=world_quad;
 #ifdef __EMSCRIPTEN__
         // Replacing the stream buffer's storage preserves its VAO pointers.
         if (stream_stride == stride && stream_format == vertex_format) {

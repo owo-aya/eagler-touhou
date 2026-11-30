@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <array>
 #include <vector>
 #include <list>
 #ifdef _WIN32
@@ -455,13 +456,25 @@ void update_world_strip(AnmVm* vm) {
 }
 
 
-struct SpriteVertex {
-    float x, y, z;
-    uint32_t color;
-    float u, v;
-};
+// 485110 fills one stream with nine anchored quads. All use the same unit UVs.
+struct WorldQuadVertex {float x,y,z,u,v;};
+constexpr auto world_quads = [] {
+    std::array<std::array<WorldQuadVertex,4>,9> quads{};
+    constexpr float offsets[] = {-128.0f,0.0f,-256.0f};
+    for(unsigned y=0;y<3;++y) for(unsigned x=0;x<3;++x) {
+        for(unsigned i=0;i<4;++i) {
+            const float u=float(i&1),v=float(i>>1);
+            quads[3*y+x][i]={offsets[x]+256.0f*u,offsets[y]+256.0f*v,0,u,v};
+        }
+    }
+    return quads;
+}();
 
-constexpr uint32_t kFvfSprite = GfxPosition | GfxVertexColor | GfxTextureCoordinates;
+void draw_world_quad(unsigned anchor) {
+    // DrawPrimitive rejects start vertices beyond the original 36-vertex buffer.
+    if(anchor<world_quads.size())
+        gfx_draw_vertices(GfxTriangleStrip,2,world_quads[anchor].data(),sizeof(WorldQuadVertex));
+}
 
 void set_matrix(GfxTransform state, const GfxMatrix& m)
 {
@@ -1687,212 +1700,59 @@ void anm_draw_vm(AnmVm* vm)
         draw_primitive_vm(vm,render_type);
         return;
     }
-    if(render_type==0xa || render_type==0x17 || render_type>=0x1d)return;
-    if((render_type==8 || render_type==0xf) && (vm->color>>24)==0 && (vm->color_alt>>24)==0)return;
-    const bool batched=g_sprite_batch.active && render_type<=3;
-    const bool background_3d = (render_type == 8 || render_type == 0xf) && gfx_anm_camera().background;
-    const void* texture = vm->texture;
-    // 481210 type15 brackets 480160 with Fog, even if its primary alpha rejects.
+    if(render_type!=8 && render_type!=0xf)return;
+    if((vm->color>>24)==0 && (vm->color_alt>>24)==0)return;
+    // 481210 brackets type 15 with fog even when the primary alpha rejects it.
     if(render_type==0xf)gfx_set_fog(true);
-    if((render_type==8 || render_type==0xf) && (vm->color>>24)==0) {
+    if((vm->color>>24)==0) {
         if(render_type==0xf)gfx_set_fog(false);
         return;
     }
-    if(!batched)flush_sprite_batch();
-    // 480160/480a50 apply this after their flags/alpha gates and pending batch.
-    if(render_type==8 || render_type==0xf || render_type==0x18 || render_type==0x19)
-        gfx_set_depth_write((vm->flags2&0x2000u)==0);
+    flush_sprite_batch();
+    gfx_set_depth_write((vm->flags2&0x2000u)==0);
+    const bool background_3d=gfx_anm_camera().background;
+    gfx_set_render_state(GfxBlend,true);
+    gfx_set_render_state(GfxLighting,false);
+    gfx_set_render_state(GfxDepthTest,background_3d);
+    gfx_set_render_state(GfxCull,GfxCullNone);
+    gfx_set_render_state(GfxTextureFactor,sprite_tint((vm->flags2&0xe0000u)?vm->color_alt:vm->color));
+    anm_apply_blend(vm);
+    gfx_set_texture(vm->texture);
+    gfx_set_texture_stage(GfxColorOperation,GfxModulate);
+    gfx_set_texture_stage(GfxColorArgument1,GfxTexture);
+    gfx_set_texture_stage(GfxColorArgument2,GfxFactor);
+    gfx_set_texture_stage(GfxAlphaOperation,GfxModulate);
+    gfx_set_texture_stage(GfxAlphaArgument1,GfxTexture);
+    gfx_set_texture_stage(GfxAlphaArgument2,GfxFactor);
 
-    const uint32_t geometry_type = render_type == 0xf ? 8 : render_type;
-    // 颜色：VM 颜色 × 管理器颜色乘数（原版右移 7 后 clamp）。
-    // 小端 ARGB：B@0x524 G@0x525 R@0x526 A@0x527。
-    uint32_t color = geometry_type==8 && (vm->flags2&0xe0000u)?vm->color_alt:vm->color;
-    if(geometry_type!=8) {
-        const uint32_t color_mode = (vm->flags2 >> 17) & 7;
-        if (color_mode == 1)
-            color = vm->color_alt;
-        else if (color_mode == 4)
-        {
-            uint32_t multiplied = 0;
-            for (int shift = 0; shift < 32; shift += 8)
-                multiplied |= (((vm->color >> shift) & 255) * ((vm->color_alt >> shift) & 255) / 255) << shift;
-            color = multiplied;
-        }
-        if(color_mode==0 || color_mode==1 || color_mode==4) {
-            if((vm->flags3&0x8000000u) && vm->parent) {
-                const uint32_t parent_color=static_cast<AnmVm*>(vm->parent)->inherited_color;
-                uint32_t inherited=0;
-                for(int shift=0;shift<32;shift+=8)
-                    inherited|=(std::min)(255u,((color>>shift)&255)*((parent_color>>shift)&255)>>7)<<shift;
-                color=inherited;
-            }
-            vm->inherited_color=color;
-        }
-    }
-    uint32_t r = ((color >> 16) & 0xff) * manager->color_r >> 7;
-    uint32_t g = ((color >> 8) & 0xff) * manager->color_g >> 7;
-    uint32_t b = (color & 0xff) * manager->color_b >> 7;
-    uint32_t a = ((color >> 24) & 0xff) * manager->color_a >> 7;
-    if (r > 0xff) r = 0xff;
-    if (g > 0xff) g = 0xff;
-    if (b > 0xff) b = 0xff;
-    if (a > 0xff) a = 0xff;
-    color = (a << 24) | (r << 16) | (g << 8) | b;
-
-    if(!batched) {
-        gfx_set_render_state(GfxBlend, true);
-        gfx_set_render_state(GfxLighting, false);
-        gfx_set_render_state(GfxDepthTest, background_3d ? true : false);
-        gfx_set_render_state(GfxCull, GfxCullNone);
-        gfx_set_render_state(GfxTextureFactor, color);
-
-        // sub_47d910：混合由 op303 的 flags2 bit5..8 决定；op313 是坐标缩放。
-        anm_apply_blend(vm);
-
-        gfx_set_texture(texture);
-        gfx_set_texture_stage(GfxColorOperation, GfxModulate);
-        gfx_set_texture_stage(GfxColorArgument1, GfxTexture);
-        gfx_set_texture_stage(GfxColorArgument2, GfxDiffuse);
-        gfx_set_texture_stage(GfxAlphaOperation, GfxModulate);
-        gfx_set_texture_stage(GfxAlphaArgument1, GfxTexture);
-        gfx_set_texture_stage(GfxAlphaArgument2, GfxDiffuse);
-    }
-
-    // 文字画笔会逐字改位置后立即绘制，因此变换取当前字段，不依赖上次 update 的矩阵。
-    GfxMatrix world{};
-    if(geometry_type==8)world_sprite_matrix(vm,world);
-    else {
-        float rotation_z = vm->rot_z;
-        float rotation_x = vm->rot_a, rotation_y = vm->rot_b;
-        if (geometry_type == 1 || (geometry_type >= 3 && geometry_type <= 8)) {
-            const float* rotation = total_rotation(vm);
-            rotation_x = rotation[0]; rotation_y = rotation[1]; rotation_z = rotation[2];
-        }
-        const float cz = std::cos(rotation_z), sz = std::sin(rotation_z);
-        const float cx = std::cos(rotation_x), sx = std::sin(rotation_x);
-        const float cy = std::cos(rotation_y), sy = std::sin(rotation_y);
-        world._11 = cy * cz * vm->scale_x;
-        world._12 = cy * sz * vm->scale_x;
-        world._13 = -sy * vm->scale_x;
-        world._21 = (sx * sy * cz - cx * sz) * vm->scale_y;
-        world._22 = (sx * sy * sz + cx * cz) * vm->scale_y;
-        world._23 = sx * cy * vm->scale_y;
-        if (geometry_type == 0 || geometry_type == 2) {
-            // 481210 -> 47e8f0: these types ignore both local and inherited rotation.
-            world._11=vm->scale_x;world._12=world._13=0;
-            world._21=world._23=0;world._22=vm->scale_y;
-        } else if (geometry_type == 1 || geometry_type == 3) {
-            // sub_481210 -> sub_47ed50：这两类是平面旋转精灵，仅使用Z角。
-            // abcard12 同时写X/Z角；把X角送入D3D深度会裁掉大部分卡面。
-            world._11 = cz * vm->scale_x;
-            world._12 = sz * vm->scale_x;
-            world._13 = 0.0f;
-            world._21 = -sz * vm->scale_y;
-            world._22 = cz * vm->scale_y;
-            world._23 = 0.0f;
-        }
-        if (geometry_type<=3) {
-            world._11*=vm->scale_extra_x;world._12*=vm->scale_extra_x;
-            world._21*=vm->scale_extra_y;world._22*=vm->scale_extra_y;
-        }
-        if(vm->sprite_callback==1) {
-            const float scale=stage::bullet_scale_for_vm(vm);
-            world._11*=scale;world._12*=scale;world._13*=scale;
-            world._21*=scale;world._22*=scale;world._23*=scale;
-        }
-        world._33 = 1.0f;
-    }
+    GfxMatrix world;
+    world_sprite_matrix(vm,world);
     const float* offset = reinterpret_cast<const float*>(reinterpret_cast<const uint8_t*>(vm) + 0x4e4);
     float position[3] = {vm->pos_x + vm->extra_x + offset[0],
                          vm->pos_y + vm->extra_y + offset[1],
                          vm->pos_z + vm->extra_z + offset[2]};
-    if (geometry_type == 8) {
-        // 480160 subtracts the scaled origin before coordinate inheritance,
-        // not from the sprite vertices before rotating them.
-        position[0] -= vm->origin_x * vm->scale_x * vm->scale_extra_x;
-        position[1] -= vm->origin_y * vm->scale_y * vm->scale_extra_y;
-    }
+    // 480160 subtracts the scaled origin before coordinate inheritance.
+    position[0] -= vm->origin_x * vm->scale_x * vm->scale_extra_x;
+    position[1] -= vm->origin_y * vm->scale_y * vm->scale_extra_y;
     if(background_3d)native_sprite_transform(vm,position);
     else transform_scene_position(vm, position);
     const float scene_scale = background_3d ? 1.0f : 2.0f;
     world._41 = position[0] * scene_scale;
     world._42 = position[1] * scene_scale;
     // 480160 keeps local Z after converting XY; it does not inherit root Z.
-    world._43 = geometry_type == 8 ? (vm->pos_z + vm->extra_z + offset[2]) * scene_scale : 0.0f;
-    if(geometry_type!=8)world._44 = 1.0f;
-    // Express native 47e8f0 geometry in the port's 1280 virtual canvas.
-    const uint32_t coordinate_mode = (vm->flags3 >> 22) & 7;
-    // The current STD camera uses native world units.
-    // 47e8f0: only modes 1/2 scale geometry. Mode 3's ASCII atlas already
-    // contains native-resolution pixels, although its position is 640-based.
-    const float size_scale = (background_3d || coordinate_mode == 2) ? 1.0f :
-        coordinate_mode == 1 ? 2.0f : 2.0f / gfx_render_scale();
-    if(geometry_type!=8) {
-        world._11 *= size_scale;
-        world._12 *= size_scale;
-        world._13 *= size_scale;
-        world._21 *= size_scale;
-        world._22 *= size_scale;
-        world._23 *= size_scale;
-    }
-    // sub_47e8f0：父VM的比例同样参与子精灵大小（abcard0 的 .75 外壳）。
-    if (geometry_type != 8 && vm->parent != nullptr && (vm->flags3 & 0x40000u) == 0) {
-        const AnmVm* parent = static_cast<const AnmVm*>(vm->parent);
-        world._11 *= parent->scale_x;
-        world._12 *= parent->scale_x;
-        world._13 *= parent->scale_x;
-        world._21 *= parent->scale_y;
-        world._22 *= parent->scale_y;
-        world._23 *= parent->scale_y;
-        if (geometry_type<=3) {
-            world._11*=parent->scale_extra_x;world._12*=parent->scale_extra_x;
-            world._21*=parent->scale_extra_y;world._22*=parent->scale_extra_y;
-        }
-    }
-    if(geometry_type==8 && !background_3d) {
+    world._43 = (vm->pos_z + vm->extra_z + offset[2]) * scene_scale;
+    if(!background_3d) {
         // Convert the native +/-128 vertex geometry to the screen port's projection.
         const float scale=2.0f/gfx_render_scale();
         float* matrix=reinterpret_cast<float*>(&world);
         for(int i=0;i<12;++i)matrix[i]*=scale;
     }
-    if(!batched)set_matrix(GfxWorld, world);
-
-    const float width = geometry_type==8?256.0f:vm->sprite_w;
-    const float height = geometry_type==8?256.0f:vm->sprite_h;
-    const float half_w = width * 0.5f;
-    const float half_h = height * 0.5f;
-    const int anchor_x = (vm->flags2 >> 22) & 3;
-    const int anchor_y = (vm->flags2 >> 24) & 3;
-    const float left = (anchor_x == 1 ? 0.0f : (anchor_x == 2 ? -width : -half_w)) -
-                      (geometry_type == 8 ? 0.0f : vm->origin_x);
-    const float top = (anchor_y == 1 ? 0.0f : (anchor_y == 2 ? -height : -half_h)) -
-                     (geometry_type == 8 ? 0.0f : vm->origin_y);
-    const float right = left + width;
-    const float bottom = top + height;
-    uint32_t right_color = color;
-    if (geometry_type == 0x14 || geometry_type == 0x16)
-        right_color = vm->color_alt;
-    SpriteVertex vertices[4] = {
-        {left, top, 0.0f, color, vm->uv[0][0]+vm->uv_offset_u, vm->uv[0][1]+vm->uv_offset_v},
-        {right, top, 0.0f, right_color, 0, vm->uv[1][1]+vm->uv_offset_v},
-        {left, bottom, 0.0f, color, vm->uv[2][0]+vm->uv_offset_u, 0},
-        {right, bottom, 0.0f, right_color, 0, 0},
-    };
-    vertices[1].u=(vm->uv[1][0]-vm->uv[0][0])*vm->uv_scale_u+vertices[0].u;
-    vertices[3].u=(vm->uv[3][0]-vm->uv[2][0])*vm->uv_scale_u+vertices[2].u;
-    vertices[2].v=(vm->uv[2][1]-vm->uv[0][1])*vm->uv_scale_v+vertices[0].v;
-    vertices[3].v=(vm->uv[3][1]-vm->uv[1][1])*vm->uv_scale_v+vertices[1].v;
-
-    if(geometry_type==8) {
-        // 485110's XYZ vertex buffer carries unit UVs; Texture0 supplies the atlas.
-        for(int i=0;i<4;++i) {vertices[i].u=float(i&1);vertices[i].v=float(i>>1);}
-        anm_apply_texture_transform(vm);
-    }
-
-    if(!batched) {
-        gfx_set_vertex_format(kFvfSprite);
-    }
-    if (geometry_type == 8 && !background_3d) {
+    set_matrix(GfxWorld,world);
+    anm_apply_texture_transform(vm);
+    gfx_set_vertex_format(GfxPosition|GfxTextureCoordinates);
+    const unsigned anchor_x=(vm->flags2>>22)&3,anchor_y=(vm->flags2>>24)&3;
+    const unsigned anchor=3*anchor_y+anchor_x;
+    if(!background_3d) {
         // 480160保留三维顶点，54950用屏幕平面的透视相机；不能把旋转后的Z压在0..1。
         GfxViewport previous_viewport;
         GfxMatrix previous_view, previous_projection;
@@ -1924,11 +1784,11 @@ void anm_draw_vm(AnmVm* vm)
         gfx_set_viewport(&raster_viewport);
         set_matrix(GfxView, view);
         set_matrix(GfxProjection, projection);
-        gfx_draw_vertices(GfxTriangleStrip, 2, vertices, sizeof(SpriteVertex));
+        draw_world_quad(anchor);
         gfx_set_viewport(&previous_viewport);
         set_matrix(GfxView, previous_view);
         set_matrix(GfxProjection, previous_projection);
-    } else gfx_draw_vertices(GfxTriangleStrip, 2, vertices, sizeof(SpriteVertex));
+    } else draw_world_quad(anchor);
     manager->draw_count++;
     if(render_type==0xf)gfx_set_fog(false);
 }
@@ -2094,6 +1954,7 @@ void anm_process_copy_requests() {
         }
         request.resource_index=-1;
     }
+    app_save_requested_snapshot(); // 4732fa, after the four ANM copy slots and before Present.
 }
 
 static void set_vm_label(AnmVm* vm, int label)

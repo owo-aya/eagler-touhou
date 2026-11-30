@@ -68,6 +68,7 @@ struct AppContext {
 AppContext* app_context();
 void app_context_init();
 void app_context_shutdown();
+void app_save_requested_snapshot();
 // 00444650: continue the same run through state 0xc, retaining session flags.
 void app_advance_stage(int32_t next_stage);
 // 4670f6/467636 show ASCII first; 467f2a creates the replay transition first.
