@@ -1,8 +1,27 @@
 #include "replay/practice_param.h"
+#include <array>
 #include <charconv>
 #include <cstdint>
 
 namespace {
+// The early optional fix was not recorded. Only infer a rule for releases
+// whose actual practice runs identify which behavior the recorder used.
+std::optional<bool> legacy_border_xy(std::string_view version) {
+    std::array<unsigned,4> parts{};
+    for (size_t i=0;i<parts.size();++i) {
+        const size_t dot=version.find('.');
+        auto part=version.substr(0,dot);
+        if (part.empty() || (dot==version.npos)!=(i+1==parts.size())) return {};
+        const auto end=part.data()+part.size();
+        const auto parsed=std::from_chars(part.data(),end,parts[i]);
+        if (parsed.ec!=std::errc{} || parsed.ptr!=end) return {};
+        if (dot!=version.npos) version.remove_prefix(dot+1);
+    }
+    if (parts<std::array<unsigned,4>{2,2,1,11}) return false;
+    if (parts>=std::array<unsigned,4>{2,2,2,6} && parts<=std::array<unsigned,4>{2,3,1,1}) return true;
+    return {};
+}
+
 struct Field {
     std::string_view name;
     int PracticeSettings::* member;
@@ -54,6 +73,8 @@ ReplayPractice read_prac_param(std::string_view text, int player, int difficulty
     result.life = result.bomb = result.power = 0;
     int mode = 0;
     bool th18 = false;
+    std::string_view version;
+    std::optional<bool> border_xy;
     while (!take(text, '}')) {
         std::string_view key;
         if (!quoted(text, key) || !take(text, ':')) return {};
@@ -63,11 +84,13 @@ ReplayPractice read_prac_param(std::string_view text, int player, int difficulty
             std::string_view value;
             if (!quoted(text, value)) return {};
             if (key == "game") th18 = value == "th18";
+            else if (key == "version") version = value;
         } else if (text.starts_with("true") || text.starts_with("false")) {
             const bool value = text.front() == 't';
             text.remove_prefix(value ? 4 : 5);
             if (key == "dlg") result.dlg = value;
             if (key == "hiddenKoishi") result.hiddenKoishi = value;
+            if (key == "borderXY") border_xy = value;
         } else {
             int64_t value = 0;
             const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -86,15 +109,19 @@ ReplayPractice read_prac_param(std::string_view text, int player, int difficulty
         if (text.front() != '}' && !take(text, ',')) return {};
     }
     if (!th18) return {};
-    if (mode == 1) return {result, result.hiddenKoishi};
-    return {std::nullopt, mode == 0 && result.hiddenKoishi};
+    if (!border_xy.has_value() && (mode == 1 || (mode == 2 && result.phase != 0)))
+        border_xy = legacy_border_xy(version);
+    if (mode == 1) return {result, result.hiddenKoishi, border_xy};
+    return {std::nullopt, mode == 0 && result.hiddenKoishi, border_xy};
 }
 
 std::string write_prac_param(const ReplayPractice& practice) {
-    if (!practice.run)
-        return R"({"version":"2.3.1.1","game":"th18","mode":0,"hiddenKoishi":true})";
+    std::string text = R"({"version":"2.3.1.1","game":"th18","borderXY":)";
+    text += practice.border_xy.value_or(false) ? "true" : "false";
+    if (practice.hidden_koishi) text += R"(,"hiddenKoishi":true)";
+    if (!practice.run) return text + R"(,"mode":0})";
     const auto& settings = *practice.run;
-    std::string text = "{\"version\":\"2.3.1.1\",\"game\":\"th18\",\"mode\":1,\"stage\":";
+    text += R"(,"mode":1,"stage":)";
     text += std::to_string(settings.stage - 1);
     text += ",\"score\":" + std::to_string(uint64_t(settings.score_div10) * 10);
     for (const auto& field : integers) {
@@ -102,7 +129,6 @@ std::string write_prac_param(const ReplayPractice& practice) {
         text += std::to_string(settings.*field.member);
     }
     if (settings.dlg) text += ",\"dlg\":true";
-    if (practice.hidden_koishi) text += R"(,"hiddenKoishi":true)";
     text += '}';
     return text;
 }

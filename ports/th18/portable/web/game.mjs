@@ -96,7 +96,7 @@ if (hosted) {
     try {
       const game = await initialize();
       const match = /^(zh|ja)\b/i.exec(navigator.language);
-      await practice.configure(game, {thpracEnabled: true,
+      await practice.configure(game, {thpracEnabled: query.get('thprac') === '1',
         thpracLocale: query.get('thpracLocale') || (match?.[1] === 'zh' ? 'zh-CN' : match?.[1] === 'ja' ? 'ja-JP' : 'en-US')});
       status.textContent = '正在读取本地游戏资源…';
       const music = query.get('music');

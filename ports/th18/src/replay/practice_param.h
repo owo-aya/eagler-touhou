@@ -8,6 +8,7 @@
 struct ReplayPractice {
     std::optional<PracticeSettings> run;
     bool hidden_koishi = false;
+    std::optional<bool> border_xy;
 };
 
 ReplayPractice read_prac_param(std::string_view json, int player, int difficulty);

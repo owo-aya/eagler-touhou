@@ -180,8 +180,9 @@ export function createPracticePanel({canvas, state, clearInput}) {
     handleKey,
     async configure(module, options) {
       runtime = module;
-      enabled = !!options.thpracEnabled && typeof runtime._th18_practice_start === 'function';
-      runtime._th18_practice_enabled?.(Number(enabled));
+      const useThprac = !!options.thpracEnabled && typeof runtime._th18_practice_start === 'function';
+      runtime._th18_practice_enabled?.(Number(useThprac));
+      enabled = useThprac && !options.replayViewer;
       if (!enabled) return;
       locale = Object.hasOwn(labels, options.thpracLocale) ? options.thpracLocale : 'en-US';
       copy = labels[locale];

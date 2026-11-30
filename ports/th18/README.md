@@ -35,8 +35,8 @@ Windows 上的 `portable/prepare-fonts.ps1` 可从本机字体生成原版 GDI �
 
 按 P 或 Home 可将当前画面保存到用户目录下的 `snapshot/th18_000.bmp` 等编号文件。网页端可在 Launcher 的文件管理中下载截图。
 
-在 Launcher 的游戏选项中启用 thprac 后，可在标题或关卡练习选择页点击练习按钮，或按 Backspace 打开面板。可指定机体、难度、关段、持卡和初始资源。练习条件随录像保存。独立网页默认启用面板。
+在 Launcher 的游戏选项中启用 thprac 后，可在标题或关卡练习选择页点击练习按钮，或按 Backspace 打开面板。可指定机体、难度、关段、持卡和初始资源。练习条件随录像保存。独立网页可通过 `?thprac=1` 启用，Win32 和 SDL 启动脚本接受 `--thprac`。
 
-默认构建按 thprac 的做法，仅用 X、Y 坐标决定 Extra 六符的发弹端点。关闭练习面板仍沿用该规则。编译时指定 `-DTH_ENABLE_THPRAC=OFF` 可对照未接入 thprac 的日文原版。
+普通游戏和未标记的旧录像默认按日文原版 60 Hz 的 XYZ 点积决定 Extra 六符的发弹端点。显式启用 thprac 后使用 XY 点积。带有明确选边标记的录像按录制时的规则播放。选择在开局或打开录像时固定，整局切换显示刷新率或开合练习面板均沿用该选择。
 
 归属、素材来源及第三方组件的许可证见[项目声明](https://github.com/owo-aya/th18/blob/main/NOTICE.md)与[随附声明](portable/licenses/)。
