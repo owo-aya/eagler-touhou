@@ -458,6 +458,7 @@ void setup_camera(Background& bg) {
     bg.right={unit_right[0],unit_right[1],unit_right[2]};
     bg.view_up = cross(forward, bg.right);
     GfxAnmCamera& camera=bg.anm_camera;
+    camera.fov=bg.fov;
     const float scale=gfx_render_scale();
     th18math::matrix_look_at(camera.view,eye.coordinates().data(),target.coordinates().data(),bg.up.coordinates().data());
     th18math::matrix_perspective(camera.projection,bg.fov,float(camera.viewport.Width)/float(camera.viewport.Height),30,8000);

@@ -1,4 +1,6 @@
 #include "platform/gfx.h"
+#include "numeric/d3dx_camera.h"
+#include "numeric/d3dx_matrix.h"
 #include "presentation/anm.h"
 #include "stage/stage.h"
 #include "stage/distortion_mesh.h"
@@ -77,22 +79,17 @@ void gfx_initialize_anm_state() {
 void gfx_select_camera(int camera, bool clipped) {
     anm_flush_batch(); // 4548e0, including reselection of the same camera.
     g_camera = camera;
-    // Keep the 1280x960 virtual canvas; the viewport selects native raster pixels.
-    const GfxViewport viewport{0, 0, uint32_t(640 * gfx_render_scale()), uint32_t(480 * gfx_render_scale()), 0, 1};
+    // 4548e0 binds the stored matrices. The B pass selects +10c, or
+    // camera 2's +124 viewport for the clipped playfield layers.
+    const auto& selected=g_anm_cameras[camera];
+    GfxViewport viewport=selected.main_viewport;
+    if(clipped && camera==2) {
+        const float scale=gfx_render_scale();
+        viewport={uint32_t(32*scale),uint32_t(16*scale),uint32_t(384*scale),uint32_t(448*scale),0,1};
+    }
     gfx_set_viewport(&viewport);
-    GfxMatrix view{};
-    view._11 = view._22 = view._33 = view._44 = 1;
-    view._41 = 2.0f * g_camera_shake[camera][0];
-    view._42 = 2.0f * g_camera_shake[camera][1];
-    GfxMatrix projection{};
-    projection._11 = 2.0f / 1280;
-    projection._22 = -2.0f / 960;
-    projection._33 = 1;
-    projection._41 = -1;
-    projection._42 = 1;
-    projection._44 = 1;
-    gfx_set_transform(GfxView, &view);
-    gfx_set_transform(GfxProjection, &projection);
+    gfx_set_transform(GfxView,&selected.view);
+    gfx_set_transform(GfxProjection,&selected.projection);
     const bool game_clip = clipped || (stage::g_stage != nullptr && camera != 2);
     const auto vp = g_anm_cameras[camera].viewport;
     const GfxRect clip = game_clip && camera != 2 ?
@@ -108,6 +105,18 @@ void gfx_select_camera(int camera, bool clipped) {
 
 int gfx_current_camera() { return g_camera; }
 
+void gfx_rebuild_screen_camera(int index) {
+    // 454950 constructs the eye from the viewport and the camera's current FOV.
+    auto& camera=g_anm_cameras[index];
+    const auto& vp=camera.viewport;
+    const float cx=float(vp.X)+float(vp.Width)*0.5f,cy=float(vp.Y)+float(vp.Height)*0.5f;
+    const float tangent=float(std::tan(double(camera.fov*0.5f)));
+    const float eye[]={cx,cy,float(vp.Height/2)/tangent};
+    const float target[]={cx,cy,0},up[]={0,-1,0};
+    th18math::matrix_look_at(camera.view,eye,target,up);
+    th18math::matrix_perspective(camera.projection,camera.fov,float(vp.Width)/float(vp.Height),1,10000);
+}
+
 static void update_anm_camera(int index) {
     GfxAnmCamera camera{};
     const float scale = gfx_render_scale();
@@ -119,20 +128,11 @@ static void update_anm_camera(int index) {
         camera.viewport = {uint32_t((index == 1 ? 128 : 32)*scale),uint32_t(16*scale),
                            uint32_t(384*scale),uint32_t(448*scale),0,1};
     camera.main_viewport = camera.viewport;
-    const float cotangent = 1.0f/std::tan(0.5235987901687622f*0.5f);
-    camera.view._11 = camera.view._44 = 1;
-    camera.view._22 = camera.view._33 = -1;
-    camera.view._41 = -(camera.viewport.X+camera.viewport.Width*0.5f);
-    camera.view._42 = camera.viewport.Y+camera.viewport.Height*0.5f;
-    camera.view._43 = camera.viewport.Height*0.5f*cotangent;
-    camera.projection._11 = cotangent*camera.viewport.Height/camera.viewport.Width;
-    camera.projection._22 = cotangent;
-    camera.projection._33 = 10000.0f/9999.0f;
-    camera.projection._34 = 1;
-    camera.projection._43 = -camera.projection._33;
+    camera.fov=0.5235987901687622f;
     camera.shake_x = g_camera_shake[index][0]*scale;
     camera.shake_y = g_camera_shake[index][1]*scale;
     g_anm_cameras[index]=camera;
+    gfx_rebuild_screen_camera(index);
 }
 
 const GfxAnmCamera& gfx_anm_camera() {
