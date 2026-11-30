@@ -371,8 +371,14 @@ export function loadStoredGamePreferences({
     saved = {...previous, highRefreshPreferenceVersion: 1,
       options: {...record(previous.options), frameLimit60Enabled: true}};
   }
+  const initializeTh18Practice = preferenceId === 'th18' && previous?.th18PracticePreferenceVersion !== 1;
+  if (initializeTh18Practice) {
+    // A legacy true may have been saved automatically by the locale default.
+    saved = {...previous, th18PracticePreferenceVersion: 1,
+      options: {...record(previous?.options), thpracEnabled: false}};
+  }
   const normalized = normalizeStoredGamePreferences(saved, context);
-  if ((normalized.storageRewriteRequired || initializeHighRefresh) && storage) {
+  if ((normalized.storageRewriteRequired || initializeHighRefresh || (initializeTh18Practice && previous)) && storage) {
     try {
       storage.setItem(gamePreferenceStorageKey(preferenceId), JSON.stringify(normalized.sanitizedRecord));
     } catch {}
@@ -411,6 +417,7 @@ export function persistStoredGamePreferences({
   try {
     const saved = serializeGamePreferences(preferences);
     if (preferenceId === 'th11' || preferenceId === 'th11mp') saved.highRefreshPreferenceVersion = 1;
+    if (preferenceId === 'th18') saved.th18PracticePreferenceVersion = 1;
     storage.setItem(gamePreferenceStorageKey(preferenceId), JSON.stringify(saved));
   } catch {}
   try { storage.setItem(languagePreferenceStorageKey(preferenceId), language); } catch {}

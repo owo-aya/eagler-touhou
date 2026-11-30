@@ -94,6 +94,33 @@ for (const productId of ['th11', 'th11mp']) test(`${productId} starts high refre
   }
 });
 
+test('TH18 practice is opt-in across locales and legacy preferences', () => {
+  const key = 'eagler-touhou-game-options-v1-th18';
+  const context = fixture('th18').context;
+  const saved = new Map();
+  const storage = {getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value)};
+  const open = uiLocale => {
+    const model = api.createGameSettingsModel({storage});
+    model.hydrate({...context, uiLocale});
+    return model;
+  };
+
+  for (const locale of ['zh-CN', 'ja', 'en']) assert.equal(open(locale).getSnapshot().options.thpracEnabled, false);
+  saved.set(key, JSON.stringify({options: {thpracEnabled: true, bgmVolume: 42}}));
+  const migrated = open('zh-CN');
+  assert.equal(migrated.getSnapshot().options.thpracEnabled, false);
+  assert.equal(migrated.getSnapshot().options.bgmVolume, 42);
+  migrated.setOption('bgmVolume', 43);
+  assert.equal(open('zh-CN').getSnapshot().options.thpracEnabled, false);
+
+  migrated.setOption('thpracEnabled', true);
+  const reopened = open('ja');
+  assert.equal(reopened.getSnapshot().options.thpracEnabled, true);
+  assert.equal(reopened.getSnapshot().options.bgmVolume, 43);
+  reopened.setOption('thpracEnabled', false);
+  assert.equal(open('zh-CN').getSnapshot().options.thpracEnabled, false);
+});
+
 test('room settings restore is atomic and keeps current drawer and metadata context', () => {
   const f = fixture('th06mp'), saved = f.model.getSnapshot();
   f.model.setLanguage('ja'); f.model.setMusic('none');
